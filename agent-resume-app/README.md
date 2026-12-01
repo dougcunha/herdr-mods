@@ -33,7 +33,18 @@ types the resume command of the agent in each of these shells (for example
     the mod types in it.
   - **Toast**: on or off. The notification after a resume.
   - **Agents without a hook**: on or off (default on). The mod also records
-    agents that have no hook, and resumes the last session of their folder.
+    agents that have no hook. It takes the session from the command of the
+    terminal (for example `agy --conversation <id>`) when it can. With no known
+    session, the terminal waits in the panel: **Resume** opens the last session
+    of the folder. The indicator then shows their count: `Resume on · 2 waiting`.
+  - **Auto resume the last session**: on or off (default off). On: the mod types
+    that command on its own, only when the folder has one agent of that kind.
+  - **Keep permission flags**: on or off (default off). Off leaves out the
+    flags that give the agent more permissions: `--dangerously-skip-permissions`,
+    `--allowedTools`, `--auto`, and a `--permission-mode` or `--mode` other than
+    `default`, `manual`, `plan` or `dontAsk`. Claude Code then starts with
+    `--permission-mode=default`, because without a mode it goes back to the
+    mode that the session had.
   - **Monitored sessions**: one card for each recorded terminal: its place,
     the agent, its address, the start of the session id (or `last session`),
     the flags and the state: `active` (the agent runs), `waiting for resume`
@@ -57,9 +68,12 @@ types the resume command of the agent in each of these shells (for example
 | Any of them, with no hook | The mod sees the agent status | `claude --continue`, `codex resume --last`, `agy --continue`, `opencode --continue` | None (setting "Agents without a hook") |
 
 `<flags>` are the flags that you used to start the agent (for example
-`--dangerously-skip-permissions`, `--model opus`, `--auto`). The hook keeps
-them, without the session flags and without prompt text. Codex and the mode
-without a hook do not know the flags.
+`--model opus`). The hook keeps the flags that it knows, without the session
+flags and without prompt text. A resume leaves out the flags that give
+permissions, unless **Keep permission flags** is on. When a flag that limits the
+agent cannot be kept (for example `--settings` with a space in the path), the
+mod does not resume that session on its own: use **Resume** in the panel. Codex
+and the mode without a hook do not know the flags.
 
 ## How it works
 
@@ -69,6 +83,8 @@ without a hook do not know the flags.
    - `resume.session`: the session id (empty in the mode without a hook)
    - `resume.pid`: the pid of the shell that runs the agent
    - `resume.args`: the flags
+   - `resume.hold`: a flag that limits the agent and is not in `resume.args`
+     (Windows hook)
    - `resume.tried`: the shell pid of the last resume attempt
 
    herdr-core keeps the labels of a terminal after a reboot.
@@ -248,7 +264,7 @@ record the session id.
 2. Remove the `agent-resume` block from your layout and the
    `~/.config/herdr-app/mods/agent-resume/` folder.
 3. The labels stay on the open terminals until they close. To remove them now:
-   `hc label <t> resume.agent= resume.session= resume.pid= resume.args= resume.tried=`.
+   `hc label <t> resume.agent= resume.session= resume.pid= resume.args= resume.hold= resume.tried=`.
 
 ## Limits
 
@@ -259,11 +275,15 @@ record the session id.
   shell has no status, so the resume works.)
 - **Codex in the same folder.** With 2 or more Codex terminals in one folder,
   the mod gives the newest session to the agent that started last. A
-  `/new` session is followed only when one Codex terminal uses the folder.
+  `/new` session is followed only when one Codex terminal uses the folder and
+  the session is newer than the one the terminal has.
 - **Codex flags** are not recorded. Put them in `~/.codex/config.toml` (for
   example the sandbox and the approval policy) or in a shell function.
-- **The mode without a hook** resumes the last session of the folder. With 2
-  agents of the same kind in one folder, both can open the same session.
+- **The mode without a hook** does not know the session, unless the command of
+  the terminal names it. **Resume** then opens the last session of the folder,
+  which can be a session from elsewhere.
+- **Codex that ran before the mod** gets a session only when the folder has one
+  such terminal and one session that started after the terminal was made.
 - **Remote machines.** The Codex session files are read on this computer
   only. The hooks work on any machine where herdr-core runs.
 - **Windows paths with spaces** do not work in the agy hook.
