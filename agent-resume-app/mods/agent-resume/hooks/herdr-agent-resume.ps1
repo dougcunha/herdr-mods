@@ -200,10 +200,34 @@ function Get-ResumeArgs([string[]]$tokens) {
     return @{ args = ($keep -join ' '); hold = $hold }
 }
 
+# Run hc and decode stdout as UTF-8 directly, without mutating [Console]::OutputEncoding
+# (which fails when no console is attached and changes a shared console's code page).
+function Get-TerminalInfo([string]$hcPath, [string]$term) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $hcPath
+    $quoted = $term -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+    $psi.Arguments = "get `"$quoted`" --json"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $proc = $null
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $out = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        $null = $errTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($out)) { return $null }
+        return ($out | ConvertFrom-Json -ErrorAction Stop)
+    } finally {
+        if ($null -ne $proc) { $proc.Dispose() }
+    }
+}
+
 try {
-    # hc emits UTF-8 JSON even when Windows PowerShell uses a legacy console code page.
-    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-    $info = & $hc get $terminal --json 2>$null | ConvertFrom-Json -ErrorAction Stop
+    $info = Get-TerminalInfo $hc $terminal
 } catch {
     exit 0
 }
