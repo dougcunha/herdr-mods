@@ -201,7 +201,9 @@ function Get-ResumeArgs([string[]]$tokens) {
 }
 
 try {
-    $info = & $hc get $terminal --json 2>$null | ConvertFrom-Json
+    # hc emits UTF-8 JSON even when Windows PowerShell uses a legacy console code page.
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $info = & $hc get $terminal --json 2>$null | ConvertFrom-Json -ErrorAction Stop
 } catch {
     exit 0
 }
