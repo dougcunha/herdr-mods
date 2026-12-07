@@ -84,7 +84,7 @@ export default class PullRequests extends View {
     this.uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     this.seenAction = shared(ROW_ACTION)?.at ?? 0;
     this.prs = []; this.login = null; this.error = null; this.loading = false;
-    this.query = ""; this.filter = "open"; this.mentions = null; this.mentionsVersion = 0; this.open = null; this.page = null; this.pageError = null; this.width = lastWidth(); this.version = 0;
+    this.query = ""; this.searching = false; this.filter = "open"; this.mentions = null; this.mentionsVersion = 0; this.open = null; this.page = null; this.pageError = null; this.width = lastWidth(); this.version = 0;
     this.gen = 0; this.data = new Map(); this.hay = new Map(); this.stacks = []; this.inStack = new Map(); this.collapsed = new Set(); this.saved = null; this.versions = 0; this.kept = new Map();
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -141,6 +141,8 @@ export default class PullRequests extends View {
     // while that space isn't shown; the side panel's list follows the shown space.
     this.home = props()?.space ?? null;
     this.search = InputState.new({ placeholder: "Search pull requests" });
+    this.search.on("focus", () => { this.searching = true; });
+    this.search.on("blur", () => { this.searching = false; });
     this.search.on("change", (_e, cx) => { this.query = this.search.value(); cx.notify(); });
     this.refresh(cx);
     cx.timer.every(60000, (cx) => {
@@ -687,6 +689,7 @@ export default class PullRequests extends View {
         .when(this.unlinked, (e) => e.child(toggle("link-empty", "Link this space", false, () => openLinkDialog("prs"))))));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
     const search = div().min_w(0).px(8).py(3).rounded(6).border_1().border_color(t.input).text_size(fs.meta)
+      .on_mouse_down("left", (_e, cx) => { try { this.search.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (this.search.value()) { this.search.set_value(""); this.query = ""; cx.notify(); cx.stop_propagation(); }
@@ -700,6 +703,8 @@ export default class PullRequests extends View {
       .track_focus(this.handle)
       .on_mouse_down("left", () => { try { this.handle.focus(); } catch { /* best effort */ } })
       .on_key_down((e, cx) => {
+        // Leave editing and navigation keys to the search field while it has focus.
+        if (this.searching && e.key !== "escape") return;
         // In a split Up and Down step through the pull requests, the page following along.
         if (this.open != null && inSplit && (e.key === "down" || e.key === "up")) { this.move(e.key === "down" ? 1 : -1, cx); this.pick(this.cursor, cx); this.keys = true; }
         else if (this.open) { if (e.key === "escape") this.back(cx); else if (!this.pageKey(e, cx)) return; }

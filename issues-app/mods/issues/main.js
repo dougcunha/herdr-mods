@@ -1612,6 +1612,7 @@ export default class SpaceIssues extends View {
         (cx) => this.foldAll(!allCollapsed, cx), { tooltip: allCollapsed ? "Expand all" : "Collapse all" })));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
     const search = div().min_w(0).px(8).py(3).rounded(6).border_1().border_color(t.input).text_size(fs.meta)
+      .on_mouse_down("left", (_e, cx) => { try { this.search.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (this.search.value()) { this.search.set_value(""); this.query = ""; cx.notify(); cx.stop_propagation(); }
@@ -1626,6 +1627,8 @@ export default class SpaceIssues extends View {
       .on_key_down((e, cx) => {
         // The comment box has the keyboard: only Esc is the list's.
         if (this.typing && e.key !== "escape") return;
+        // Leave editing and navigation keys to the search field while it has focus.
+        if (this.searching && e.key !== "escape") return;
         // In a split Up and Down step through the issues, the page following along.
         if (this.open && inSplit && (e.key === "down" || e.key === "up")) { this.move(e.key === "down" ? 1 : -1, cx); const i = this.issues.find((x) => x.key === this.cursor); if (i) this.load(i, cx); }
         else if (this.open) { if (e.key === "escape") this.back(cx); else if (!this.pageKey(e, cx)) return; }
