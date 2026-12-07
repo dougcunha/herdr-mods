@@ -11,10 +11,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome } from "herdr";
+import { theme, props, closeOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome, home } from "herdr";
 import * as fs from "fs/promises";
 import { matchRepo } from "./fuzzy.js";
-import { findRepos, detectAccounts, accountEmail, displayPath, normalize, pathKey, isWindows, powershell, machineInfo, placeId, ACCOUNT_AGENTS } from "./scan.js";
+import { findRepos, detectAccounts, accountEmail, displayPath, expandHome, normalize, pathKey, isWindows, powershell, machineInfo, placeId, ACCOUNT_AGENTS } from "./scan.js";
 import { agentArgv, open, openFree, spacesFor } from "./launch.js";
 import {
   settings, updateSettings, cache, setCache, isFavorite, toggleFavorite, markOpened,
@@ -61,7 +61,14 @@ const remoteMachines = () => machines().map((m) => m.name).filter(Boolean);
 // cache() for each repository of another machine made the list too slow to render.
 const infoOf = (machine, known = undefined) => (machine ? (known ?? cache().machines)?.[machine] ?? { windows: false, home: "" } : null);
 const repoId = (repo) => placeId(repo.machine, repo.path);
-const parentOfRepo = (repo, known = undefined) => displayPath(repo.path.slice(0, repo.path.length - repo.name.length), infoOf(repo.machine, known));
+const parentOfRepo = (repo, known = undefined) => (repo.pinned
+  ? displayPath(repo.path, infoOf(repo.machine, known))
+  : displayPath(repo.path.slice(0, repo.path.length - repo.name.length), infoOf(repo.machine, known)));
+const isHomeRepo = (repo, known = undefined) => {
+  if (!repo?.path) return false;
+  const h = repo.machine ? infoOf(repo.machine, known)?.home : home();
+  return Boolean(h && pathKey(repo.path) === pathKey(h));
+};
 /** A root or a missing root for people: "notebook: ~\src" for another machine. */
 function placeLabel(id) {
   const bar = id.indexOf("|");
@@ -99,6 +106,14 @@ export default class RepoLauncher extends View {
     this.remotePath = InputState.new({ placeholder: "~/projects or C:\\Projects" });
     this.remotePath.on("submit", (_e, cx) => this.addRemoteRoot(cx));
     this.remoteTarget = null;
+    // Pinned folders without .git (e.g. a bare-repo dotfiles home).
+    this.pinName = InputState.new({ placeholder: "Name (e.g. dotfiles)" });
+    this.pinPath = InputState.new({ placeholder: "~ or ~/notes" });
+    this.pinName.on("submit", (_e, cx) => this.addPinned(cx));
+    this.pinPath.on("submit", (_e, cx) => this.addPinned(cx));
+    this.pinName.on("focus", (_e, cx) => { if (this.capturing) { this.capturing = false; cx.notify(); } });
+    this.pinPath.on("focus", (_e, cx) => { if (this.capturing) { this.capturing = false; cx.notify(); } });
+    this.pinMachine = null;
     cx.timer.after(600, () => {
       if (this.view === "list") this.query.focus();
     });
@@ -254,6 +269,84 @@ export default class RepoLauncher extends View {
     cx.notify();
   }
 
+  /** Pinned folders turned into repository-shaped entries (`pinned: true`). */
+  pinnedRepos(st = settings(), known = cache().machines ?? {}) {
+    const list = Array.isArray(st.pinned) ? st.pinned : [];
+    const out = [];
+    for (const p of list) {
+      const raw = String(p?.path ?? "").trim();
+      if (!raw) continue;
+      const machine = p.machine || null;
+      const info = infoOf(machine, known);
+      const resolved = expandHome(raw, info);
+      const fallback = raw === "~" ? "home" : (resolved.split("/").pop() || resolved);
+      const name = String(p?.name ?? "").trim() || fallback;
+      out.push({ path: resolved, rawPath: raw, name, root: null, machine, pinned: true });
+    }
+    return out;
+  }
+
+  browsePinned(cx) {
+    cx.spawn(async (cx) => {
+      const dir = await pickFolder({ prompt: "Pin folder" }).catch(() => null);
+      if (!dir) return;
+      const path = normalize(dir);
+      this.pinPath.set_value(displayPath(path));
+      if (!this.pinName.value().trim()) {
+        const name = path === normalize(home()) ? "home" : (path.split("/").pop() || path);
+        this.pinName.set_value(name);
+      }
+      cx.notify();
+    });
+  }
+
+  addPinned(cx) {
+    const raw = normalize(this.pinPath.value().trim());
+    if (!raw) return;
+    const knownMachines = remoteMachines();
+    const machine = this.pinMachine && knownMachines.includes(this.pinMachine) ? this.pinMachine : null;
+    const known = cache().machines ?? {};
+    const resolved = expandHome(raw, infoOf(machine, known));
+    const fallback = raw === "~" ? "home" : (resolved.split("/").pop() || resolved);
+    const name = this.pinName.value().trim() || fallback;
+    const id = placeId(machine, resolved);
+    updateSettings((s) => {
+      const list = Array.isArray(s.pinned) ? s.pinned : [];
+      const next = list.filter((x) => {
+        const xm = x?.machine || null;
+        const xr = expandHome(String(x?.path ?? "").trim(), infoOf(xm, known));
+        return pathKey(placeId(xm, xr)) !== pathKey(id);
+      });
+      return { pinned: [...next, { path: raw, name, machine }] };
+    });
+    this.pinPath.set_value("");
+    this.pinName.set_value("");
+    if (machine && !known[machine]) {
+      cx.spawn(async (cx) => {
+        try {
+          const info = await machineInfo(machine);
+          const c = cache();
+          setCache({ ...c, machines: { ...(c.machines ?? {}), [machine]: { windows: info.windows, home: info.home } } });
+          cx.notify();
+        } catch {}
+      });
+    }
+    cx.notify();
+  }
+
+  removePinned(entry, cx) {
+    const known = cache().machines ?? {};
+    const targetId = placeId(entry.machine ?? null, expandHome(entry.rawPath ?? entry.path, infoOf(entry.machine ?? null, known)));
+    updateSettings((s) => ({
+      pinned: (Array.isArray(s.pinned) ? s.pinned : []).filter((x) => {
+        const xm = x?.machine || null;
+        const xr = expandHome(String(x?.path ?? "").trim(), infoOf(xm, known));
+        return pathKey(placeId(xm, xr)) !== pathKey(targetId);
+      }),
+    }));
+    cx.notify();
+  }
+
   /** The choices of the quick filter, including machines with no repositories. */
   places() {
     const names = remoteMachines().sort();
@@ -286,7 +379,16 @@ export default class RepoLauncher extends View {
     const isFavorite = (id) => favKeys.has(pathKey(id));
     const lastOpened = (id) => st.recent[pathKey(id)] ?? 0;
     const parentOf = (repo) => parentOfRepo(repo, known);
-    const repos = c.repos
+    const pinned = this.pinnedRepos(st, known);
+    const seen = new Set();
+    const combined = [];
+    for (const r of [...pinned, ...c.repos]) {
+      const k = pathKey(repoId(r));
+      if (seen.has(k)) continue;
+      seen.add(k);
+      combined.push(r);
+    }
+    const repos = combined
       .filter((r) => place === "all" || (place === "local" ? !r.machine : r.machine === place))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     const q = this.filter.trim();
@@ -454,7 +556,7 @@ export default class RepoLauncher extends View {
     const repo = this.repo;
     if (!repo) return [];
     const machine = repo.machine ?? null;
-    const own = repo.free ? [] : spacesFor(repo.path, machine);
+    const own = repo.free ? [] : spacesFor(repo.path, machine, undefined, undefined, { exact: isHomeRepo(repo), name: repo.name });
     const ownIds = new Set(own.map((s) => s.id));
     const others = spaces()
       .filter((s) => (s.machine ?? null) === machine && !ownIds.has(s.id))
@@ -585,7 +687,7 @@ export default class RepoLauncher extends View {
       try {
         const machine = repo.machine ?? null;
         if (repo.free) result = openFree({ argv, name, target: this.target(), mode: s.reuseMode, machine });
-        else result = open(repo.path, { argv, name, reuse: s.reuse, mode: s.reuseMode, machine, windows: machine ? infoOf(machine).windows : isWindows(), target: this.target() });
+        else result = open(repo.path, { argv, name, reuse: s.reuse, mode: s.reuseMode, machine, windows: machine ? infoOf(machine).windows : isWindows(), target: this.target(), exact: isHomeRepo(repo) });
       } catch (e) {
         this.close();
         notify({ title: `Could not open ${repo.name}`, body: String(e?.message ?? e), level: "error" });
@@ -787,9 +889,11 @@ export default class RepoLauncher extends View {
     const sel = list[this.at]?.repo ?? null;
 
     const roots = allRoots();
-    const subtitle = roots.length === 0
+    const pinnedCount = this.pinnedRepos(s, c.machines ?? {}).length;
+    const totalCount = c.repos.length + pinnedCount;
+    const subtitle = roots.length === 0 && pinnedCount === 0
       ? "Add a folder in Settings to find repositories"
-      : `${c.repos.length} repositories in ${roots.length} folder${roots.length === 1 ? "" : "s"}`;
+      : `${totalCount} ${totalCount === 1 ? "entry" : "entries"} in ${roots.length} folder${roots.length === 1 ? "" : "s"}${pinnedCount ? ` + ${pinnedCount} pinned` : ""}`;
 
     const head = this.header(t, "Open a repository", subtitle, {
       leading: this.brandTile(t),
@@ -821,15 +925,15 @@ export default class RepoLauncher extends View {
         .child(segmented(t, "rl-place", places, this.place(), (v, cx) => this.setPlace(v, cx)))));
 
     let content;
-    if (!list.length && roots.length === 0) {
+    if (!list.length && roots.length === 0 && pinnedCount === 0) {
       content = this.emptyState(t, "folder-plus", "Add the folders that hold your repositories",
         "The launcher reads them once and keeps the list. Refresh reads them again.",
         h_flex().gap(8)
           .child(button(t, "rl-add-first", "Add folder…", (cx) => this.addRoot(cx), { primary: true, symbol: "plus" }))
           .when(remoteMachines().length > 0, (e) => e.child(button(t, "rl-add-remote-first", "Folder on another machine…", (cx) => this.openSettings(cx), { symbol: "folder-plus" }))));
-    } else if (!list.length && c.repos.length === 0 && scanning) {
+    } else if (!list.length && totalCount === 0 && scanning) {
       content = this.emptyState(t, null, "Looking for repositories…", roots.map((r) => placeLabel(r.id)).join("  ·  "));
-    } else if (!list.length && c.repos.length === 0) {
+    } else if (!list.length && totalCount === 0) {
       content = this.emptyState(t, "repo", "No repositories found",
         `The search opens ${3} folder levels under each root folder.`,
         button(t, "rl-rescan", "Refresh", (cx) => { memory.scanningSince = 0; this.scan(cx, { quiet: false }); }, { symbol: "refresh" }));
@@ -913,7 +1017,7 @@ export default class RepoLauncher extends View {
       .when(Boolean(action), (e) => e.child(div().mt(8).child(action)));
   }
 
-  spaceBadge(t, repo, open = spacesFor(repo.path, repo.machine ?? null)) {
+  spaceBadge(t, repo, open = spacesFor(repo.path, repo.machine ?? null, undefined, undefined, { exact: isHomeRepo(repo), name: repo.name })) {
     if (!open.length) return null;
     const space = open[0];
     const color = spaceColor(t, space) ?? t.accent;
@@ -948,7 +1052,7 @@ export default class RepoLauncher extends View {
 
   repoRow(t, r, selected) {
     const { repo, parent, match, fav } = r;
-    const open = spacesFor(repo.path, repo.machine ?? null);
+    const open = spacesFor(repo.path, repo.machine ?? null, undefined, undefined, { exact: isHomeRepo(repo), name: repo.name });
     const color = open.length ? spaceColor(t, open[0]) : repoColor(repo.name);
     const badge = this.spaceBadge(t, repo, open);
     const branch = open[0]?.branch;
@@ -969,6 +1073,7 @@ export default class RepoLauncher extends View {
               .child(svg(icon("branch")).size(11))
               .child(div().max_w(140).truncate().child(branch)))))
           .child(highlighted(parent, match?.path, { color: t.dim, hit: t.accent, size: 11 })))
+        .when(Boolean(repo.pinned), (e) => e.child(pill(t, "pinned")))
         .when(Boolean(repo.machine), (e) => e.child(pill(t, repo.machine, { max: 110 })))
         .when(Boolean(badge), (e) => e.child(badge))
         .child(h_flex().id(`rl-star-${repoId(repo)}`).size(28).flex_none().items_center().justify_center().rounded(7)
@@ -992,7 +1097,7 @@ export default class RepoLauncher extends View {
     const actions = this.actions();
     if (this.actionAt >= actions.length) this.actionAt = 0;
     const free = Boolean(repo.free);
-    const open = free ? [] : spacesFor(repo.path, repo.machine ?? null);
+    const open = free ? [] : spacesFor(repo.path, repo.machine ?? null, undefined, undefined, { exact: isHomeRepo(repo), name: repo.name });
     const targets = this.targets();
     const picked = targets.find((x) => x.value === this.target(targets));
     const target = picked?.space ?? null;
@@ -1163,6 +1268,30 @@ export default class RepoLauncher extends View {
         .child(div().flex_1())
         .child(div().text_size(11).text_color(t.dim).child(c.scannedAt ? `Scanned ${ago(c.scannedAt)}` : "")));
 
+    // Pinned folders without .git.
+    const pinnedEntries = this.pinnedRepos(s, c.machines ?? {});
+    const pinTarget = this.pinMachine && known.includes(this.pinMachine) ? this.pinMachine : null;
+    const pinMachines = [{ value: "", label: "This computer" }, ...known.map((m) => ({ value: m, label: m }))];
+    const pinnedCard = v_flex().gap(6)
+      .children(pinnedEntries.map((entry, i) => h_flex().id(`rl-pin-${i}`).h(40).px(10).gap(10).items_center().rounded(9).bg(t.raised)
+        .child(svg(icon("folder")).size(16).text_color(t.accent))
+        .child(div().flex_none().font_semibold().text_size(12.5).child(entry.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(displayPath(entry.path, infoOf(entry.machine))))
+        .when(Boolean(entry.machine), (e) => e.child(pill(t, entry.machine, { max: 110 })))
+        .child(iconButton(t, `rl-pin-del-${i}`, "trash", (cx) => this.removePinned(entry, cx), { tooltip: "Remove pinned folder", size: 28 }))))
+      .when(known.length > 0, (e) => e.child(h_flex().gap(8).pt(2).items_center()
+        .child(div().text_size(11.5).text_color(t.dim).child("Machine:"))
+        .child(segmented(t, "rl-pin-machine", pinMachines, pinTarget ?? "", (v, cx) => { this.pinMachine = v || null; cx.notify(); }))))
+      .child(h_flex().gap(8).pt(2).items_center()
+        .child(h_flex().w(140).flex_none().h(30).px(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(Input.new(this.pinName).flex_1().h_full().text_size(12)))
+        .child(h_flex().flex_1().min_w(0).h(30).px(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(Input.new(this.pinPath).flex_1().h_full().text_size(12)))
+        .when(!pinTarget, (e) => e.child(button(t, "rl-pin-browse", "Browse…", (cx) => this.browsePinned(cx), { symbol: "folder" })))
+        .child(button(t, "rl-pin-add", "Pin", (cx) => this.addPinned(cx), { primary: true, symbol: "plus" })));
+
     // Reuse.
     const reuse = v_flex().gap(10)
       .child(h_flex().gap(10).items_center()
@@ -1253,6 +1382,7 @@ export default class RepoLauncher extends View {
 
     const body = v_flex().id("rl-settings").h(SETTINGS_H).w_full().flex_none().overflow_y_scrollbar().p(16).gap(12)
       .child(this.card(t, "Repository folders", `The launcher looks for Git repositories down to 3 folder levels under each folder. It reads them again only when you add or remove a folder, or click Refresh. A repository on another machine opens in a space on that machine.`, roots))
+      .child(this.card(t, "Pinned folders", "Folders without a .git directory, such as a bare-repository dotfiles home (~). They appear in search, favorites and recent items.", pinnedCard))
       .child(this.card(t, "Open space", "A repository has an open space when one of the space's terminals works in it.", reuse))
       .child(this.card(t, "Shortcut", "The keys that open this launcher.", shortcut))
       .child(this.card(t, "Agent arguments", "Added after the command of each agent, for example --dangerously-skip-permissions. The launcher keeps the list of agents. Click Refresh agents after you install or remove an agent.", args))

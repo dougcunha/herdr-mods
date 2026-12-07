@@ -16,6 +16,7 @@ const AGENTS = `${MOD}.agents`;
 const DEFAULTS = {
   roots: [], // folders on this computer
   remoteRoots: [], // folders on other machines: { machine, path }
+  pinned: [], // folders without .git: { path, name, machine }
   favorites: [],
   reuse: true,
   reuseMode: "tab", // "tab" | "split" | "go"
