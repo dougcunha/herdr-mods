@@ -242,6 +242,18 @@ agy runs `SessionStart` at the first prompt of a session.
 5. Run `opencode plugin list`. The list must show
    `~/.config/opencode/herdr-agent-resume`.
 
+**OpenCode Agents panel status (optional OSC 7501 workaround)**: if OpenCode
+does not appear in Herdr's Agents panel (when `HERDR_ENV`/`HERDR_SOCKET_PATH`
+are not set for the OpenCode process), install the companion OSC 7501 TUI plugin:
+
+1. Create the folder `~/.config/opencode/herdr-osc-status/`.
+2. Copy `hooks/opencode-osc-status.js` into it as `tui.js`.
+3. OpenCode 2: add `"./herdr-osc-status"` to `plugins` in
+   `~/.config/opencode/cli.json`.
+4. OpenCode 1: add `"./herdr-osc-status/tui.js"` to `plugin` in
+   `~/.config/opencode/tui.jsonc`.
+5. Remove the entry once Herdr ships native OSC 7501 OpenCode support.
+
 **Codex**: nothing to install. Do not add a hook to `~/.codex/hooks.json`
 (see "How it works").
 
@@ -260,7 +272,8 @@ record the session id.
 
 1. Remove the hooks from `~/.claude/settings.json` and
    `~/.gemini/config/hooks.json`, and the plugin entry from the OpenCode
-   config and the `~/.config/opencode/herdr-agent-resume/` folder.
+   config and the `~/.config/opencode/herdr-agent-resume/` (and
+   `~/.config/opencode/herdr-osc-status/`, if installed) folder.
 2. Remove the `agent-resume` block from your layout and the
    `~/.config/herdr-app/mods/agent-resume/` folder.
 3. The labels stay on the open terminals until they close. To remove them now:
