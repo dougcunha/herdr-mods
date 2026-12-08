@@ -193,7 +193,14 @@ export default class SpaceIssues extends View {
         : dialog === "field" ? FieldMenu
         : dialog === "row" ? RowMenu
         : AgentDialog;
-      this.dialog = cx.new(Cmp, props());
+      try {
+        this.dialog = cx.new(Cmp, props());
+      } catch (e) {
+        notify({ title: "Could not open dialog", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
+        const o = props()?.overlay;
+        if (o) closeOverlay(o);
+        throw e;
+      }
       return;
     }
     // This copy's id: Start agent of a row's menu (row-menu.js) comes back only to the list that opened it.
@@ -368,7 +375,9 @@ export default class SpaceIssues extends View {
       try {
         const c = await context(space);
         if (!current()) return;
+        const repoChanged = JSON.stringify(this.repo) !== JSON.stringify(c.repo);
         this.repo = c.repo; this.github = c.github;
+        if (repoChanged && this.open) cx.notify(this.pageView);
         const linked = await projects(c);
         if (!current()) return;
         this.projects = linked.projects; this.from = linked.from;
@@ -745,39 +754,63 @@ export default class SpaceIssues extends View {
   }
 
   dispatch(i, page) {
-    const title = page.fields.summary;
-    // From a page dialog: the agent's dialog takes its place.
-    if (this.only) closeOverlay(props().overlay);
-    const f = page.fields, branch = isGithub(i) ? `agent/issue-${i.number}-${slug(title)}-${hash(`github-${i.repo}-${i.number}`)}`
-      : `agent/${i.key}-${slug(title)}-${hash(`jira-${i.site}-${i.key}`)}`;
-    const tab = `${i.key} ${title}`.slice(0, 60);
-    openAgentDialog("issues", {
-      kind: "issue", repo: this.repo.main, on: this.repo.on, key: i.key, title, icon: issueKind(f.issuetype?.name, f.labels ?? []),
-      jira: isGithub(i) ? null : {
-        site: i.site,
-        key: i.key,
-        url: browse(i),
-        me: page.me ?? null,
-        status: f.status?.name ?? "",
-        statusCategory: f.status?.statusCategory?.key ?? "",
-        assignee: f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null,
-        points: page.meta?.points ?? null,
-        pointsField: page.pointsField ?? null,
-        components: page.meta?.components ?? [],
-        versions: (page.meta?.versions ?? []).map((v) => v.name),
-        actionContext: { repo: this.repo, space: this.fileSpace(), issue: i, page },
-      },
-      vars: {
-        key: isGithub(i) ? `${i.repo}${i.key}` : i.key, title, url: browse(i), type: f.issuetype?.name ?? "", status: f.status?.name ?? "",
-        priority: f.priority?.name ?? "", labels: (f.labels ?? []).join(", "), description: text(f.description) || "(no description)", tracker: home(i),
-        // The extra fields: each by its placeholder ("none" when empty or not on this issue), and all in {fields}.
-        ...Object.fromEntries(extraFieldNames().map((n) => [placeholderOf(n), ""])),
-        ...Object.fromEntries((page.extra ?? []).map((x) => [x.ph, x.text])),
-        fields: (page.extra ?? []).filter((x) => x.text).map((x) => `## ${x.name}\n\n${x.text}`).join("\n\n"),
-      },
-      // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
-      branches: { work: branch, plan: branch.replace(/^agent\//, "agent/plan-"), investigate: branch.replace(/^agent\//, "agent/investigate-") }, tabs: { work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
-    });
+    if (!this.repo?.main) {
+      notify({ title: "Could not open Start agent", body: "No git repository found for this space. Refresh the list and try again.", level: "warning", timeout: 5000 });
+      return;
+    }
+    try {
+      const f = page?.fields ?? i?.fields ?? {};
+      const title = f.summary ?? "";
+      // From a page dialog: the agent's dialog takes its place.
+      if (this.only) closeOverlay(props().overlay);
+      const branch = isGithub(i) ? `agent/issue-${i.number}-${slug(title)}-${hash(`github-${i.repo}-${i.number}`)}`
+        : `agent/${i.key}-${slug(title)}-${hash(`jira-${i.site}-${i.key}`)}`;
+      const tab = `${i.key} ${title}`.slice(0, 60);
+      const descMd = text(f.description) || "(no description)";
+      const sp = this.fileSpace();
+      const slimSpace = sp ? {
+        id: sp.id, name: sp.name, folder: sp.folder, machine: sp.machine ?? null,
+        branch: sp.branch ?? null, tabs: (sp.tabs ?? []).map((t) => ({ id: t.id })),
+      } : null;
+      const slimFields = {
+        summary: title,
+        issuetype: f.issuetype ? { name: f.issuetype.name ?? "" } : null,
+        status: f.status ? { name: f.status.name ?? "" } : null,
+        priority: f.priority ? { name: f.priority.name ?? "" } : null,
+        labels: f.labels ?? [],
+      };
+      const slimIssue = { key: i.key, site: i.site, repo: i.repo ?? "", url: i.url ?? browse(i), fields: slimFields };
+      const slimPage = { fields: { ...slimFields, description: descMd }, extra: (page?.extra ?? []).map((x) => ({ name: x.name, ph: x.ph, text: x.text })) };
+      openAgentDialog("issues", {
+        kind: "issue", repo: this.repo.main, on: this.repo.on, key: i.key, title, icon: issueKind(f.issuetype?.name, f.labels ?? []),
+        jira: isGithub(i) ? null : {
+          site: i.site,
+          key: i.key,
+          url: browse(i),
+          me: page?.me ?? null,
+          status: f.status?.name ?? "",
+          statusCategory: f.status?.statusCategory?.key ?? "",
+          assignee: f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null,
+          points: page?.meta?.points ?? null,
+          pointsField: page?.pointsField ?? null,
+          components: page?.meta?.components ?? [],
+          versions: (page?.meta?.versions ?? []).map((v) => v.name),
+          actionContext: { repo: this.repo, space: slimSpace, issue: slimIssue, page: slimPage },
+        },
+        vars: {
+          key: isGithub(i) ? `${i.repo}${i.key}` : i.key, title, url: browse(i), type: f.issuetype?.name ?? "", status: f.status?.name ?? "",
+          priority: f.priority?.name ?? "", labels: (f.labels ?? []).join(", "), description: descMd, tracker: home(i),
+          // The extra fields: each by its placeholder ("none" when empty or not on this issue), and all in {fields}.
+          ...Object.fromEntries(extraFieldNames().map((n) => [placeholderOf(n), ""])),
+          ...Object.fromEntries((page?.extra ?? []).map((x) => [x.ph, x.text])),
+          fields: (page?.extra ?? []).filter((x) => x.text).map((x) => `## ${x.name}\n\n${x.text}`).join("\n\n"),
+        },
+        // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
+        branches: { work: branch, plan: branch.replace(/^agent\//, "agent/plan-"), investigate: branch.replace(/^agent\//, "agent/investigate-") }, tabs: { work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
+      });
+    } catch (e) {
+      notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
+    }
   }
 
   // One row from its item and the styles `render` picked once (`s`). Built once per
