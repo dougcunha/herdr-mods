@@ -84,3 +84,21 @@ A real skill folder that `npx skills` installed (it has a Lock entry). The mod c
 **Not in the Clone**: the Manifest asks for a skill that the Clone does not have.
 
 **Not cloned**: a skill of a repository that is not the Catalog, and the mod has no Source clone of that repository yet (or could not clone it).
+
+### Context
+
+**Context footprint**:
+The estimated token cost a skill adds to an agent's context, split into Always-loaded and On-demand.
+_Avoid_: context size, token weight
+
+**Always-loaded**:
+The portion of a skill (`name` and `description`) included in the agent's prompt on every turn when model invocation is enabled.
+_Avoid_: passive cost, header cost
+
+**On-demand**:
+The portion of a skill (`SKILL.md` body and `references/`) loaded into context only when the skill is invoked.
+_Avoid_: active cost, lazy cost
+
+**Manual skill**:
+A skill with `disable-model-invocation` enabled that only enters context when explicitly invoked by the user, contributing zero Always-loaded cost.
+_Avoid_: slash-only skill, hidden skill

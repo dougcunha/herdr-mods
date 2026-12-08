@@ -22,8 +22,10 @@
 //       catalogAs: the name by which the caller found the clone. A skills.yaml with `catalog:` is
 //       read and changed only with the clone of that Catalog (see `catalogProblem` of read()).
 //   { op: "source", sourcesRoot, repo }          → { dir, url, exists }: the clone of another repository
-//   { op: "list", dir }                          → { skills: [{ name, desc }] } of a clone
-//   { op: "details", clone }                     → { catalog, skills: [{ name, desc, bundles }], orphans }
+//   { op: "sources", sourcesRoot }               → { sources: [{ repo, dir, skills }] }: all cloned Source repositories
+//   { op: "list", dir }                          → { skills: [{ name, desc, ...meta }] } of a clone
+//   { op: "details", clone }                     → { catalog, skills: [{ name, desc, bundles, ...meta }], orphans }
+//   { op: "inspect", dir, file? }                → { meta, rawSkillMd, body, files } or { rel, bytes, binary, truncated, text, ext }
 //   { op: "init", clone, repo }                  → { created, skills }: writes a first bundles.yaml (an empty `core`) into a clone that has none
 //   { op: "curate", clone, createBundle, assign, unassign, deleteBundle, deleteSkill }
 //                                                → { changed, errors }: changes bundles.yaml (see curate())
@@ -225,18 +227,245 @@ function repoOfFolder(folder) {
   return url ? repoKey(url) : null;
 }
 
-/** The skills of a clone with the description of each SKILL.md: [{ name, desc }]. */
+const SKIP_META = new Set([".git", "node_modules", "__pycache__", "__pypackages__"]);
+const META_GROUPS = new Set(["scripts", "references", "assets", "agents"]);
+const MAX_PREVIEW_BYTES = 256 * 1024;
+
+function unquoteYaml(s) {
+  const t = s.trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    const inner = t.slice(1, -1);
+    return t.startsWith('"') ? inner.replace(/\\"/g, '"').replace(/\\n/g, "\n") : inner.replace(/''/g, "'");
+  }
+  return t;
+}
+
+function foldBlock(lines, style) {
+  const nonEmpty = lines.filter((l) => l.trim().length > 0);
+  const indent = nonEmpty.length ? Math.min(...nonEmpty.map((l) => /^\s*/.exec(l)[0].length)) : 0;
+  const stripped = lines.map((l) => (l.length >= indent ? l.slice(indent) : ""));
+  let out;
+  if (style.startsWith(">")) {
+    const paras = [];
+    let cur = [];
+    for (const l of stripped) {
+      if (!l.trim()) { if (cur.length) { paras.push(cur.join(" ")); cur = []; } else paras.push(""); }
+      else cur.push(l.trim());
+    }
+    if (cur.length) paras.push(cur.join(" "));
+    out = paras.join("\n");
+  } else {
+    out = stripped.join("\n");
+  }
+  if (style.endsWith("+")) return out;
+  return out.replace(/\s+$/, "");
+}
+
+/** Parses SKILL.md YAML frontmatter and body without dependencies. */
+export function parseSkillMd(text) {
+  const raw = String(text ?? "");
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  if (!match) {
+    return { name: "", desc: "", manual: false, argumentHint: null, userInvocable: null, compatibility: null, metadata: {}, body: raw };
+  }
+  const fmLines = match[1].split(/\r?\n/);
+  const body = raw.slice(match[0].length).replace(/^(?:\r?\n)+/, "");
+  const fields = {};
+  const metadata = {};
+  for (let i = 0; i < fmLines.length; i++) {
+    const line = fmLines[i];
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    const km = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (!km) continue;
+    const key = km[1].toLowerCase();
+    const val = km[2].trim();
+    if (/^[>|][+-]?$/.test(val)) {
+      const block = [];
+      while (i + 1 < fmLines.length && (/^\s+/.test(fmLines[i + 1]) || !fmLines[i + 1].trim())) {
+        i++;
+        block.push(fmLines[i]);
+      }
+      fields[key] = foldBlock(block, val);
+    } else if (!val && key === "metadata") {
+      while (i + 1 < fmLines.length && (/^\s+/.test(fmLines[i + 1]) || !fmLines[i + 1].trim())) {
+        i++;
+        const sub = /^\s+([A-Za-z0-9_.-]+):\s*(.*)$/.exec(fmLines[i]);
+        if (sub) metadata[sub[1]] = unquoteYaml(sub[2]);
+      }
+    } else {
+      fields[key] = unquoteYaml(val);
+    }
+  }
+  return {
+    name: fields.name ?? "",
+    desc: fields.description ?? "",
+    manual: /^true$/i.test(fields["disable-model-invocation"] ?? ""),
+    argumentHint: fields["argument-hint"] || null,
+    userInvocable: fields["user-invocable"] !== undefined ? !/^false$/i.test(fields["user-invocable"]) : null,
+    compatibility: fields.compatibility || null,
+    metadata,
+    body,
+  };
+}
+
+function isTextFile(path, size) {
+  if (size === 0) return true;
+  let fd;
+  try {
+    fd = fs.openSync(path, "r");
+    const len = Math.min(size, 8192);
+    const buf = Buffer.allocUnsafe(len);
+    const readBytes = fs.readSync(fd, buf, 0, len, 0);
+    return !buf.subarray(0, readBytes).includes(0);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+  }
+}
+
+function walkSkillFiles(base, dir = base, out = []) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    if (SKIP_META.has(e.name)) continue;
+    const full = join(dir, e.name);
+    if (e.isDirectory()) walkSkillFiles(base, full, out);
+    else if (e.isFile()) {
+      let bytes = 0;
+      try { bytes = fs.statSync(full).size; } catch { continue; }
+      const rel = slashed(relative(base, full));
+      const top = rel.includes("/") ? rel.slice(0, rel.indexOf("/")) : "";
+      const group = rel === "SKILL.md" ? "skill" : (META_GROUPS.has(top) ? top : "other");
+      out.push({ full, rel, bytes, group });
+    }
+  }
+  return out;
+}
+
+/** Computes context footprint and folder metrics for a skill folder. */
+export function skillMeta(dir, fallbackName = basename(dir)) {
+  const list = walkSkillFiles(dir);
+  let rawSkillMd = "";
+  try { rawSkillMd = fs.readFileSync(join(dir, "SKILL.md"), "utf8"); } catch {}
+  const parsed = parseSkillMd(rawSkillMd);
+  const counts = { scripts: 0, references: 0, assets: 0, agents: 0, other: 0 };
+  const bytes = { scripts: 0, references: 0, assets: 0, agents: 0 };
+  let totalBytes = 0;
+  let skillMdBytes = 0;
+  let refChars = 0;
+  for (const f of list) {
+    totalBytes += f.bytes;
+    if (f.group === "skill") { skillMdBytes = f.bytes; continue; }
+    counts[f.group] = (counts[f.group] ?? 0) + 1;
+    if (f.group in bytes) bytes[f.group] += f.bytes;
+    if (f.group === "references" && isTextFile(f.full, f.bytes)) {
+      try { refChars += fs.readFileSync(f.full, "utf8").length; } catch {}
+    }
+  }
+  const effectiveName = parsed.name || fallbackName;
+  const alwaysTokens = parsed.manual ? 0 : Math.ceil((effectiveName.length + parsed.desc.length) / 4);
+  const bodyTokens = Math.ceil(parsed.body.length / 4);
+  const refTokens = Math.ceil(refChars / 4);
+  const skillMdLines = rawSkillMd ? rawSkillMd.split(/\r?\n/).length : 0;
+  return {
+    dir: slashed(dir),
+    desc: parsed.desc,
+    manual: parsed.manual,
+    argumentHint: parsed.argumentHint,
+    userInvocable: parsed.userInvocable,
+    compatibility: parsed.compatibility,
+    metadata: parsed.metadata,
+    alwaysTokens,
+    bodyTokens,
+    refTokens,
+    skillMdBytes,
+    skillMdLines,
+    totalBytes,
+    fileCount: list.length,
+    counts,
+    bytes,
+    hasScripts: counts.scripts > 0,
+    hasReferences: counts.references > 0,
+    hasAssets: counts.assets > 0,
+    hasAgents: counts.agents > 0,
+  };
+}
+
+/** The skills of a clone with metadata and context footprint: [{ name, desc, ...meta }]. */
 function listSkills(dir) {
   const out = [];
   for (const [name, folder] of cloneSkills(dir)) {
-    let desc = "";
-    try {
-      const m = /^description:\s*(.+?)\s*$/im.exec(fs.readFileSync(join(folder, "SKILL.md"), "utf8").slice(0, 4000));
-      if (m) desc = unquote(m[1]);
-    } catch {}
-    out.push({ name, desc });
+    out.push({ name, ...skillMeta(folder, name) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Discovers every cloned repository under `sourcesRoot` (depth 1 or 2). */
+function listSourceClones(sourcesRoot) {
+  if (!sourcesRoot || !fs.existsSync(sourcesRoot)) return [];
+  const found = [];
+  let top;
+  try { top = fs.readdirSync(sourcesRoot, { withFileTypes: true }); } catch { return []; }
+  for (const e1 of top) {
+    if (!e1.isDirectory()) continue;
+    const p1 = join(sourcesRoot, e1.name);
+    if (fs.existsSync(join(p1, ".git"))) { found.push({ dir: p1, fallback: e1.name }); continue; }
+    let sub;
+    try { sub = fs.readdirSync(p1, { withFileTypes: true }); } catch { continue; }
+    for (const e2 of sub) {
+      if (!e2.isDirectory()) continue;
+      const p2 = join(p1, e2.name);
+      if (fs.existsSync(join(p2, ".git"))) found.push({ dir: p2, fallback: `${e1.name}/${e2.name}` });
+    }
+  }
+  return found
+    .map(({ dir, fallback }) => ({ repo: repoOfFolder(dir) || fallback, dir: slashed(dir), skills: listSkills(dir) }))
+    .sort((a, b) => a.repo.localeCompare(b.repo));
+}
+
+/** Inspects a skill folder (file tree + SKILL.md) or previews one file inside it safely. */
+function inspectSkill({ dir, file = null }) {
+  if (!dir || !lstat(dir)?.isDirectory() || !fs.existsSync(join(dir, "SKILL.md"))) {
+    throw fault("no_skill_dir", `${slashed(String(dir ?? ""))} is not a skill folder.`);
+  }
+  if (file) {
+    if (typeof file !== "string" || !file.trim() || isAbsolute(file)) throw fault("invalid_file", "Invalid file path.");
+    const dirReal = real(dir);
+    const target = resolve(dir, file);
+    const targetReal = real(target);
+    if (!dirReal || !targetReal || !targetReal.startsWith(dirReal + sep) || !fs.statSync(target).isFile()) {
+      throw fault("invalid_file", "File is outside the skill folder or does not exist.");
+    }
+    const bytes = fs.statSync(target).size;
+    const binary = !isTextFile(target, bytes);
+    const ext = basename(target).includes(".") ? basename(target).split(".").pop().toLowerCase() : "";
+    const rel = slashed(relative(dir, target));
+    if (binary) return { rel, bytes, binary: true, truncated: false, text: null, ext };
+    const readLen = Math.min(bytes, MAX_PREVIEW_BYTES);
+    const buf = Buffer.allocUnsafe(readLen);
+    let fd;
+    let got = 0;
+    try {
+      fd = fs.openSync(target, "r");
+      got = fs.readSync(fd, buf, 0, readLen, 0);
+    } finally {
+      if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+    }
+    return { rel, bytes, binary: false, truncated: bytes > MAX_PREVIEW_BYTES, text: buf.subarray(0, got).toString("utf8"), ext };
+  }
+  const rawSkillMd = fs.readFileSync(join(dir, "SKILL.md"), "utf8");
+  const parsed = parseSkillMd(rawSkillMd);
+  const order = { skill: 0, scripts: 1, references: 2, assets: 3, agents: 4, other: 5 };
+  const filesList = walkSkillFiles(dir).map((f) => {
+    const textFile = isTextFile(f.full, f.bytes);
+    let tokens = null;
+    if (textFile && (f.group === "references" || f.group === "skill")) {
+      try { tokens = Math.ceil(fs.readFileSync(f.full, "utf8").length / 4); } catch {}
+    }
+    return { rel: f.rel, bytes: f.bytes, group: f.group, isText: textFile, tokens };
+  }).sort((a, b) => (order[a.group] - order[b.group]) || a.rel.localeCompare(b.rel));
+  return { meta: skillMeta(dir, basename(dir)), rawSkillMd, body: parsed.body, files: filesList };
 }
 
 // ---- hashes of a skill folder (to know if a Copy of `npx skills` has changes) ------------------
@@ -473,14 +702,46 @@ function read({ project, clone, catalogRepo = null, catalogAs = null, sourcesRoo
     return [good && (block.extra.has(name) || !result.manifest) ? "extra" : "stale", from];
   };
 
+  const metaCache = new Map();
+  const metaOf = (folder, name) => {
+    if (!folder || !fs.existsSync(join(folder, "SKILL.md"))) return null;
+    const k = `${real(folder) ?? folder}|${name}`;
+    if (!metaCache.has(k)) metaCache.set(k, skillMeta(folder, name));
+    return metaCache.get(k);
+  };
+  const projectFolderOf = (name) => {
+    const entries = found.get(name) ?? none;
+    for (let i = 0; i < AGENT_DIRS.length; i++) {
+      if (entries[i].kind === "dir") {
+        const p = join(project, AGENT_DIRS[i], name);
+        if (fs.existsSync(join(p, "SKILL.md"))) return p;
+      }
+    }
+    for (const e of entries) {
+      if (e.kind === "link" && !e.own && e.to && fs.existsSync(join(e.to, "SKILL.md"))) return e.to;
+    }
+    return null;
+  };
+  const resolveMeta = (name, state, from) => {
+    if (state === "absent" || state === "unsupported") return null;
+    if (state === "local" || state === "conflict") {
+      const localDir = projectFolderOf(name);
+      if (localDir) return metaOf(localDir, name);
+    }
+    const target = clones.of(from)?.skills.get(name);
+    if (target) return metaOf(target, name);
+    const linkTo = (found.get(name) ?? none).find((e) => e.kind === "link" && e.to)?.to;
+    return linkTo ? metaOf(linkTo, name) : null;
+  };
+
   for (const [name, w] of required) {
     const [state, from] = stateOf(name, w);
-    result.rows.push({ name, state, repo: from, from: w.from, tracked: tracked.has(name) });
+    result.rows.push({ name, state, repo: from, from: w.from, tracked: tracked.has(name), meta: resolveMeta(name, state, from) });
   }
   for (const name of [...found.keys()].sort()) {
     if (required.has(name)) continue;
     const [state, from] = stateOf(name, null);
-    result.rows.push({ name, state, repo: from, from: [], tracked: tracked.has(name) });
+    result.rows.push({ name, state, repo: from, from: [], tracked: tracked.has(name), meta: resolveMeta(name, state, from) });
   }
   result.lockOther = Object.values(lock).filter((e) => !clones.of(lockSource(e))).length;
   return result;
@@ -967,8 +1228,10 @@ function main() {
     out = { catalog, skills: [...skills.keys()], error };
   } else if (input.op === "read") out = read(input);
   else if (input.op === "source") out = sourceClone(input.sourcesRoot, input.repo);
+  else if (input.op === "sources") out = { sources: listSourceClones(input.sourcesRoot) };
   else if (input.op === "list") out = { skills: listSkills(input.dir) };
   else if (input.op === "details") out = catalogDetails(input.clone);
+  else if (input.op === "inspect") out = inspectSkill(input);
   else if (input.op === "init") out = initCatalog(input);
   else if (input.op === "curate") out = curate(input);
   else if (input.op === "apply") out = apply(input);
@@ -976,7 +1239,10 @@ function main() {
   process.stdout.write(JSON.stringify(out));
 }
 
-try { main(); } catch (e) {
-  process.stderr.write(String(e?.message ?? e));
-  process.exit(1);
+const isEntry = process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);
+if (isEntry) {
+  try { main(); } catch (e) {
+    process.stderr.write(String(e?.message ?? e));
+    process.exit(1);
+  }
 }

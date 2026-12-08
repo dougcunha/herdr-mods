@@ -1,36 +1,13 @@
-// The views of the mod: the panel (Dock panel, pane or dialog) and the status bar item.
-// Each view gets the model that main.js builds (see model() there).
+// The views of the mod: the master-detail panel (Dock panel, pane or dialog) and the status bar item.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Input } from "gpui-base";
-import { props, shared, closeOverlay } from "herdr";
+import { v_flex, h_flex } from "gpui-base";
+import { closeOverlay } from "herdr";
 import { fill } from "./text.js";
-import { STATES, toLink } from "./status.js";
+import { STATES, toLink, formatTokens, formatBytes } from "./status.js";
+import { ICON, MONO, tint, stop, stateColor, dialogId, ownDialog, button, iconButton, pill, badge, chip, checkBox, field } from "./ui.js";
+import { detailView } from "./detail.js";
 
-const ICON = (name) => `mods/skill-bundles/${name}.svg`;
-const MONO = (s) => s?.font_family ?? "JetBrains Mono";
-
-/** A translucent version of a hex color. Theme names pass through. */
-const tint = (color, alpha = "24") => (/^#[0-9a-f]{6}$/i.test(color || "") ? color + alpha : color);
-
-const stop = (_e, cx) => cx.stop_propagation();
-
-function stateColor(t, state) {
-  switch (state) {
-    case "linked": return t.ansi2;
-    case "copy": case "stale": return t.ansi3;
-    case "missing": case "conflict": case "absent": return t.ansi1;
-    case "extra": return t.ansi5;
-    default: return t.dim;
-  }
-}
-
-/** The dialog that shows this mod: its own overlay or the Dock's panel dialog. */
-const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? null;
-// A dialog of this mod's own (not a panel dialog of the dock, whose title row has its own ×): the header shows an ×.
-const ownDialog = () => { const o = props()?.overlay; return o && shared("kanban.panelDialog")?.id !== o ? o : null; };
-
-/** In a dialog, a click gives the panel the keyboard, so Esc closes the dialog (see AGENTS.md). */
 function dialogKeys(el, handle) {
   return el.track_focus(handle)
     .on_mouse_down("left", () => { if (dialogId()) handle.focus(); })
@@ -40,40 +17,7 @@ function dialogKeys(el, handle) {
     });
 }
 
-/** A text button. `kind`: "primary" (solid), "danger" or plain. */
-function button(t, id, label, onClick, { kind = "plain", disabled = false, tip = null, icon = null } = {}) {
-  const solid = kind === "primary";
-  const fg = disabled ? t.dim : solid ? t.solid_foreground : kind === "danger" ? t.ansi1 : t.foreground;
-  return h_flex().id(id).h(24).px(9).gap(5).flex_none().items_center().justify_center().rounded(6).text_size(12)
-    .bg(solid && !disabled ? t.solid : t.raised).border_1().border_color(solid && !disabled ? t.solid : t.border)
-    .text_color(fg)
-    .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.bg(solid ? tint(t.solid, "dd") : t.hover)))
-    .when(Boolean(tip), (e) => e.tooltip(tip))
-    .on_mouse_down("left", stop)
-    .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onClick(cx); })
-    .when(Boolean(icon), (e) => e.child(svg(ICON(icon)).size(13)))
-    .child(label);
-}
-
-/** A small icon button for the header. */
-function iconButton(t, id, icon, tip, onClick, { spin = false } = {}) {
-  return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(7).cursor_pointer()
-    .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(tip)
-    .on_mouse_down("left", stop)
-    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
-    .child(spin ? svg(ICON("spinner")).size(14).spin(900) : svg(ICON(icon)).size(14));
-}
-
-function pill(t, label, color) {
-  return h_flex().h(18).px(7).gap(5).flex_none().items_center().rounded(9).text_size(10.5)
-    .bg(tint(color, "22")).text_color(color)
-    .child(div().size(6).rounded(3).bg(color))
-    .child(label);
-}
-
-/** A centered message with an optional detail (monospace) and buttons. */
-function message(t, m, title, hint, { detail = null, buttons = [], spin = false, s } = {}) {
+function message(t, title, hint, { detail = null, buttons = [], spin = false, s } = {}) {
   return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
     .child(h_flex().gap(8).items_center()
       .when(spin, (e) => e.child(svg(ICON("spinner")).size(16).spin(900).text_color(t.accent)))
@@ -84,19 +28,32 @@ function message(t, m, title, hint, { detail = null, buttons = [], spin = false,
     .when(buttons.length > 0, (e) => e.child(h_flex().gap(8).flex_wrap().justify_center().children(buttons)));
 }
 
+function segTab(t, id, label, active, onClick, { count = 0 } = {}) {
+  return h_flex().id(id).h(24).px(10).gap(5).flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
+    .when(active, (e) => e.bg(tint(t.accent, "24")).border_1().border_color(tint(t.accent, "66")))
+    .text_color(active ? t.accent : t.muted)
+    .hover((x) => x.bg(active ? tint(t.accent, "30") : t.hover).text_color(active ? t.accent : t.foreground))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+    .child(label)
+    .when(count > 0, (e) => e.child(div().px(5).h(15).flex().items_center().rounded(8).bg(t.ansi1).text_size(10).font_semibold().text_color(t.solid_foreground).child(String(count))));
+}
+
 function header(t, m) {
   const reading = m.cat.fetching || m.cat.state === "cloning";
   const project = m.proj.state === "ready" ? m.proj.name : "";
   return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
     .child(svg(ICON("bundles")).size(16).text_color(t.accent))
     .child(div().flex_none().font_semibold().child(m.str.title))
+    .child(h_flex().gap(2).p(2).rounded(7).bg(t.surface).border_1().border_color(t.border)
+      .child(segTab(t, "sb-tab-project", m.str.tabProject, m.tab === "project" && !m.subMode, (cx) => m.a.tab("project", cx), { count: m.pending }))
+      .child(segTab(t, "sb-tab-catalog", m.str.tabCatalog, m.tab === "catalog" && !m.subMode, (cx) => m.a.tab("catalog", cx))))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(project))
     .child(iconButton(t, "sb-fetch", "refresh", m.str.fetch, (cx) => m.a.reload(cx), { spin: reading }))
     .child(iconButton(t, "sb-settings", "settings", m.str.openSettings, () => m.a.settings()))
     .when(Boolean(ownDialog()), (e) => e.child(iconButton(t, "sb-close", "close", m.str.close ?? "Close", () => closeOverlay(ownDialog()))));
 }
 
-/** The line under the header: the Catalog, its commit and what the person must know about the clone and the project. */
 function catalogLine(t, m) {
   if (m.cat.state !== "ready") return null;
   const c = m.cat;
@@ -113,6 +70,7 @@ function catalogLine(t, m) {
   if (p?.info?.lockOther > 0) notes.push([t.dim, fill(m.str.lockOther, { n: p.info.lockOther })]);
   const at = fill(m.str.catalogAt, { repo: c.catalog.repo, commit: c.commit || "?" }) + (c.own ? ` · ${m.str.ownClone}` : "");
   const busy = Boolean(m.job);
+  if (!notes.length && !m.fixes.length && !p?.info?.oldGitignore) return null;
   return v_flex().flex_none().px(12).py(6).gap(3).border_b(1).border_color(t.border).text_size(11)
     .child(div().truncate().text_color(t.dim).child(at))
     .children(notes.map(([color, text]) => div().text_color(color).child(text)))
@@ -123,78 +81,115 @@ function catalogLine(t, m) {
       .child(button(t, "sb-old-gitignore", m.str.oldGitignoreFix, (cx) => m.a.dropGitignore(cx), { disabled: busy, tip: m.str.oldGitignoreTip }))));
 }
 
-/** The counts and the main buttons of the list. */
-function summary(t, m) {
+// ---- Project tab: budget, filters, grouped/flat 2-line cards ---------------------------------
+
+function projectSummary(t, m) {
   const c = m.proj.counts;
+  const b = m.budget;
   const busy = Boolean(m.job);
   const can = m.linkable && !busy;
-  return v_flex().flex_none().px(12).py(8).gap(8).border_b(1).border_color(t.border)
-    .child(h_flex().gap(6).flex_wrap().items_center()
+  const budgetColor = b.level === "alert" ? t.ansi1 : b.level === "warn" ? t.ansi3 : t.muted;
+  const budgetText = fill(m.str.contextSummary, { tokens: formatTokens(b.alwaysTokens), auto: b.autoCount, manual: b.manualCount });
+  const pendingText = b.pendingAlwaysTokens > 0 ? ` ${fill(m.str.contextPending, { tokens: formatTokens(b.pendingAlwaysTokens) })}` : "";
+
+  return v_flex().flex_none().px(10).py(8).gap(7).border_b(1).border_color(t.border)
+    .child(h_flex().gap(6).items_center().flex_wrap()
+      .child(div().text_size(11.5).font_semibold().text_color(budgetColor).child(budgetText + pendingText)))
+    .child(h_flex().gap(5).flex_wrap().items_center()
       .children(STATES.filter((st) => c[st] > 0).map((st) => pill(t, `${c[st]} ${m.str[`state_${st}`]}`, stateColor(t, st)))))
     .child(h_flex().gap(6).items_center().flex_wrap()
       .child(button(t, "sb-sync", m.str.syncAll, (cx) => m.a.syncAll(cx), { kind: m.work > 0 ? "primary" : "plain", disabled: !can || m.work === 0, tip: m.str.syncAllTip, icon: "refresh" }))
-      .when(!m.plain, (e) => e.child(button(t, "sb-bundles", m.str.bundles, (cx) => (m.hasCatalog ? m.a.mode("bundles", cx) : m.a.settings()), { disabled: busy, tip: m.str.bundlesTip, icon: "bundles" })))
-      .when(m.plain, (e) => e.child(button(t, "sb-use-bundles", m.str.useBundles, (cx) => (m.hasCatalog ? m.a.mode("bundles", cx) : m.a.settings()), { disabled: busy, tip: m.hasCatalog ? m.str.useBundlesTip : m.str.useBundlesNoCatalog, icon: "bundles" })))
-      // Without a Catalog, Add skill goes to the repository view.
-      .child(button(t, "sb-add", m.str.addSkill, (cx) => m.a.mode(m.hasCatalog ? "add" : "repo", cx), { disabled: !can, tip: m.hasCatalog ? m.str.addSkillTip : m.str.addRepoTip, icon: "plus" }))
-      .when(m.hasCatalog, (e) => e.child(button(t, "sb-catalog", m.str.catalog, (cx) => m.a.mode("catalog", cx), { disabled: busy, tip: m.str.catalogTip, icon: "settings" }))))
-    .when(m.plain, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.plainHint)))
-    .when(m.work === 0 && c.linked > 0 && c.conflict === 0 && c.absent === 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.allGood)));
+      .when(!m.plain, (e) => e.child(button(t, "sb-bundles", m.str.bundles, (cx) => (m.hasCatalog ? m.a.subMode("bundles", cx) : m.a.settings()), { disabled: busy, tip: m.str.bundlesTip, icon: "bundles" })))
+      .when(m.plain, (e) => e.child(button(t, "sb-use-bundles", m.str.useBundles, (cx) => (m.hasCatalog ? m.a.subMode("bundles", cx) : m.a.settings()), { disabled: busy, tip: m.hasCatalog ? m.str.useBundlesTip : m.str.useBundlesNoCatalog, icon: "bundles" })))
+      .child(button(t, "sb-add", m.str.addSkill, (cx) => m.a.tab("catalog", cx), { disabled: busy, tip: m.str.addSkillTip, icon: "plus" })))
+    .when(m.plain, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.plainHint)));
 }
 
-/** The actions of a row, by state. */
-function rowActions(t, m, row) {
+function projectFilters(t, m) {
+  const str = m.str;
+  const pf = m.pf;
+  const activeFilter = Boolean(m.projQueryText) || pf.state !== "all" || pf.bundle !== "all" || pf.attrs.size > 0;
+  const bundles = m.proj.manifest?.bundles ?? [];
+  return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(6).items_center().child(field(t, m.projQuery, "search")))
+    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-pf-all", str.filterAll, pf.state === "all", (cx) => m.a.pfState("all", cx)))
+      .child(chip(t, "sb-pf-linked", str.filterLinked, pf.state === "linked", (cx) => m.a.pfState("linked", cx), { accentColor: t.ansi2 }))
+      .child(chip(t, "sb-pf-pending", str.filterPending, pf.state === "pending", (cx) => m.a.pfState("pending", cx), { accentColor: t.ansi3 }))
+      .child(chip(t, "sb-pf-extra", str.filterExtra, pf.state === "extra", (cx) => m.a.pfState("extra", cx), { accentColor: t.ansi5 }))
+      .child(chip(t, "sb-pf-local", str.filterLocal, pf.state === "local", (cx) => m.a.pfState("local", cx))))
+    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-pa-scripts", str.filterScripts, pf.attrs.has("scripts"), (cx) => m.a.pfAttr("scripts", cx), { accentColor: t.ansi4 }))
+      .child(chip(t, "sb-pa-refs", str.filterRefs, pf.attrs.has("references"), (cx) => m.a.pfAttr("references", cx), { accentColor: t.ansi6 }))
+      .child(chip(t, "sb-pa-manual", str.filterManual, pf.attrs.has("manual"), (cx) => m.a.pfAttr("manual", cx), { accentColor: t.ansi3 }))
+      .when(bundles.length > 1, (e) => e.children([
+        div().w(1).h(12).bg(t.border),
+        chip(t, "sb-pb-all", str.allBundles, pf.bundle === "all", (cx) => m.a.pfBundle("all", cx)),
+        ...bundles.map((b) => chip(t, `sb-pb-${b}`, b, pf.bundle === b, (cx) => m.a.pfBundle(pf.bundle === b ? "all" : b, cx))),
+      ])))
+    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-ps-grouped", str.sortGrouped, pf.sort === "grouped", (cx) => m.a.pfSort("grouped", cx)))
+      .child(chip(t, "sb-ps-name", str.sortName, pf.sort === "name", (cx) => m.a.pfSort("name", cx)))
+      .child(chip(t, "sb-ps-always", str.sortAlways, pf.sort === "always", (cx) => m.a.pfSort("always", cx)))
+      .child(chip(t, "sb-ps-ondemand", str.sortOnDemand, pf.sort === "ondemand", (cx) => m.a.pfSort("ondemand", cx)))
+      .when(activeFilter, (e) => e.child(div().id("sb-pf-clear").ml(4).text_size(11).text_color(t.accent).cursor_pointer()
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); m.a.clearFilters("project", cx); })
+        .child(str.clearFilters))));
+}
+
+function rowQuickAction(t, m, row) {
   const busy = Boolean(m.job);
   const can = m.linkable && !busy;
   const id = (k) => `sb-${k}-${row.name}`;
-  const onlySource = row.from.length === 1 && row.from[0] === "sources";
-  const list = [];
-  if (row.state === "missing") list.push(button(t, id("link"), m.str.link, (cx) => m.a.linkOne(row, cx), { disabled: !can }));
-  if (row.state === "copy") list.push(button(t, id("convert"), m.str.convert, (cx) => m.a.linkOne(row, cx), { disabled: !can, tip: m.str.tip_copy }));
+  if (row.state === "missing") return button(t, id("link"), m.str.link, (cx) => m.a.linkOne(row, cx), { disabled: !can, h: 21 });
+  if (row.state === "copy") return button(t, id("convert"), m.str.convert, (cx) => m.a.linkOne(row, cx), { disabled: !can, h: 21 });
   if (row.state === "conflict") {
     const label = m.waiting === `replace:${row.name}` ? m.str.confirmAgain : m.str.replace;
-    list.push(button(t, id("replace"), label, (cx) => m.a.replace(row, cx), { kind: "danger", disabled: !can, tip: m.str.replaceTip }));
+    return button(t, id("replace"), label, (cx) => m.a.replace(row, cx), { kind: "danger", disabled: !can, h: 21 });
   }
-  if (row.state === "extra") list.push(button(t, id("keep"), m.str.keep, (cx) => m.a.keepExtra(row, cx), { disabled: !can || m.plain, tip: m.str.keepTip }));
-  if (row.state === "extra" || row.state === "stale") list.push(button(t, id("remove"), m.str.remove, (cx) => m.a.removeLinks(row, cx), { kind: "danger", disabled: !can, tip: m.str.removeTip }));
+  if (row.state === "extra") return button(t, id("keep"), m.str.keep, (cx) => m.a.keepExtra(row, cx), { disabled: !can || m.plain, h: 21 });
+  if (row.state === "stale") return button(t, id("remove"), m.str.remove, (cx) => m.a.removeLinks(row, cx), { kind: "danger", disabled: !can, h: 21 });
   if (row.state === "local") {
     const label = m.waiting === `local:${row.name}` ? m.str.confirmAgain : m.str.remove;
-    list.push(button(t, id("delete"), label, (cx) => m.a.removeLocal(row, cx), { kind: "danger", disabled: !can, tip: m.str.removeLocalTip }));
+    return button(t, id("delete"), label, (cx) => m.a.removeLocal(row, cx), { kind: "danger", disabled: !can, h: 21 });
   }
-  if (onlySource && !m.plain) list.push(button(t, id("drop"), m.str.dropSource, (cx) => m.a.dropSource(row, cx), { kind: "danger", disabled: busy, tip: m.str.dropSourceTip }));
-  return list;
+  return null;
 }
 
-function skillRow(t, m, row, s) {
+function projectCard(t, m, row, s) {
   const color = stateColor(t, row.state);
-  return h_flex().id(`sb-row-${row.name}`).min_h(30).px(12).gap(8).items_center().hover((x) => x.bg(t.hover))
-    .tooltip(m.str[`tip_${row.state}`])
-    .child(div().size(7).flex_none().rounded(4).bg(color))
-    .child(div().flex_1().min_w(0).truncate().text_size(12).font_family(MONO(s)).child(row.name))
-    .when(row.state !== "linked", (e) => e.child(div().flex_none().text_size(11).text_color(color).child(m.str[`state_${row.state}`])))
-    .children(rowActions(t, m, row));
+  const meta = row.meta;
+  const isSel = m.sel?.name === row.name && (!m.sel?.repo || !row.repo || m.sel.repo.toLowerCase() === row.repo.toLowerCase());
+  const tokValue = m.pf.sort === "ondemand" ? (meta?.bodyTokens ?? 0) : (meta?.alwaysTokens ?? 0);
+  const tokLabel = meta ? (meta.manual && m.pf.sort !== "ondemand" ? "0" : formatTokens(tokValue)) : "";
+  const subParts = [];
+  if (meta?.desc) subParts.push(meta.desc);
+  else if (row.from?.length) subParts.push(row.from.join(", "));
+  else if (row.repo) subParts.push(row.repo);
+  const actBtn = rowQuickAction(t, m, row);
+
+  return v_flex().id(`sb-row-${row.name}`).flex_none().px(10).py(6).gap(3).cursor_pointer()
+    .border_b(1).border_color(tint(t.border, "55"))
+    .when(isSel, (e) => e.bg(tint(t.accent, "1c")))
+    .hover((x) => x.bg(isSel ? tint(t.accent, "24") : t.hover))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); m.a.select({ key: `proj:${row.name}`, name: row.name, dir: meta?.dir ?? null, repo: row.repo, sourceKind: "catalog" }, cx); })
+    .child(h_flex().gap(6).items_center().min_w(0)
+      .child(div().size(7).flex_none().rounded(4).bg(color))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().font_family(MONO(s)).child(row.name))
+      .when(Boolean(meta?.hasScripts), (e) => e.child(badge(t, m.str.scriptsBadge, t.ansi4)))
+      .when(Boolean(meta?.hasReferences), (e) => e.child(badge(t, m.str.refsBadge, t.ansi6)))
+      .when(Boolean(meta?.manual), (e) => e.child(badge(t, m.str.manualBadge, t.ansi3)))
+      .when(Boolean(tokLabel), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${tokLabel} tok`)))
+      .when(row.state !== "linked" && !actBtn, (e) => e.child(div().flex_none().text_size(10.5).text_color(color).child(m.str[`state_${row.state}`])))
+      .when(Boolean(actBtn), (e) => e.child(actBtn)))
+    .child(h_flex().gap(6).items_center().min_w(0).pl(13)
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(subParts[0] || m.str[`tip_${row.state}`]))
+      .when((row.from ?? []).filter((f) => f !== "sources").length > 0, (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child(row.from.filter((f) => f !== "sources").join(", ")))));
 }
 
-/** The key of a group for the folded set: a Bundle and the Sources group can have the same name. */
 const groupKey = (g) => `${g.kind}:${g.key}`;
 
-function groupTitle(t, m, g) {
-  const catalog = m.cat.catalog;
-  const title = g.kind === "bundle" || g.kind === "repo" ? g.key : m.str[`group_${g.kind}`];
-  const desc = g.kind === "bundle" ? catalog?.descriptions.get(g.key) ?? "" : g.kind === "repo" ? sourceNote(m, g.key) : "";
-  const folded = m.collapsed.has(groupKey(g));
-  return h_flex().id(`sb-group-${groupKey(g)}`).h(28).pl(8).pr(12).gap(6).items_center().bg(t.surface).border_b(1).border_color(t.border)
-    .cursor_pointer().hover((x) => x.bg(t.hover))
-    .tooltip(folded ? m.str.expand : m.str.collapse)
-    .on_click((_e, cx) => m.a.toggleGroup(groupKey(g), cx))
-    .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(13).flex_none().text_color(t.dim))
-    .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(title))
-    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(desc))
-    .children(groupActions(t, m, g))
-    .child(div().flex_none().text_size(11).text_color(t.dim).child(String(g.rows.length)));
-}
-
-/** What the title of a repository group says about the clone of that repository. */
 function sourceNote(m, repo) {
   const id = m.srcId(repo);
   const src = m.sources[id];
@@ -205,11 +200,10 @@ function sourceNote(m, repo) {
   return src.behind > 0 ? fill(m.str.sourceBehind, { n: src.behind }) : m.str.sourceCurrent;
 }
 
-/** The batch buttons of a group title: act on every skill of the group. */
 function groupActions(t, m, g) {
   const can = m.linkable && !m.job;
   const key = groupKey(g);
-  const small = (id, label, onClick, opts) => button(t, `sb-all-${id}-${key}`, label, onClick, opts);
+  const small = (id, label, onClick, opts) => button(t, `sb-all-${id}-${key}`, label, onClick, { ...opts, h: 20 });
   const list = [];
   const work = toLink(g.rows).length;
   if (work > 0) list.push(small("link", fill(m.str.linkGroup, { n: work }), (cx) => m.a.linkGroup(key, cx), { disabled: !can, tip: m.str.linkGroupTip }));
@@ -230,39 +224,157 @@ function groupActions(t, m, g) {
   return list;
 }
 
-function listView(t, m, s) {
-  const groups = m.proj.groups;
-  return v_flex().flex_1().min_h(0)
-    .child(summary(t, m))
-    .child(v_flex().id("sb-list").flex_1().min_h(0).overflow_y_scrollbar()
-      .when(groups.length === 0, (e) => e.child(v_flex().p(16).gap(6)
-        .child(div().text_size(13).font_semibold().child(m.str.plainEmpty))
-        .child(div().text_size(12).text_color(t.muted).child(m.str.plainEmptyHint))))
-      .children(groups.flatMap((g) => [groupTitle(t, m, g), ...(m.collapsed.has(groupKey(g)) ? [] : g.rows.map((r) => skillRow(t, m, r, s)))])));
+function groupTitle(t, m, g) {
+  const catalog = m.cat.catalog;
+  const title = g.kind === "bundle" || g.kind === "repo" ? g.key : m.str[`group_${g.kind}`];
+  const desc = g.kind === "bundle" ? catalog?.descriptions.get(g.key) ?? "" : g.kind === "repo" ? sourceNote(m, g.key) : "";
+  const folded = m.collapsed.has(groupKey(g));
+  return h_flex().id(`sb-group-${groupKey(g)}`).h(27).flex_none().pl(8).pr(10).gap(6).items_center().bg(t.surface).border_b(1).border_color(t.border)
+    .cursor_pointer().hover((x) => x.bg(t.hover))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); m.a.toggleGroup(groupKey(g), cx); })
+    .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(13).flex_none().text_color(t.dim))
+    .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(title))
+    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(desc))
+    .children(groupActions(t, m, g))
+    .child(div().flex_none().text_size(11).text_color(t.dim).child(String(g.rows.length)));
 }
 
-/** One line of the Bundle picker: a check box, the name and the description. */
-function bundleChoice(t, m, name, desc) {
-  const core = name === "core";
-  const on = core || m.pick.has(name);
-  return h_flex().id(`sb-pick-${name}`).min_h(34).px(12).py(4).gap(10).items_center()
-    .when(!core, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => m.a.toggle(name, cx)))
-    .child(div().size(16).flex_none().flex().items_center().justify_center().rounded(4).border_1()
-      .border_color(on ? t.accent : t.input).bg(on ? (core ? tint(t.accent, "66") : t.accent) : t.background)
-      .text_size(11).text_color(t.accent_foreground).child(on ? "✓" : ""))
-    .child(v_flex().flex_1().min_w(0)
-      .child(h_flex().gap(6).items_center()
-        .child(div().text_size(12.5).font_semibold().child(name))
-        .when(core, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.always))))
-      .when(Boolean(desc), (e) => e.child(div().text_size(11).text_color(t.muted).child(desc))))
-    .child(div().flex_none().text_size(11).text_color(t.dim).child(String(m.cat.catalog.bundles.get(name)?.length ?? 0)));
+function projectListColumn(t, m, s) {
+  const grouped = m.pf.sort === "grouped";
+  const isEmpty = m.proj.rows.length === 0;
+  const noMatches = !isEmpty && m.filteredProjRows.length === 0;
+  return v_flex().flex_1().h_full().min_h(0).min_w(0).overflow_hidden()
+    .child(projectSummary(t, m))
+    .child(projectFilters(t, m))
+    .child(div().flex_1().min_h(0).min_w(0).overflow_hidden()
+      .child(v_flex().id("sb-proj-list").size_full().min_h(0).min_w(0).overflow_y_scrollbar()
+        .when(isEmpty, (e) => e.child(v_flex().p(16).gap(6)
+          .child(div().text_size(13).font_semibold().child(m.str.plainEmpty))
+          .child(div().text_size(12).text_color(t.muted).child(m.str.plainEmptyHint))))
+        .when(noMatches, (e) => e.child(v_flex().p(16).gap(8)
+          .child(div().text_size(12).text_color(t.dim).child(m.str.noMatches))
+          .child(button(t, "sb-proj-empty-clear", m.str.clearFilters, (cx) => m.a.clearFilters("project", cx)))))
+        .when(!isEmpty && !noMatches && grouped, (e) => e.children(m.filteredGroups.flatMap((g) => [
+          groupTitle(t, m, g),
+          ...(m.collapsed.has(groupKey(g)) ? [] : g.rows.map((r) => projectCard(t, m, r, s))),
+        ])))
+        .when(!isEmpty && !noMatches && !grouped, (e) => e.children(m.filteredProjRows.map((r) => projectCard(t, m, r, s))))));
 }
+
+// ---- Catalog tab: source bar, filters, 2-line marketplace cards -------------------------------
+
+function catalogSourceBar(t, m) {
+  const str = m.str;
+  const cf = m.cf;
+  const catRepo = m.cat.state === "ready" ? (m.cat.catalog.repo || m.cat.slug) : null;
+  const sources = m.catalogIndex.sources ?? [];
+  return v_flex().flex_none().border_b(1).border_color(t.border)
+    .when(m.proj.state === "none", (e) => e.child(div().px(10).py(5).bg(tint(t.accent, "14")).border_b(1).border_color(t.border)
+      .text_size(11).text_color(t.muted).child(str.noProjectCatalogHint)))
+    .child(h_flex().px(10).py(7).gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-src-all", str.allSources, cf.source === "all", (cx) => m.a.cfSource("all", cx)))
+      .when(Boolean(catRepo), (e) => e.child(chip(t, "sb-src-catalog", catRepo, cf.source === "catalog", (cx) => m.a.cfSource("catalog", cx))))
+      .children(sources.map((src) => chip(t, `sb-src-${src.repo}`, src.repo, cf.source === src.repo.toLowerCase(), (cx) => m.a.cfSource(src.repo.toLowerCase(), cx))))
+      .child(chip(t, "sb-src-add", str.addRepoShort, m.addingRepo, (cx) => m.a.toggleAddRepo(cx), { tip: str.addRepoTip }))
+      .when(m.hasCatalog, (e) => e.child(button(t, "sb-manage-bundles", str.manageBundles, (cx) => m.a.subMode("manageBundles", cx), { h: 21, tip: str.catalogTip }))))
+    .when(m.addingRepo, (e) => e.child(v_flex().px(10).py(7).gap(6).bg(t.surface).border_t(1).border_color(t.border)
+      .child(h_flex().gap(6).items_center()
+        .child(field(t, m.repoInput, "bundles", (cx) => m.a.cloneRepo(cx)))
+        .child(button(t, "sb-clone-repo", str.listSkills, (cx) => m.a.cloneRepo(cx), { kind: "primary", disabled: m.repoBusy })))
+      .when(m.repoBusy, (x) => x.child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
+        .child(svg(ICON("spinner")).size(12).spin(900)).child(str.loading)))
+      .when(Boolean(m.repoError), (x) => x.child(div().text_size(11).text_color(t.ansi1).child(m.repoError)))));
+}
+
+function catalogFilters(t, m) {
+  const str = m.str;
+  const cf = m.cf;
+  const activeFilter = Boolean(m.catQueryText) || cf.source !== "all" || cf.proj !== "all" || cf.bundle !== "all" || cf.attrs.size > 0;
+  const bundles = m.hasCatalog ? [...m.cat.catalog.bundles.keys()] : [];
+  const orphansCount = m.catalogIndex.orphans?.length ?? 0;
+
+  return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(6).items_center().child(field(t, m.catQuery, "search")))
+    .when(m.linkable, (e) => e.child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-cp-all", str.filterAll, cf.proj === "all", (cx) => m.a.cfProj("all", cx)))
+      .child(chip(t, "sb-cp-in", str.filterInProject, cf.proj === "in", (cx) => m.a.cfProj("in", cx), { accentColor: t.ansi2 }))
+      .child(chip(t, "sb-cp-out", str.filterNotInProject, cf.proj === "out", (cx) => m.a.cfProj("out", cx)))))
+    .when(bundles.length > 0 || orphansCount > 0, (e) => e.child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-cb-all", str.allBundles, cf.bundle === "all", (cx) => m.a.cfBundle("all", cx)))
+      .when(orphansCount > 0, (x) => x.child(chip(t, "sb-cb-orphans", fill(str.orphans, { n: orphansCount }), cf.bundle === "orphans", (cx) => m.a.cfBundle(cf.bundle === "orphans" ? "all" : "orphans", cx), { accentColor: t.ansi3 })))
+      .children(bundles.map((b) => chip(t, `sb-cb-${b}`, b, cf.bundle === b, (cx) => m.a.cfBundle(cf.bundle === b ? "all" : b, cx))))))
+    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-ca-scripts", str.filterScripts, cf.attrs.has("scripts"), (cx) => m.a.cfAttr("scripts", cx), { accentColor: t.ansi4 }))
+      .child(chip(t, "sb-ca-refs", str.filterRefs, cf.attrs.has("references"), (cx) => m.a.cfAttr("references", cx), { accentColor: t.ansi6 }))
+      .child(chip(t, "sb-ca-assets", str.filterAssets, cf.attrs.has("assets"), (cx) => m.a.cfAttr("assets", cx), { accentColor: t.ansi5 }))
+      .child(chip(t, "sb-ca-manual", str.filterManual, cf.attrs.has("manual"), (cx) => m.a.cfAttr("manual", cx), { accentColor: t.ansi3 })))
+    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-cs-name", str.sortName, cf.sort === "name", (cx) => m.a.cfSort("name", cx)))
+      .child(chip(t, "sb-cs-always", str.sortAlways, cf.sort === "always", (cx) => m.a.cfSort("always", cx)))
+      .child(chip(t, "sb-cs-ondemand", str.sortOnDemand, cf.sort === "ondemand", (cx) => m.a.cfSort("ondemand", cx)))
+      .child(chip(t, "sb-cs-size", str.sortSize, cf.sort === "size", (cx) => m.a.cfSort("size", cx)))
+      .when(activeFilter, (e) => e.child(div().id("sb-cf-clear").ml(4).text_size(11).text_color(t.accent).cursor_pointer()
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); m.a.clearFilters("catalog", cx); })
+        .child(str.clearFilters))));
+}
+
+function catalogCard(t, m, it, s) {
+  const row = m.inProjectMap.get(it.name) ?? null;
+  const inProj = Boolean(row);
+  const busy = Boolean(m.job);
+  const canLink = m.linkable && !busy && !inProj;
+  const isSel = m.sel?.key === it.key;
+  const metricText = m.cf.sort === "size"
+    ? formatBytes(it.totalBytes ?? 0)
+    : m.cf.sort === "ondemand"
+      ? `${formatTokens(it.bodyTokens ?? 0)} tok`
+      : `${it.manual ? "0" : formatTokens(it.alwaysTokens ?? 0)} tok`;
+  const tags = it.bundles?.length ? it.bundles.join(" · ") : (it.sourceKind === "source" ? it.repo : m.str.noBundle);
+
+  return v_flex().id(`sb-cat-${it.key}`).flex_none().px(10).py(6).gap(3).cursor_pointer()
+    .border_b(1).border_color(tint(t.border, "55"))
+    .when(isSel, (e) => e.bg(tint(t.accent, "1c")))
+    .hover((x) => x.bg(isSel ? tint(t.accent, "24") : t.hover))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); m.a.select(it, cx); })
+    .child(h_flex().gap(6).items_center().min_w(0)
+      .child(div().size(7).flex_none().rounded(4).bg(inProj ? stateColor(t, row.state) : (it.sourceKind === "catalog" && !it.bundles?.length ? t.ansi3 : t.dim)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().font_family(MONO(s)).child(it.name))
+      .when(inProj, (e) => e.child(badge(t, m.str.inProject, t.ansi2)))
+      .when(Boolean(it.hasScripts), (e) => e.child(badge(t, m.str.scriptsBadge, t.ansi4)))
+      .when(Boolean(it.hasReferences), (e) => e.child(badge(t, m.str.refsBadge, t.ansi6)))
+      .when(Boolean(it.manual), (e) => e.child(badge(t, m.str.manualBadge, t.ansi3)))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(metricText))
+      .when(canLink, (e) => e.child(button(t, `sb-cat-link-${it.key}`, m.str.link, (cx) => m.a.linkFromCatalog(it, cx), { h: 21 }))))
+    .child(h_flex().gap(6).items_center().min_w(0).pl(13)
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(it.desc || m.str.noDescription))
+      .child(div().flex_none().text_size(10).text_color(it.bundles?.length || it.sourceKind === "source" ? t.dim : t.ansi3).child(tags)));
+}
+
+function catalogListColumn(t, m, s) {
+  const idx = m.catalogIndex;
+  return v_flex().flex_1().h_full().min_h(0).min_w(0).overflow_hidden()
+    .child(catalogSourceBar(t, m))
+    .child(catalogFilters(t, m))
+    .when(m.cat.state === "error" && idx.items.length > 0, (e) => e.child(div().flex_none().px(10).py(6).bg(tint(t.ansi1, "14")).border_b(1).border_color(t.border)
+      .text_size(11).text_color(t.ansi1).child(m.cat.error ?? m.str.cloneFailed)))
+    .child(div().flex_1().min_h(0).min_w(0).overflow_hidden()
+      .child(v_flex().id("sb-cat-list").size_full().min_h(0).min_w(0).overflow_y_scrollbar()
+        .when(idx.state === "loading" && idx.items.length === 0, (e) => e.child(h_flex().p(16).gap(8).items_center()
+          .child(svg(ICON("spinner")).size(14).spin(900)).child(div().text_size(12).child(m.str.loading))))
+        .when(idx.state === "ready" && m.filteredCatalog.length === 0, (e) => e.child(v_flex().p(16).gap(8)
+          .child(div().text_size(12).text_color(t.dim).child(m.cf.bundle === "orphans" ? m.str.noOrphans : m.str.noMatches))
+          .child(button(t, "sb-cat-empty-clear", m.str.clearFilters, (cx) => m.a.clearFilters("catalog", cx)))))
+        .children(m.filteredCatalog.map((it) => catalogCard(t, m, it, s)))));
+}
+
+// ---- Sub-modes: Bundle picker & Manage Bundles -----------------------------------------------
 
 function bundlePicker(t, m, { intro, primary, onPrimary, onCancel }) {
   const catalog = m.cat.catalog;
   const names = [...catalog.bundles.keys()];
   if (!names.includes("core")) names.unshift("core");
-  // A project without skills.yaml on a machine with more than one Catalog: the Catalog of the Bundles.
   const others = m.catalogs.length > 1;
   const current = String(m.cat.slug ?? "").toLowerCase();
   return v_flex().flex_1().min_h(0)
@@ -278,187 +390,50 @@ function bundlePicker(t, m, { intro, primary, onPrimary, onCancel }) {
       })))
       .child(div().text_size(11).text_color(t.dim).child(m.str.catalogPickHint))))
     .child(v_flex().id("sb-picker").flex_1().min_h(0).overflow_y_scrollbar()
-      .children(names.map((n) => bundleChoice(t, m, n, catalog.descriptions.get(n) ?? ""))))
+      .children(names.map((n) => {
+        const core = n === "core";
+        const on = core || m.pick.has(n);
+        const desc = catalog.descriptions.get(n) ?? "";
+        return h_flex().id(`sb-pick-${n}`).min_h(34).px(12).py(4).gap(10).items_center()
+          .when(!core, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover)).on_click((_e, cx) => m.a.toggle(n, cx)))
+          .child(checkBox(t, on))
+          .child(v_flex().flex_1().min_w(0)
+            .child(h_flex().gap(6).items_center()
+              .child(div().text_size(12.5).font_semibold().child(n))
+              .when(core, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.always))))
+            .when(Boolean(desc), (e) => e.child(div().text_size(11).text_color(t.muted).child(desc))))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0)));
+      })))
     .child(h_flex().flex_none().px(12).py(10).gap(8).justify_end().border_t(1).border_color(t.border)
       .when(Boolean(onCancel), (e) => e.child(button(t, "sb-cancel", m.str.cancel, onCancel)))
       .child(button(t, "sb-apply", primary, onPrimary, { kind: "primary", disabled: Boolean(m.job) })));
 }
 
-/** Add skill: the skills of the Clone that the project does not have, with a search field. */
-function addView(t, m, s) {
+function manageBundlesView(t, m) {
+  const str = m.str;
   const catalog = m.cat.catalog;
-  const have = new Set(m.proj.rows.map((r) => r.name));
-  const items = [];
-  const seen = new Set();
-  const offer = (bundle, name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    if (have.has(name) || !catalog.skills.includes(name)) return;
-    if (m.filter && !`${bundle} ${name}`.toLowerCase().includes(m.filter)) return;
-    items.push({ bundle, name });
-  };
-  for (const [bundle, skills] of catalog.bundles) for (const name of skills) offer(bundle, name);
-  // The skills of the Clone that no Bundle lists.
-  for (const name of [...catalog.skills].sort()) offer(m.str.noBundle, name);
-  const busy = Boolean(m.job);
-  return v_flex().flex_1().min_h(0)
-    .child(h_flex().flex_none().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(button(t, "sb-back", m.str.back, (cx) => m.a.mode("list", cx), { icon: "back" }))
-      .child(h_flex().flex_1().h(28).px(8).gap(6).items_center().rounded(6).bg(t.background).border_1().border_color(t.input)
-        .child(svg(ICON("search")).size(13).text_color(t.dim))
-        .child(Input.new(m.query).flex_1().h_full().text_size(12)
-          .on_key_down((e, cx) => {
-            if (e.key !== "escape") return;
-            if (m.query.value()) { m.query.set_value(""); cx.stop_propagation(); cx.notify(); }
-            else { const id = dialogId(); if (id) closeOverlay(id); else m.query.blur(); cx.stop_propagation(); }
-          })))
-      .child(button(t, "sb-other-repo", m.str.addRepo, (cx) => m.a.mode("repo", cx), { tip: m.str.addRepoTip })))
-    .when(!m.plain, (e) => e.child(persistToggle(t, m)))
-    .child(v_flex().id("sb-add-list").flex_1().min_h(0).overflow_y_scrollbar()
-      .when(items.length === 0, (e) => e.child(div().p(16).text_size(12).text_color(t.dim).child(m.str.nothingToAdd)))
-      .children(items.map((it) => h_flex().id(`sb-cand-${it.bundle}-${it.name}`).min_h(30).px(12).gap(8).items_center().hover((x) => x.bg(t.hover))
-        .child(div().flex_none().w(96).truncate().text_size(11).text_color(t.dim).child(it.bundle))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_family(MONO(s)).child(it.name))
-        .child(button(t, `sb-addone-${it.bundle}-${it.name}`, m.str.link, (cx) => m.a.addSkill(it.name, cx), { disabled: busy })))));
-}
-
-/** A text field in a box. Esc clears the text, then closes the dialog. Enter runs `onEnter`. */
-function field(t, state, icon, onEnter = null) {
-  return h_flex().flex_1().min_w(0).h(28).px(8).gap(6).items_center().rounded(6).bg(t.background).border_1().border_color(t.input)
-    .child(svg(ICON(icon)).size(13).flex_none().text_color(t.dim))
-    .child(Input.new(state).flex_1().h_full().text_size(12)
-      .on_key_down((e, cx) => {
-        if (e.key === "enter" && onEnter) { onEnter(cx); cx.stop_propagation(); return; }
-        if (e.key !== "escape") return;
-        if (state.value()) { state.set_value(""); cx.stop_propagation(); cx.notify(); }
-        else { const id = dialogId(); if (id) closeOverlay(id); else state.blur(); cx.stop_propagation(); }
-      }));
-}
-
-/** Add skill from any repository: a repository field, then the skills of the clone of that repository. */
-function repoView(t, m, s) {
-  const str = m.str;
-  const list = m.repoList;
-  const busy = Boolean(m.job);
-  const have = new Set(m.proj.rows.map((r) => r.name));
-  const items = (list?.skills ?? []).filter((it) => !m.filter || `${it.name} ${it.desc}`.toLowerCase().includes(m.filter));
-  return v_flex().flex_1().min_h(0)
-    .child(h_flex().flex_none().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(button(t, "sb-back", str.back, (cx) => m.a.mode(m.hasCatalog ? "add" : "list", cx), { icon: "back" }))
-      .child(field(t, m.repoInput, "bundles", (cx) => m.a.listRepo(cx)))
-      .child(button(t, "sb-list-repo", str.listSkills, (cx) => m.a.listRepo(cx), { kind: "primary", disabled: list?.state === "loading", tip: str.listSkillsTip })))
-    .when(!m.plain, (e) => e.child(persistToggle(t, m)))
-    .when(list?.state === "ready" && list.skills.length > 0, (e) => e.child(h_flex().flex_none().px(12).py(6).border_b(1).border_color(t.border).child(field(t, m.query, "search"))))
-    .child(v_flex().id("sb-repo-list").flex_1().min_h(0).overflow_y_scrollbar()
-      .when(!list, (e) => e.child(div().p(16).text_size(12).text_color(t.muted).child(str.repoHint)))
-      .when(list?.state === "loading", (e) => e.child(h_flex().p(16).gap(8).items_center()
-        .child(svg(ICON("spinner")).size(14).spin(900).text_color(t.accent))
-        .child(div().text_size(12).child(fill(str.repoReading, { repo: list.repo })))))
-      .when(list?.state === "error", (e) => e.child(v_flex().p(16).gap(8)
-        .child(div().text_size(12).font_semibold().text_color(t.ansi1).child(fill(str.repoError, { repo: list.repo })))
-        .child(div().p(10).rounded(8).bg(t.raised).border_1().border_color(t.border).text_size(11).font_family(MONO(s)).text_color(t.muted).child(list.error ?? ""))))
-      .when(list?.state === "ready" && items.length === 0, (e) => e.child(div().p(16).text_size(12).text_color(t.dim).child(fill(str.repoEmpty, { repo: list.repo }))))
-      .children(list?.state === "ready" ? items.map((it) => h_flex().id(`sb-repo-${it.name}`).min_h(40).px(12).py(4).gap(8).items_center().hover((x) => x.bg(t.hover))
-        .when(Boolean(it.desc), (e) => e.tooltip(it.desc))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12).font_family(MONO(s)).child(it.name))
-          .when(Boolean(it.desc), (e) => e.child(div().truncate().text_size(11).text_color(t.muted).child(it.desc))))
-        .when(have.has(it.name), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(str.inProject)))
-        .child(button(t, `sb-repo-add-${it.name}`, str.link, (cx) => m.a.addFromRepo(it.name, cx), { disabled: busy || have.has(it.name) }))) : []));
-}
-
-/** A small check box. */
-function checkBox(t, on) {
-  return div().size(16).flex_none().flex().items_center().justify_center().rounded(4).border_1()
-    .border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
-    .text_size(11).text_color(t.accent_foreground).child(on ? "✓" : "");
-}
-
-/**
- * The curation of the Catalog: every skill of the Clone with its Bundles, and the Bundles.
- * With a skill open (m.cur.skill): the Bundles of that skill with check boxes, and a new Bundle.
- */
-function catalogView(t, m, s) {
-  const str = m.str;
-  const d = m.cur.details;
   const busy = Boolean(m.job);
   const can = !busy && m.cat.own;
-  const catalog = m.cat.catalog;
-  const notice = !m.cat.own ? div().flex_none().px(12).py(6).text_size(11).text_color(t.ansi3).border_b(1).border_color(t.border).child(str.curateOwnOnly) : null;
-  if (!d) return message(t, m, str.loading, null, { spin: true });
-  const open = d.skills.find((x) => x.name === m.cur.skill);
-  if (open) {
-    const names = [...catalog.bundles.keys()];
-    return v_flex().flex_1().min_h(0)
-      .child(h_flex().flex_none().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(button(t, "sb-cur-back", str.back, (cx) => m.a.curateSkill(null, cx), { icon: "back" }))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12.5).font_semibold().font_family(MONO(s)).child(open.name))
-          .when(Boolean(open.desc), (e) => e.child(div().truncate().text_size(11).text_color(t.muted).child(open.desc)))))
-      .when(Boolean(notice), (e) => e.child(notice))
-      .child(v_flex().id("sb-cur-bundles").flex_1().min_h(0).overflow_y_scrollbar()
-        .children(names.map((n) => h_flex().id(`sb-cur-pick-${n}`).min_h(34).px(12).py(4).gap(10).items_center().cursor_pointer().hover((x) => x.bg(t.hover))
-          .on_click((_e, cx) => m.a.curatePick(n, cx))
-          .child(checkBox(t, m.cur.pick.has(n)))
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().text_size(12.5).font_semibold().child(n))
-            .when(Boolean(catalog.descriptions.get(n)), (e) => e.child(div().truncate().text_size(11).text_color(t.muted).child(catalog.descriptions.get(n)))))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0))))))
-      .child(v_flex().flex_none().px(12).py(8).gap(6).border_t(1).border_color(t.border)
-        .child(div().text_size(11).text_color(t.dim).child(str.newBundle))
-        .child(h_flex().gap(6).items_center()
-          .child(h_flex().w(150).flex_none().child(field(t, m.bundleName, "plus", (cx) => m.a.createBundle(cx))))
-          .child(field(t, m.bundleDesc, "bundles", (cx) => m.a.createBundle(cx)))
-          .child(button(t, "sb-cur-create", str.create, (cx) => m.a.createBundle(cx), { disabled: !can, tip: str.createTip }))))
-      .child(h_flex().flex_none().px(12).py(10).gap(8).justify_end().border_t(1).border_color(t.border)
-        .child(button(t, "sb-cur-cancel", str.cancel, (cx) => m.a.curateSkill(null, cx)))
-        .child(button(t, "sb-cur-save", str.saveBundles, (cx) => m.a.curateSave(cx), { kind: "primary", disabled: !can })));
-  }
-  const rows = d.skills.filter((x) => (!m.cur.orphans || !x.bundles.length) && (!m.filter || `${x.name} ${x.bundles.join(" ")} ${x.desc}`.toLowerCase().includes(m.filter)));
   return v_flex().flex_1().min_h(0)
     .child(h_flex().flex_none().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(button(t, "sb-back", str.back, (cx) => m.a.mode("list", cx), { icon: "back" }))
-      .child(field(t, m.query, "search"))
-      .child(h_flex().id("sb-cur-orphans").flex_none().h(24).px(8).gap(6).items_center().rounded(6).cursor_pointer().border_1()
-        .border_color(m.cur.orphans ? t.accent : t.border).bg(m.cur.orphans ? tint(t.accent, "22") : t.raised).text_size(12)
-        .tooltip(str.orphansTip)
-        .on_click((_e, cx) => m.a.curateOrphans(cx))
-        .child(fill(str.orphans, { n: d.orphans.length }))))
-    .when(Boolean(notice), (e) => e.child(notice))
-    .when(Boolean(d.error), (e) => e.child(div().px(12).py(6).text_size(11).text_color(t.ansi1).child(d.error ?? "")))
-    .child(v_flex().id("sb-cur-list").flex_1().min_h(0).overflow_y_scrollbar()
-      .when(rows.length === 0, (e) => e.child(div().p(16).text_size(12).text_color(t.dim).child(m.cur.orphans ? str.noOrphans : str.repoEmptyCatalog)))
-      .children(rows.map((x) => h_flex().id(`sb-cur-${x.name}`).min_h(34).px(12).py(3).gap(8).items_center().hover((h) => h.bg(t.hover))
-        .when(Boolean(x.desc), (e) => e.tooltip(x.desc))
-        .child(div().size(7).flex_none().rounded(4).bg(x.bundles.length ? t.ansi2 : t.ansi3))
+      .child(button(t, "sb-mb-back", str.back, (cx) => m.a.subMode(null, cx), { icon: "back" }))
+      .child(div().flex_1().text_size(13).font_semibold().child(str.manageBundles)))
+    .when(!m.cat.own, (e) => e.child(div().flex_none().px(12).py(6).text_size(11).text_color(t.ansi3).border_b(1).border_color(t.border).child(str.curateOwnOnly)))
+    .child(v_flex().id("sb-mb-list").flex_1().min_h(0).overflow_y_scrollbar()
+      .children([...catalog.bundles.keys()].map((n) => h_flex().id(`sb-mb-${n}`).min_h(36).px(12).py(4).gap(8).items_center().hover((h) => h.bg(t.hover))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12).font_family(MONO(s)).child(x.name))
-          .child(div().truncate().text_size(11).text_color(x.bundles.length ? t.dim : t.ansi3).child(x.bundles.length ? x.bundles.join(" · ") : str.noBundle)))
-        .child(button(t, `sb-cur-edit-${x.name}`, str.bundles, (cx) => m.a.curateSkill(x.name, cx), { disabled: busy, tip: str.skillBundlesTip }))
-        .child(button(t, `sb-cur-del-${x.name}`, m.waiting === `skill:${x.name}` ? str.confirmAgain : str.deleteSkill, (cx) => m.a.curateDelete("skill", x.name, cx), { kind: "danger", disabled: !can, tip: str.deleteSkillTip }))))
-      .when(!m.cur.orphans && !m.filter, (e) => e
-        .child(h_flex().h(28).px(12).gap(6).items_center().bg(t.surface).border_b(1).border_color(t.border)
-          .child(div().flex_1().text_size(11.5).font_semibold().text_color(t.muted).child(str.bundles))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.size))))
-        .children([...catalog.bundles.keys()].map((n) => h_flex().id(`sb-cur-bundle-${n}`).min_h(34).px(12).py(3).gap(8).items_center().hover((h) => h.bg(t.hover))
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().text_size(12).font_semibold().child(n))
-            .child(div().truncate().text_size(11).text_color(t.muted).child(catalog.descriptions.get(n) ?? "")))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0)))
-          .when(n !== "core", (h) => h.child(button(t, `sb-cur-delb-${n}`, m.waiting === `bundle:${n}` ? str.confirmAgain : str.deleteBundle, (cx) => m.a.curateDelete("bundle", n, cx), { kind: "danger", disabled: !can, tip: str.deleteBundleTip })))))));
+          .child(div().text_size(12.5).font_semibold().child(n))
+          .child(div().truncate().text_size(11).text_color(t.muted).child(catalog.descriptions.get(n) ?? "")))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0)))
+        .when(n !== "core", (h) => h.child(button(t, `sb-mb-del-${n}`, m.waiting === `bundle:${n}` ? str.confirmAgain : str.deleteBundle, (cx) => m.a.curateDelete("bundle", n, cx), { kind: "danger", disabled: !can, tip: str.deleteBundleTip }))))))
+    .child(v_flex().flex_none().px(12).py(10).gap(6).border_t(1).border_color(t.border).bg(t.surface)
+      .child(div().text_size(11).text_color(t.dim).child(str.newBundle))
+      .child(h_flex().gap(6).items_center()
+        .child(h_flex().w(150).flex_none().child(field(t, m.bundleName, "plus", (cx) => m.a.createBundle(cx))))
+        .child(field(t, m.bundleDesc, "bundles", (cx) => m.a.createBundle(cx)))
+        .child(button(t, "sb-mb-create", str.create, (cx) => m.a.createBundle(cx), { kind: "primary", disabled: !can, tip: str.createTip }))));
 }
 
-/** The "Keep in skills.yaml" switch of the add views. */
-function persistToggle(t, m) {
-  return h_flex().id("sb-persist").flex_none().px(12).py(6).gap(8).items_center().cursor_pointer().border_b(1).border_color(t.border)
-    .tooltip(m.str.persistTip)
-    .on_click((_e, cx) => m.a.persist(cx))
-    .child(div().w(28).h(16).flex_none().rounded(8).p(2).bg(m.persist ? t.accent : t.raised).border_1().border_color(m.persist ? t.accent : t.border)
-      .child(div().size(10).rounded(5).bg(m.persist ? t.accent_foreground : t.muted).when(m.persist, (e) => e.ml(12))))
-    .child(div().text_size(12).child(m.str.persist));
-}
-
-/** The bottom line: the running action, or the error of the last one. */
 function footer(t, m, s) {
   if (m.job) {
     return h_flex().flex_none().px(12).py(8).gap(8).items_center().border_t(1).border_color(t.border).bg(t.surface)
@@ -475,47 +450,70 @@ function footer(t, m, s) {
   return null;
 }
 
+function catalogErrorView(t, m, s) {
+  const str = m.str;
+  const c = m.cat;
+  const settingsButton = (kind) => button(t, "sb-open-settings", str.openSettings, () => m.a.settings(), { kind, icon: "settings" });
+  const back = m.plain && m.defaultSlug && String(c.slug ?? "").toLowerCase() !== m.defaultSlug.toLowerCase()
+    ? [button(t, "sb-default-catalog", fill(str.useDefaultCatalog, { catalog: m.defaultSlug }), (cx) => m.a.chooseCatalog(m.defaultSlug, cx))] : [];
+  return message(t, c.missing ? fill(str.noBundlesFile, { repo: c.slug }) : str.cloneFailed, c.missing ? fill(str.noBundlesFileHint, { dir: c.dir }) : null, {
+    detail: c.missing ? null : c.error, s,
+    buttons: c.missing
+      ? [button(t, "sb-init-catalog", str.createBundlesFile, (cx) => m.a.createCatalogFile(cx), { kind: "primary", disabled: Boolean(m.job), tip: str.createBundlesFileTip }), button(t, "sb-retry", str.retry, (cx) => m.a.reload(cx)), ...back, settingsButton("plain")]
+      : [button(t, "sb-retry", str.retry, (cx) => m.a.reload(cx), { kind: "primary" }), ...back, settingsButton("plain")],
+  });
+}
+
 function body(t, m, s) {
   const str = m.str;
   const c = m.cat;
   const p = m.proj;
   const settingsButton = (kind) => button(t, "sb-open-settings", str.openSettings, () => m.a.settings(), { kind, icon: "settings" });
-  if (c.state === "cloning") return message(t, m, fill(str.cloning, { repo: c.slug }), null, { spin: true });
-  if (c.state === "error") {
-    // The Catalog was chosen in the Bundle picker for a project without skills.yaml: a way back to the default one.
-    const back = m.plain && m.defaultSlug && String(c.slug ?? "").toLowerCase() !== m.defaultSlug.toLowerCase()
-      ? [button(t, "sb-default-catalog", fill(str.useDefaultCatalog, { catalog: m.defaultSlug }), (cx) => m.a.chooseCatalog(m.defaultSlug, cx))] : [];
-    return message(t, m, c.missing ? fill(str.noBundlesFile, { repo: c.slug }) : str.cloneFailed, c.missing ? fill(str.noBundlesFileHint, { dir: c.dir }) : null, {
-      detail: c.missing ? null : c.error, s,
-      buttons: c.missing
-        ? [button(t, "sb-init-catalog", str.createBundlesFile, (cx) => m.a.createCatalogFile(cx), { kind: "primary", disabled: Boolean(m.job), tip: str.createBundlesFileTip }), button(t, "sb-retry", str.retry, (cx) => m.a.reload(cx)), ...back, settingsButton("plain")]
-        : [button(t, "sb-retry", str.retry, (cx) => m.a.reload(cx), { kind: "primary" }), ...back, settingsButton("plain")],
-    });
-  }
-  if ((c.state !== "ready" && c.state !== "unset") || p.state === "loading") return message(t, m, str.loading, null, { spin: true });
-  if (p.state === "none") return message(t, m, str.noProject, str.noProjectHint);
-  if (p.state === "error") return message(t, m, str.failed, null, { detail: p.error, s });
-  // A Manifest with only Bundles needs the Catalog. A project with skills or Sources still shows them.
-  if (m.mode === "repo") return repoView(t, m, s);
-  if (c.state === "unset" && p.manifest && p.rows.length === 0) return message(t, m, str.noCatalog, str.noCatalogHint, { buttons: [settingsButton("primary")] });
-  if (m.mode === "bundles" && m.hasCatalog) {
+
+  if (m.subMode === "bundles" && m.hasCatalog && p.state === "ready") {
     return m.plain
-      ? bundlePicker(t, m, { intro: `${str.noManifest}. ${str.noManifestHint}.`, primary: str.start, onPrimary: (cx) => m.a.applyBundles(cx), onCancel: (cx) => m.a.mode("list", cx) })
-      : bundlePicker(t, m, { primary: str.save, onPrimary: (cx) => m.a.applyBundles(cx), onCancel: (cx) => m.a.mode("list", cx) });
+      ? bundlePicker(t, m, { intro: `${str.noManifest}. ${str.noManifestHint}.`, primary: str.start, onPrimary: (cx) => m.a.applyBundles(cx), onCancel: (cx) => m.a.subMode(null, cx) })
+      : bundlePicker(t, m, { primary: str.save, onPrimary: (cx) => m.a.applyBundles(cx), onCancel: (cx) => m.a.subMode(null, cx) });
   }
-  if (m.mode === "add" && m.hasCatalog) return addView(t, m, s);
-  if (m.mode === "catalog" && m.hasCatalog) return catalogView(t, m, s);
-  return listView(t, m, s);
+  if (m.subMode === "manageBundles" && m.hasCatalog) {
+    return manageBundlesView(t, m);
+  }
+
+  if (m.tab === "project") {
+    if (c.state === "cloning") return message(t, fill(str.cloning, { repo: c.slug }), null, { spin: true });
+    if (c.state === "error") return catalogErrorView(t, m, s);
+    if ((c.state !== "ready" && c.state !== "unset") || p.state === "loading") return message(t, str.loading, null, { spin: true });
+    if (p.state === "none") return message(t, str.noProject, str.noProjectHint, { buttons: [button(t, "sb-goto-cat", str.tabCatalog, (cx) => m.a.tab("catalog", cx), { kind: "primary" })] });
+    if (p.state === "error") return message(t, str.failed, null, { detail: p.error, s });
+    if (c.state === "unset" && p.manifest && p.rows.length === 0) return message(t, str.noCatalog, str.noCatalogHint, { buttons: [settingsButton("primary")] });
+  } else {
+    if (c.state === "cloning" && m.catalogIndex.items.length === 0) return message(t, fill(str.cloning, { repo: c.slug }), null, { spin: true });
+    if (c.state === "error" && m.catalogIndex.items.length === 0) return catalogErrorView(t, m, s);
+    if (c.state === "unset" && m.catalogIndex.state === "ready" && m.catalogIndex.items.length === 0 && !m.addingRepo) {
+      return message(t, str.noCatalog, str.noCatalogHint, { buttons: [settingsButton("primary"), button(t, "sb-addrepo-empty", str.addRepoShort, (cx) => m.a.toggleAddRepo(cx))] });
+    }
+  }
+
+  const listCol = m.tab === "catalog" ? catalogListColumn(t, m, s) : projectListColumn(t, m, s);
+  if (m.wide) {
+    return h_flex().flex_1().min_h(0).min_w(0).overflow_hidden()
+      .child(v_flex().w(380).flex_none().h_full().min_h(0).overflow_hidden().border_r(1).border_color(t.border).child(listCol))
+      .child(detailView(t, m, s));
+  }
+  return m.detailOpen && m.sel ? detailView(t, m, s) : listCol;
 }
 
 export function panelView(t, m, keys, s) {
   const line = catalogLine(t, m);
   const foot = footer(t, m, s);
-  return dialogKeys(v_flex().id("skill-bundles").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13), keys)
+  return dialogKeys(v_flex().id("skill-bundles").size_full().min_h(0).min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13), keys)
+    .on_size_change((size, cx) => {
+      const z = s?.zoom || 1;
+      m.a.resize(Math.round(size.width / z), cx);
+    })
     .on_mouse_down("back", (_e, cx) => {
-      if (m.mode === "list") return;
-      m.a.mode("list", cx);
-      cx.stop_propagation();
+      if (m.subMode) { m.a.subMode(null, cx); cx.stop_propagation(); return; }
+      if (!m.wide && m.detailOpen) { m.a.closeDetail(cx); cx.stop_propagation(); }
     })
     .child(header(t, m))
     .when(Boolean(line), (e) => e.child(line))
@@ -523,7 +521,6 @@ export function panelView(t, m, keys, s) {
     .when(Boolean(foot), (e) => e.child(foot));
 }
 
-/** The status bar item: "skills ✓", "skills 3" (skills that ask for action), or a spinner. */
 export function statusView(t, m) {
   const p = m.proj;
   const str = m.str;
@@ -534,7 +531,6 @@ export function statusView(t, m) {
   if (m.job) {
     tip = m.job.label ?? "";
   } else if (m.cat.state === "error" || p.state === "error") {
-    // Without the Catalog or the read, the counts would be wrong: show the error instead.
     mark = "!";
     color = t.ansi1;
     tip = m.cat.state === "error" ? `${str.cloneFailed}\n${m.cat.error}` : `${str.failed}\n${p.error}`;

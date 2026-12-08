@@ -11,7 +11,7 @@ One mod, `skill-bundles`, with 2 places:
 | **Dock panel** | The skills of the focused project, grouped by Bundle, with their state and buttons. | An entry in `dock/panels.json` (the **Skills** button of the `main-dock` and `kanban` bars). |
 | **Status bar** | `skills ✓` when all skills are linked, else the number of skills that ask for action. A click opens the panel as a dialog. | A block in the `status-row` of your layout. |
 
-The words of this README (Catalog, Clone, Bundle, Manifest, Source, Link, Extra skill, Local skill, Copy, Backup) are defined in [CONTEXT.md](CONTEXT.md). The decisions are in [docs/adr/0002](docs/adr/0002-links-to-the-clone.md).
+The words of this README (Catalog, Clone, Bundle, Manifest, Source, Link, Extra skill, Local skill, Copy, Backup, Context footprint, Always-loaded, On-demand, Manual skill) are defined in [CONTEXT.md](CONTEXT.md). The decisions are in [docs/adr/0002](docs/adr/0002-links-to-the-clone.md).
 
 ## The Catalog and the Clone
 
@@ -77,17 +77,27 @@ A Source can name a repository that is not the Catalog (`owner/repo` on GitHub, 
 - The skills of a repository have their own group in the panel, with the name of the repository.
 - On the fetch interval, the mod runs `git fetch` in the clone and the group title says "N new commit(s) on the remote". The files of the clone do not change, so a skill of another person never changes without your action.
 - **Update** on the group title brings the clone to its remote (`git reset --hard origin/HEAD`). Every project that links to it sees the new version.
-- **Add skill** → **Another repository**: write a repository and click **List skills**. The mod clones it (when it is not in the cache) and shows its skills with their descriptions. **Link** links one skill: as Extra, or into `sources:` with **Keep in skills.yaml**.
+- **Catalog** → **+ Add repo**: write a repository (`owner/repo` on GitHub, or a Git URL) and click **List skills**. The mod clones it into the cache and lets you browse, filter, inspect and link its skills (as Extra, or into `sources:` with **Keep in skills.yaml**).
 - The mod owns these clones: do not edit them.
+
+## Search, filters, Context footprint and detail inspector
+
+The panel uses a responsive master-detail layout (`960×720` dialog; stacked navigation in narrow panes) with two tabs:
+
+- **Project:** Shows the project's **Context footprint** budget (`Always-loaded` token sum of skills currently on disk, auto vs manual count, and pending tokens for `Missing` skills), state pills, search, filters (State, Bundle, Scripts/References/Manual), and sorting (`Grouped`, `Name`, `Always ↓`, `On-demand ↓`).
+- **Catalog:** Browses all skills across the Catalog and cached Source clones (`All sources` or per source, even when no Git project is focused), with filters for project presence (`In project` / `Not in project`), Bundle (including `Without a Bundle`), attributes (`Scripts`, `References`, `Assets`, `Manual`), and sorting (`Name`, `Always ↓`, `On-demand ↓`, `Size ↓`).
+- **Detail inspector:** Selecting any skill shows a fixed header (status, Bundles, **Open folder**, contextual Link/Remove/Bundles actions) and three sub-tabs:
+  - **Overview:** `Always-loaded` (`0` for skills with `disable-model-invocation: true`), `On-demand` (`SKILL.md` body tokens, lines, bytes), `References` tokens, folder size/file count, full description, and frontmatter metadata.
+  - **SKILL.md:** Rendered Markdown with a **Source** toggle.
+  - **Files:** File list with sizes and inline read-only previews for scripts, references, and other text files.
 
 ## The curation of the Catalog
 
-**Catalog** opens the skills of your clone, each with its Bundles. It needs **Your own clone**: the mod discards changes in the clone of its cache.
+Curation is integrated into the **Catalog** tab and requires **Your own clone** (the mod discards changes in the clone of its cache):
 
-- **Without a Bundle (N):** shows only the skills that no Bundle lists.
-- **Bundles** on a skill: check boxes for every Bundle, and 2 fields to make a new Bundle. **Save** changes `bundles.yaml`.
-- **Delete** on a skill (after a second click): deletes its folder from the clone and takes it out of every Bundle.
-- **Delete** on a Bundle (after a second click; not `core`): removes it from `bundles.yaml`. Its skill folders stay.
+- **Without a Bundle (N):** filter chip in the Catalog tab showing only skills that no Bundle lists.
+- **Edit Bundles** and **Delete** in the detail header of a Catalog skill: toggle Bundles for that skill, create a new Bundle inline, or delete the skill folder after a second click.
+- **Manage Bundles** in the Catalog source bar: create new Bundles or delete existing Bundles (except `core`).
 
 The mod changes `bundles.yaml` line by line, so comments stay. It commits nothing: the line under the header then says that your clone has changes, with **Commit and push with <agent>**. The projects see the change at once.
 
