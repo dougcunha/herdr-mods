@@ -4,7 +4,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, spaces, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
+import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
   openOverlay, readTextFile, appHome, hc, home, exec, window } from "herdr";
 import { stage, STYLES } from "./robot.js";
 // A copy of kanban/waiting.js: it finds the Claude Code agents that wait for background work.
@@ -73,6 +73,46 @@ function toggleCollapse(selfId, otherId, collapsedPx) {
 const machineOf = (a) => a.machine ?? (a.address.includes("/") ? a.address.split("/")[0] : null);
 // The color of the machine chip: one hue that no agent status uses.
 const remoteColor = (t) => t.ansi5 || t.accent;
+
+// Multi-select machine filter: persisted list of selected machine keys ("" = Local).
+// Empty or absent means all machines are shown.
+const KEY_MACHINES = "agent-cards.machines";
+const machineKey = (m) => (m ? String(m) : "");
+const machineLabel = (key) => (key ? key : "Local");
+
+/** Applies a two-digit hex alpha to `#rrggbb` or `#rrggbbaa` theme colors. */
+function withAlpha(color, aa) {
+  if (typeof color !== "string") return color;
+  if (/^#[0-9a-fA-F]{6}$/.test(color)) return color + aa;
+  if (/^#[0-9a-fA-F]{8}$/.test(color)) {
+    const a = Math.round((parseInt(color.slice(7, 9), 16) * parseInt(aa, 16)) / 255);
+    return color.slice(0, 7) + a.toString(16).padStart(2, "0");
+  }
+  return color;
+}
+
+/** Returns the Set of selected machine keys, or null when All machines are active. */
+function activeMachineFilter(avail) {
+  const raw = shared(KEY_MACHINES);
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const availSet = new Set(avail);
+  const filtered = raw.filter((k) => typeof k === "string" && availSet.has(k));
+  if (filtered.length === 0 || filtered.length >= avail.length) return null;
+  return new Set(filtered);
+}
+
+/** Toggles one machine in the filter: 1-click focus from All, multi-select afterwards. */
+function toggleMachine(key, avail) {
+  const current = activeMachineFilter(avail);
+  if (current === null) {
+    setShared(KEY_MACHINES, [key]);
+    return;
+  }
+  const next = new Set(current);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  setShared(KEY_MACHINES, next.size === 0 || next.size >= avail.length ? [] : [...next]);
+}
 
 // "Waiting", as in the kanban mod: a Claude Code agent that shows as Done or Idle while background
 // subagents or shell commands still run. The Herdr app does not report it: the mod reads the
@@ -198,6 +238,7 @@ export default class AgentCards extends View {
     // `agent-cards.needs-you` turns "Needs you first" on or off.
     // `agent-cards.style` shows the next animation style.
     // `agent-cards.tab` / `agent-cards.agents` / `agent-cards.terminals` switches the active tab.
+    // `agent-cards.machines-next` / `agent-cards.machines-all` cycles or resets the machine filter.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -207,6 +248,8 @@ export default class AgentCards extends View {
         if (c === "tab") this.view = this.view === "agents" ? "terminals" : "agents";
         if (c === "agents") this.view = "agents";
         if (c === "terminals") this.view = "terminals";
+        if (c === "machines-all") setShared(KEY_MACHINES, []);
+        if (c === "machines-next") this.cycleMachineFilter();
         if (c === "collapse") toggleCollapse("agents", "spaces", COLLAPSED_PX);
         cx.notify();
       }
@@ -303,6 +346,108 @@ export default class AgentCards extends View {
       const s = a.status === "done" ? "idle" : a.status;
       if (this.changed[a.address]?.s !== s) this.changed[a.address] = { s, at: now };
     }
+  }
+
+  /** Collects unique machine keys in display order (Local first). */
+  availableMachines(allCards, allTerms) {
+    const seen = new Set([""]);
+    const add = (m) => { const k = machineKey(m); if (k) seen.add(k); };
+    if (!this.demo) {
+      for (const m of machines() ?? []) add(m.name);
+      for (const s of spaces() ?? []) add(s.machine);
+    }
+    for (const c of allCards) add(machineOf(c.a));
+    for (const item of allTerms) add(item.machine);
+    return [...seen];
+  }
+
+  /** Cycles through single-machine selections and wraps back to All. */
+  cycleMachineFilter() {
+    const avail = this.lastAvail ?? [""];
+    if (avail.length <= 1) return;
+    const selected = activeMachineFilter(avail);
+    if (selected === null) {
+      setShared(KEY_MACHINES, [avail[0]]);
+    } else if (selected.size === 1) {
+      const idx = avail.indexOf([...selected][0]);
+      setShared(KEY_MACHINES, idx >= 0 && idx + 1 < avail.length ? [avail[idx + 1]] : []);
+    } else {
+      setShared(KEY_MACHINES, []);
+    }
+  }
+
+  /** Multi-select machine filter strip rendered below the panel header. */
+  machineFilterBar(t, avail, selected, counts, blockedByMachine, offlineSet) {
+    const allActive = selected === null;
+    const allChip = h_flex()
+      .id("ac-mf-all")
+      .flex_none()
+      .h(22)
+      .px(7)
+      .rounded(6)
+      .items_center()
+      .cursor_pointer()
+      .border(1)
+      .text_size(11)
+      .tooltip("Show all machines")
+      .when(allActive, (el) => el.bg(t.surface).border_color(t.input).font_medium().text_color(t.foreground))
+      .when(!allActive, (el) => el.border_color("#00000000").text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click((_e, cx) => {
+        setShared(KEY_MACHINES, []);
+        cx.notify();
+      })
+      .child("All");
+
+    const chips = avail.map((key) => {
+      const isRemote = Boolean(key);
+      const label = machineLabel(key);
+      const picked = selected !== null && selected.has(key);
+      const hidden = selected !== null && !picked;
+      const count = counts.get(key) ?? 0;
+      const hasBlocked = hidden && blockedByMachine.has(key);
+      const isOffline = isRemote && offlineSet.has(key);
+      const accentColor = isRemote ? remoteColor(t) : t.accent;
+      const iconPath = isRemote ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg";
+      const iconColor = picked ? accentColor : allActive && isRemote ? remoteColor(t) : t.dim;
+      const textColor = picked ? accentColor : allActive ? t.muted : t.dim;
+      const tipAction = allActive ? `Show only ${label}` : picked ? `Hide ${label}` : `Also show ${label}`;
+      const tip = `${tipAction}${isOffline ? " (offline)" : ""}${hasBlocked ? " · Needs you" : ""}`;
+
+      return h_flex()
+        .id(`ac-mf-m-${key || "local"}`)
+        .flex_none()
+        .h(22)
+        .px(6)
+        .gap(4)
+        .rounded(6)
+        .items_center()
+        .cursor_pointer()
+        .border(1)
+        .tooltip(tip)
+        .when(picked, (el) => el.bg(withAlpha(accentColor, "26")).border_color(withAlpha(accentColor, "88")))
+        .when(allActive, (el) => el.bg(withAlpha(t.surface, "80")).border_color(t.border).hover((s) => s.bg(t.hover)))
+        .when(hidden, (el) => el.border_color(withAlpha(t.border, "66")).hover((s) => s.bg(t.hover))
+          .when(isOffline && count === 0, (e) => e.opacity(0.55)))
+        .on_click((_e, cx) => {
+          toggleMachine(key, avail);
+          cx.notify();
+        })
+        .child(svg(iconPath).size(10.5).flex_none().text_color(iconColor))
+        .child(div().text_size(11).when(picked, (e) => e.font_semibold()).when(!picked, (e) => e.font_medium()).text_color(textColor).child(label))
+        .when(count > 0, (el) => el.child(div().text_size(10).text_color(picked ? accentColor : t.dim).child(String(count))))
+        .when(hasBlocked, (el) => el.child(div().size(5).flex_none().rounded(3).bg(t.blocked)));
+    });
+
+    return h_flex()
+      .id("ac-machine-filter")
+      .flex_none()
+      .px(10)
+      .pb(6)
+      .gap(4)
+      .flex_wrap()
+      .items_center()
+      .child(allChip)
+      .children(chips);
   }
 
   // The machine of an agent on another computer: a server icon and the name, in the remote color.
@@ -756,23 +901,17 @@ export default class AgentCards extends View {
     const waitForce = Boolean(this.waitDue && window()?.visible !== false);
     if (waitForce) this.waitDue = false;
     this.syncWaiting(cx, waitForce);
-    const list = this.withWaiting([...agents()]);
-    this.track(list, now);
-    this.listed = new Map(list.map((a) => [a.address, a.status]));
+    const allAgents = this.withWaiting([...agents()]);
+    this.track(allAgents, now);
+    this.listed = new Map(allAgents.map((a) => [a.address, a.status]));
     const all = terminals();
-    const subsOf = new Map(list.map((a) => [a.address, this.tree(all, a.address)]));
+    const subsOf = new Map(allAgents.map((a) => [a.address, this.tree(all, a.address)]));
     // A card ranks by its most urgent status, its sub-agents included.
-    const urgency = new Map(list.map((a) => [a.address, Math.max(RANK[a.status] ?? 0, ...subsOf.get(a.address).map((s) => RANK[s.status] ?? 0))]));
+    const urgency = new Map(allAgents.map((a) => [a.address, Math.max(RANK[a.status] ?? 0, ...subsOf.get(a.address).map((s) => RANK[s.status] ?? 0))]));
     const since = (a) => this.changed[a.address]?.at ?? 0;
     const first = needsYouFirst();
     const top = (a) => (first && a.status === "blocked" ? 1 : 0);
-    list.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
-    setAgentOrder(list.map((a) => a.address));
-
-    if (narrow()) {
-      return v_flex().size_full().min_h(0).bg(t.chrome).border_t(1).border_color(t.border).text_size(13)
-        .child(v_flex().id("ac-rail").flex_1().min_h(0).overflow_y_scrollbar().children(list.map((a, i) => this.railRow(t, a, i))));
-    }
+    allAgents.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
 
     // Each card reads its space as the name and its tab (or the agent's title) as the detail.
     const leads = leadPanes(panes());
@@ -781,10 +920,31 @@ export default class AgentCards extends View {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
       return { name: a.space_name || tab || a.address, detail: /^\d+$/.test(tab) ? a.program?.name ?? null : tab };
     };
-    const busy = list.filter((a) => a.status !== "idle").length;
-    const cards = this.demo ? this.demoCards(now) : list.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
-    const terms = this.demo ? this.demoTerminals() : this.openTerminals(list);
+    const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
+    const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
+    const avail = this.availableMachines(allCards, allTerms);
+    this.lastAvail = avail;
+    const selected = activeMachineFilter(avail);
+    const matches = (m) => !selected || selected.has(machineKey(m));
+    const cards = selected ? allCards.filter((c) => matches(machineOf(c.a))) : allCards;
+    const terms = selected ? allTerms.filter((item) => matches(item.machine)) : allTerms;
+    const visibleAgents = selected ? allAgents.filter((a) => matches(machineOf(a))) : allAgents;
+    setAgentOrder(visibleAgents.map((a) => a.address));
+
+    if (narrow()) {
+      return v_flex().size_full().min_h(0).bg(t.chrome).border_t(1).border_color(t.border).text_size(13)
+        .child(v_flex().id("ac-rail").flex_1().min_h(0).overflow_y_scrollbar().children(visibleAgents.map((a, i) => this.railRow(t, a, i))));
+    }
+
+    const busy = cards.filter((c) => c.a.status !== "idle").length;
     const showTerms = this.view === "terminals";
+    const counts = new Map();
+    for (const item of showTerms ? allTerms : allCards) {
+      const k = machineKey(showTerms ? item.machine : machineOf(item.a));
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    const blockedByMachine = new Set(allCards.filter((c) => c.a.status === "blocked").map((c) => machineKey(machineOf(c.a))));
+    const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
     const draw = (c) => this.card(t, c.a, c.info, now, c.subs);
     // "Needs you first": the blocked cards at the top, a space that grows, a line,
     // and the other cards at the bottom of the panel.
@@ -803,6 +963,27 @@ export default class AgentCards extends View {
     })();
 
     const collapsed = isCollapsed("agents");
+    const resetButton = (id) => h_flex()
+      .id(id)
+      .flex_none()
+      .self_start()
+      .h(24)
+      .px(8)
+      .rounded(6)
+      .items_center()
+      .bg(t.surface)
+      .border(1)
+      .border_color(t.border)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .text_size(11.5)
+      .text_color(t.foreground)
+      .on_click((_e, cx) => {
+        setShared(KEY_MACHINES, []);
+        cx.notify();
+      })
+      .child("Show all machines");
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -819,13 +1000,20 @@ export default class AgentCards extends View {
           .when(this.demo, (el) => el.child(div().text_size(11).text_color(t.accent).child("Demo")))
           .when(!this.demo && !showTerms && busy > 0 && !collapsed, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${busy} active`)))
           .when(!showTerms && !collapsed, (el) => el.child(this.needsYouButton(t, first)))))
-      .when(!collapsed && !showTerms && cards.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
+      .when(!collapsed && avail.length > 1, (el) => el.child(this.machineFilterBar(t, avail, selected, counts, blockedByMachine, offlineSet)))
+      .when(!collapsed && !showTerms && allCards.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
         .child("No agents yet. Agents show up here when they report their status.")))
-      .when(!collapsed && !showTerms, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && !showTerms && allCards.length > 0 && cards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
+        .child(div().text_size(12).text_color(t.dim).child("No agents on the selected machines."))
+        .child(resetButton("ac-mf-reset"))))
+      .when(!collapsed && !showTerms && cards.length > 0, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
         .children(body)))
-      .when(!collapsed && showTerms && terms.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
+      .when(!collapsed && showTerms && allTerms.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
         .child("No open terminals.")))
-      .when(!collapsed && showTerms, (el) => el.child(v_flex().id("ac-term-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && showTerms && allTerms.length > 0 && terms.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
+        .child(div().text_size(12).text_color(t.dim).child("No open terminals on the selected machines."))
+        .child(resetButton("ac-term-mf-reset"))))
+      .when(!collapsed && showTerms && terms.length > 0, (el) => el.child(v_flex().id("ac-term-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
         .children(terms.map((item) => this.terminalCard(t, item)))));
   }
 }
