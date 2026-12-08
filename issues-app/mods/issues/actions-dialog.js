@@ -64,17 +64,19 @@ export class ActionsConfigDialog extends View {
         const on = repo?.on ?? this.space?.machine ?? null;
         const cwd = resolveCwd(this.space, repo);
         if (rescanSkills) clearSkillCache();
-        const [personal, repoCfg, skills, agents] = await Promise.all([
+        const [personal, repoCfg, agents] = await Promise.all([
           loadPersonalConfig(),
           loadRepoConfig(repo),
-          scanSkills({ repoMain: repo?.main ?? "", cwd, on, force: rescanSkills }),
           getAgentsList(on),
         ]);
+        const merged = mergeConfigs(personal, repoCfg);
+        const requiredSkills = merged.actions.filter((a) => a.skill).map((a) => a.skill);
+        const skills = await scanSkills({ repoMain: repo?.main ?? "", cwd, on, force: rescanSkills, requiredSkills });
         this.personal = personal;
         this.repoCfg = repoCfg;
         this.skills = skills;
         this.agents = agents;
-        this.merged = mergeConfigs(personal, repoCfg);
+        this.merged = merged;
         this.syncDefaultInputs();
       } catch (e) {
         this.error = String(e?.message ?? e);

@@ -144,13 +144,14 @@ export class JiraChecklist {
             const sp = this.actionContext.space ?? null;
             const on = repo?.on ?? sp?.machine ?? null;
             const cwd = resolveCwd(sp, repo);
-            const [personal, repoCfg, skills] = await Promise.all([
+            const [personal, repoCfg] = await Promise.all([
               loadPersonalConfig(),
               loadRepoConfig(repo),
-              scanSkills({ repoMain: repo?.main ?? "", cwd, on }),
             ]);
+            const merged = mergeConfigs(personal, repoCfg);
+            const requiredSkills = merged.actions.filter((a) => a.enabled !== false && a.skill).map((a) => a.skill);
+            const skills = await scanSkills({ repoMain: repo?.main ?? "", cwd, on, requiredSkills });
             if (seq === this.seq) {
-              const merged = mergeConfigs(personal, repoCfg);
               this.mergedConfig = merged;
               const rn = this.refinementField.name.toLowerCase();
               const ri = this.refinementField.id.toLowerCase();

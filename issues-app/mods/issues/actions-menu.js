@@ -7,9 +7,9 @@ import { closeOverlay, notify, props, spaces, theme } from "herdr";
 import { editMeta, extraFields, issue as fetchJiraIssue, issueFields } from "./jira.js";
 import * as github from "./github.js";
 import { extraFieldNames, placeholderOf } from "./prompts.js";
-import { button, fs, icon, openActionLogDialog, openActionsConfigDialog, tint } from "./links.js";
+import { button, fs, icon, openActionLogDialog, openActionsConfigDialog, spaceRepo, tint } from "./links.js";
 import {
-  dismissRun, evaluateAction, evaluateSequence, fieldText, getRun, issueRunKey,
+  clearSkillCache, dismissRun, evaluateAction, evaluateSequence, fieldText, getRun, issueRunKey,
   loadPersonalConfig, loadRepoConfig, mergeConfigs, resolveTargetFields, scanSkills,
   setActionModeOrOverride,
 } from "./actions-store.js";
@@ -29,6 +29,8 @@ export class ActionsMenu extends View {
     this.error = "";
     this.merged = null;
     this.repoCfg = null;
+    this.resolvedRepo = null;
+    this.missingSkills = [];
     this.rows = [];
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -41,28 +43,36 @@ export class ActionsMenu extends View {
   }
 
   repoObj() {
-    return this.p.repoMain ? { main: this.p.repoMain, on: this.p.repoOn ?? null } : null;
+    return this.p.repoMain ? { main: this.p.repoMain, on: this.p.repoOn ?? null } : this.resolvedRepo;
   }
 
   runKey() {
     return issueRunKey(this.p.site, this.p.repo, this.p.key);
   }
 
-  load(cx) {
+  load(cx, forceSkills = false) {
     this.loading = true;
     this.error = "";
+    this.missingSkills = [];
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const p = this.p, repo = this.repoObj(), sp = this.space();
+        const p = this.p, sp = this.space();
+        let repo = this.repoObj();
+        if (!repo && sp) {
+          repo = await spaceRepo(sp).catch(() => null);
+          this.resolvedRepo = repo;
+        }
         const on = repo?.on ?? sp?.machine ?? null;
         const cwd = resolveCwd(sp, repo);
-        const [personal, repoCfg, skills] = await Promise.all([
+        const [personal, repoCfg] = await Promise.all([
           loadPersonalConfig(),
           loadRepoConfig(repo),
-          scanSkills({ repoMain: repo?.main ?? "", cwd, on }),
         ]);
         const merged = mergeConfigs(personal, repoCfg);
+        const requiredSkills = merged.actions.filter((a) => a.enabled !== false && a.skill).map((a) => a.skill);
+        if (forceSkills) clearSkillCache(repo?.main ?? null);
+        const skills = await scanSkills({ repoMain: repo?.main ?? "", cwd, on, force: forceSkills, requiredSkills });
         this.repoCfg = repoCfg;
         this.merged = merged;
 
@@ -84,6 +94,7 @@ export class ActionsMenu extends View {
         for (const a of merged.actions) {
           evalById.set(a.id, evaluateAction(a, { issue: p.issue, isGh: Boolean(p.isGh), skills, editMeta: meta, fieldValues: vals }));
         }
+        this.missingSkills = [...new Set(merged.actions.filter((a) => evalById.get(a.id)?.skillMissing).map((a) => a.skill).filter(Boolean))];
 
         const rows = [];
         const visibleActions = merged.actions.filter((a) => evalById.get(a.id)?.visible);
@@ -308,10 +319,14 @@ export class ActionsMenu extends View {
       .when(this.loading, (e) => e.child(div().px(6).py(8).text_color(t.dim).child("Checking issue fields and skills…")))
       .when(!this.loading && this.rows.length === 0 && !this.error, (e) => e.child(v_flex().px(6).py(6).gap(6)
         .child(div().text_color(t.dim).child("No issue actions apply to this issue."))
-        .child(button(t, "act-configure", "Configure Issue actions…", () => {
-          closeOverlay(props().overlay);
-          openActionsConfigDialog(p.mod ?? "issues", this.space());
-        }, { small: true }))))
+        .when(this.missingSkills.length > 0, (e2) => e2.child(div().text_size(fs.tiny).text_color(t.ansi3)
+          .child(`Missing local ${this.missingSkills.length === 1 ? "skill" : "skills"}: ${this.missingSkills.join(", ")}`)))
+        .child(h_flex().gap(6).flex_wrap()
+          .when(this.missingSkills.length > 0, (e2) => e2.child(button(t, "act-rescan", "Rescan skills", (cx) => this.load(cx, true), { small: true, icon: "refresh" })))
+          .child(button(t, "act-configure", "Configure Issue actions…", () => {
+            closeOverlay(props().overlay);
+            openActionsConfigDialog(p.mod ?? "issues", this.space());
+          }, { small: true })))))
       .when(!this.loading && this.rows.length > 0, (e) => e.child(listBox()))
       .when(Boolean(this.error), (e) => e.child(div().px(4).text_size(fs.tiny).text_color(t.ansi1).child(this.error)));
   }
