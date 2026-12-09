@@ -53,6 +53,7 @@ const KEY_INSP_LEFT_W = "git-client.inspectorLeftWidth";
 export class Client {
   init(cx) {
     this.folder = props()?.folder ?? null;
+    this.folderOn = props()?.on ?? null;
     this.tab = TABS.some((t) => t.id === props()?.tab) ? props().tab : "changes";
     this.isModal = Boolean(props()?.modal || props()?.overlay || shared("kanban.panelDialog")?.panel === "changes");
     this.typing = false; this.width = 400; this.height = 600;
@@ -139,7 +140,7 @@ export class Client {
   location() {
     const sub = this.subs[this.subs.length - 1];
     if (sub) return { cwd: sub.cwd, on: sub.on };
-    if (this.folder) return { cwd: this.folder, on: null };
+    if (this.folder) return { cwd: this.folder, on: this.folderOn };
     const space = spaces().find((s) => s.active), f = focused();
     const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
     const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;

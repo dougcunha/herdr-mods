@@ -10,8 +10,12 @@ The words that the `skill-bundles` mod, its README and the link script use for a
 A Git repository of agent skills with a `bundles.yaml` at its root. A computer has one default Catalog (a setting). A project uses the default Catalog, or the one that `catalog:` of its Manifest names.
 _Avoid_: skills repo, skill store
 
+**Channel**:
+A release track of a Catalog, backed by a Git branch. A Catalog can declare named Channels and a default Channel in `bundles.yaml`; without them, its default branch is the default Channel and any remote branch can be selected.
+_Avoid_: release branch, stream, track
+
 **Clone**:
-The folder with a checkout of the Catalog, on the computer of the project (this computer, or the machine of a remote space). It is the only place where the skills have version control. Each Catalog has one Clone: the person's own clone (a setting for the default Catalog, a row of a table for another one) or, without that, a clone that the mod keeps in its cache. A project is never read or changed with the Clone of another Catalog.
+The folder with a checkout of the Catalog, on the computer of the project (this computer, or the machine of a remote space). It is the only place where the skills have version control. Each Catalog has one Clone: the person's own clone (a setting for the default Catalog, a row of a table for another one) or, without that, a clone that the mod keeps in its cache (which follows the Catalog's active Channel). A project is never read or changed with the Clone of another Catalog.
 _Avoid_: copy, checkout
 
 **Bundle**:

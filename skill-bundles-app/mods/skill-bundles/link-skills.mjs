@@ -17,6 +17,7 @@
 //
 // The skill-bundles mod of the Herdr app runs it with one JSON argument:
 //   { op: "catalog", clone }                     → { catalog, skills }
+//   { op: "channels", clone, own? }              → { channels, defaultBranch, defaultChannel, defaultRemoteBranch, remoteBranches, currentBranch, commit }
 //   { op: "read", project, clone, catalogRepo, catalogAs, sourcesRoot, manifestText }  → the state (see read())
 //   { op: "apply", project, clone, catalogRepo, catalogAs, sourcesRoot, link, remove, replace, deleteLocal, extra, repos, dropGitignore }
 //       catalogAs: the name by which the caller found the clone. A skills.yaml with `catalog:` is
@@ -69,26 +70,61 @@ const tryGit = (dir, args) => { try { return git(dir, args).trim(); } catch { re
 const uncomment = (line) => line.replace(/#.*$/, "");
 const unquote = (s) => s.trim().replace(/^["']+|["']+$/g, "");
 
-/** bundles.yaml: { repo, bundles: [[name, skills]], descriptions: { name: text } }. */
+/** True when a Git branch name is safe to pass to git refs/checkout. */
+export function validBranch(name) {
+  const s = String(name ?? "").trim();
+  if (!s || s.startsWith("-") || s.startsWith("/") || s.endsWith("/") || s.endsWith(".") || s.endsWith(".lock")) return false;
+  if (s.includes("..") || s.includes("//") || s.includes("@{")) return false;
+  return /^[A-Za-z0-9_./+-]+$/.test(s);
+}
+
+/** bundles.yaml: { repo, bundles: [[name, skills]], descriptions: { name: text }, channels: [{ name, branch, description, isDefault }] }. */
 export function parseCatalog(text) {
   let repo = null;
   const bundles = new Map();
   const descriptions = {};
+  const channels = [];
+  let section = null;
   let current = null;
   let inSkills = false;
+  let curChannel = null;
   for (const raw of String(text ?? "").split(/\r?\n/)) {
     const line = uncomment(raw);
     if (!line.trim()) continue;
     let m;
-    if ((m = /^repo:\s*(.+?)\s*$/i.exec(line))) { repo = unquote(m[1]); continue; }
-    if ((m = /^\s{2}([\w-]+):\s*$/i.exec(line))) { current = m[1]; bundles.set(current, []); inSkills = false; continue; }
-    if ((m = /^\s*description:\s*(.+?)\s*$/i.exec(line))) { if (current) descriptions[current] = unquote(m[1]); inSkills = false; continue; }
-    // A list on one line: `skills: [a, b]`.
-    if ((m = /^\s*skills:\s*\[(.*)\]\s*$/i.exec(line))) { if (current) for (const item of m[1].split(",")) if (unquote(item)) bundles.get(current).push(unquote(item)); inSkills = false; continue; }
-    if (/^\s*skills:\s*$/i.test(line)) { inSkills = true; continue; }
-    if (inSkills && current && (m = /^\s*-\s*(.+?)\s*$/i.exec(line))) bundles.get(current).push(unquote(m[1]));
+    if ((m = /^repo:\s*(.+?)\s*$/i.exec(line))) { repo = unquote(m[1]); section = null; current = null; curChannel = null; continue; }
+    if (/^bundles:\s*$/i.test(line)) { section = "bundles"; current = null; inSkills = false; curChannel = null; continue; }
+    if (/^channels:\s*$/i.test(line)) { section = "channels"; current = null; inSkills = false; curChannel = null; continue; }
+    if (/^[A-Za-z_][\w-]*\s*:/.test(line)) { section = null; current = null; inSkills = false; curChannel = null; continue; }
+    if (section === "bundles") {
+      if ((m = /^\s{2}([\w-]+):\s*$/i.exec(line))) { current = m[1]; bundles.set(current, []); inSkills = false; continue; }
+      if ((m = /^\s*description:\s*(.+?)\s*$/i.exec(line))) { if (current) descriptions[current] = unquote(m[1]); inSkills = false; continue; }
+      // A list on one line: `skills: [a, b]`.
+      if ((m = /^\s*skills:\s*\[(.*)\]\s*$/i.exec(line))) { if (current) for (const item of m[1].split(",")) if (unquote(item)) bundles.get(current).push(unquote(item)); inSkills = false; continue; }
+      if (/^\s*skills:\s*$/i.test(line)) { inSkills = true; continue; }
+      if (inSkills && current && (m = /^\s*-\s*(.+?)\s*$/i.exec(line))) bundles.get(current).push(unquote(m[1]));
+    } else if (section === "channels") {
+      if ((m = /^ {2}([A-Za-z0-9_][A-Za-z0-9_./-]*):\s*$/i.exec(line))) {
+        curChannel = { name: m[1], branch: m[1], description: "", isDefault: false };
+        channels.push(curChannel);
+        continue;
+      }
+      if ((m = /^ {2}([A-Za-z0-9_][A-Za-z0-9_./-]*):\s+(.+?)\s*$/i.exec(line))) {
+        const b = unquote(m[2]);
+        curChannel = { name: m[1], branch: b, description: "", isDefault: false };
+        channels.push(curChannel);
+        continue;
+      }
+      if (curChannel && (m = /^\s+branch:\s*(.+?)\s*$/i.exec(line))) {
+        const b = unquote(m[1]);
+        curChannel.branch = validBranch(b) ? b : "";
+        continue;
+      }
+      if (curChannel && (m = /^\s+description:\s*(.+?)\s*$/i.exec(line))) { curChannel.description = unquote(m[1]); continue; }
+      if (curChannel && (m = /^\s+default:\s*(.+?)\s*$/i.exec(line))) { curChannel.isDefault = /^true$/i.test(unquote(m[1])); continue; }
+    }
   }
-  return { repo, bundles: [...bundles], descriptions };
+  return { repo, bundles: [...bundles], descriptions, channels: channels.filter((c) => validBranch(c.branch)) };
 }
 
 /**
@@ -1065,12 +1101,26 @@ function curate(input) {
   const nl = before.includes("\r\n") ? "\r\n" : "\n";
   let lines = before.split(/\r?\n/);
   const skills = cloneSkills(clone);
-  // A name goes into a pattern: only a valid Bundle name is looked for.
-  const header = (name) => (CATALOG_NAME.test(name ?? "") ? lines.findIndex((l) => new RegExp(`^  ${name}:\\s*$`).test(uncomment(l))) : -1);
+  const bundlesBounds = () => {
+    const start = lines.findIndex((l) => /^bundles:\s*$/i.test(uncomment(l)));
+    if (start < 0) return [0, lines.length];
+    let end = start + 1;
+    while (end < lines.length && !/^[A-Za-z_][\w-]*\s*:/.test(uncomment(lines[end]))) end++;
+    return [start + 1, end];
+  };
+  // A name goes into a pattern: only a valid Bundle name inside `bundles:` is looked for.
+  const header = (name) => {
+    if (!CATALOG_NAME.test(name ?? "")) return -1;
+    const [from, to] = bundlesBounds();
+    const re = new RegExp(`^  ${name}:\\s*$`);
+    for (let i = from; i < to; i++) if (re.test(uncomment(lines[i]))) return i;
+    return -1;
+  };
   // The lines of a Bundle: [its header, the line after its last one).
   const span = (at) => {
+    const [, maxEnd] = bundlesBounds();
     let end = at + 1;
-    while (end < lines.length && !/^ {0,2}\S/.test(lines[end])) end++;
+    while (end < maxEnd && !/^ {0,2}\S/.test(lines[end])) end++;
     while (end > at + 1 && !lines[end - 1].trim()) end--; // the blank lines before the next Bundle stay
     return [at, end];
   };
@@ -1090,8 +1140,12 @@ function curate(input) {
     if (!CATALOG_NAME.test(b?.name ?? "")) { fail("bad_bundle_name", b?.name, 'a Bundle name has lower-case letters, digits, "-" and "_".'); continue; }
     if (header(b.name) >= 0) { fail("bundle_exists", b.name, "this Bundle is there already."); continue; }
     const description = String(b.description ?? "").replace(/[\r\n]+/g, " ").trim() || b.name;
-    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-    lines.push("", `  ${b.name}:`, `    description: ${JSON.stringify(description)}`, "    skills: []", "");
+    const [, end] = bundlesBounds();
+    let at = end;
+    while (at > 0 && !lines[at - 1].trim()) at--;
+    const block = ["", `  ${b.name}:`, `    description: ${JSON.stringify(description)}`, "    skills: []"];
+    if (at === lines.length) block.push("");
+    lines.splice(at, end - at, ...block, ...(at < end ? [""] : []));
     done.changed.push({ action: "create", bundle: b.name });
   }
   for (const a of input.assign ?? []) {
@@ -1168,6 +1222,39 @@ function initCatalog({ clone, repo }) {
   return { created: slashed(path), skills: [...cloneSkills(clone).keys()].sort() };
 }
 
+/**
+ * Release channels and remote branches of a Catalog clone.
+ * Cache clones (own = false) prefer `channels:` from `origin/HEAD:bundles.yaml` (falling back
+ * to the working tree) so switching to an older release branch never loses channel metadata.
+ * Own clones (own = true) prefer the working tree so local edits can be tested directly.
+ */
+export function catalogChannels(clone, own = false) {
+  if (!clone) return { channels: [], defaultBranch: null, defaultChannel: null, defaultRemoteBranch: null, remoteBranches: [], localBranches: [], currentBranch: null, commit: "" };
+  const defaultRemoteBranch = tryGit(clone, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "") || null;
+  const currentBranch = tryGit(clone, ["branch", "--show-current"]) || null;
+  const commit = tryGit(clone, ["rev-parse", "--short", "HEAD"]) || "";
+  const listRefs = (prefix, exclude = null) => {
+    const raw = tryGit(clone, ["for-each-ref", "--format=%(refname)", prefix]);
+    return (raw ? raw.split(/\r?\n/) : [])
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith(prefix) && l !== exclude)
+      .map((l) => l.slice(prefix.length))
+      .filter(validBranch)
+      .sort((a, b) => a.localeCompare(b));
+  };
+  const remoteBranches = listRefs("refs/remotes/origin/", "refs/remotes/origin/HEAD");
+  const localBranches = listRefs("refs/heads/");
+  const originText = tryGit(clone, ["show", "origin/HEAD:bundles.yaml"]);
+  const originChannels = originText ? parseCatalog(originText).channels : [];
+  let workText = null;
+  try { workText = fs.readFileSync(join(clone, "bundles.yaml"), "utf8"); } catch {}
+  const workChannels = workText ? parseCatalog(workText).channels : [];
+  const channels = own ? (workChannels.length ? workChannels : originChannels) : (originChannels.length ? originChannels : workChannels);
+  const defaultChannel = channels.find((c) => c.isDefault) ?? null;
+  const defaultBranch = defaultChannel?.branch ?? defaultRemoteBranch ?? null;
+  return { channels, defaultBranch, defaultChannel, defaultRemoteBranch, remoteBranches, localBranches, currentBranch, commit };
+}
+
 // ---- entry -----------------------------------------------------------------------------------
 
 function cli(args) {
@@ -1177,11 +1264,85 @@ function cli(args) {
   const start = resolve(opt("--project") ?? process.cwd());
   const project = tryGit(start, ["rev-parse", "--show-toplevel"]);
   const dryRun = args.includes("--dry-run");
+  const wantChannel = opt("--channel");
+  const wantBranch = opt("--branch");
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("node link-skills.mjs [--project <dir>] [--clone <dir>] [--sources <dir>] [--dry-run]\nLinks the skills of skills.yaml of a project to a clone of the skill Catalog.\n--sources: where the clones of other repositories (sources: in skills.yaml) are kept. Default: " + slashed(DEFAULT_SOURCES));
+    console.log("node link-skills.mjs [--project <dir>] [--clone <dir>] [--sources <dir>] [--channel <name> | --branch <name>] [--dry-run]\nLinks the skills of skills.yaml of a project to a clone of the skill Catalog.\n--channel / --branch: safely fetch and switch the Catalog clone to that release channel or remote branch.\n--sources: where the clones of other repositories (sources: in skills.yaml) are kept. Default: " + slashed(DEFAULT_SOURCES));
     return;
   }
+  if (wantChannel !== null && wantBranch !== null) {
+    console.error("Pass either --channel or --branch, not both.");
+    process.exit(1);
+  }
   if (!project) { console.error(`${start} is not in a Git repository.`); process.exit(1); }
+  let switchedChannel = null;
+  if (wantChannel !== null || wantBranch !== null) {
+    if (!tryGit(clone, ["rev-parse", "--git-dir"])) {
+      console.error(`${slashed(clone)} is not a Git repository.`);
+      process.exit(1);
+    }
+    if (!dryRun) {
+      try { execFileSync("git", ["-C", clone, "fetch", "--quiet", "--prune", "origin"], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" }); }
+      catch (e) { console.error(`git fetch failed in ${slashed(clone)}: ${String(e.stderr || e.message).trim().split("\n").pop()}`); process.exit(1); }
+      try { execFileSync("git", ["-C", clone, "remote", "set-head", "origin", "--auto"], { stdio: ["ignore", "ignore", "ignore"] }); } catch {}
+    }
+    let targetBranch = wantBranch;
+    let channelLabel = wantBranch;
+    if (wantChannel !== null) {
+      const { channels } = catalogChannels(clone, false);
+      const matched = channels.find((c) => c.name.toLowerCase() === String(wantChannel).trim().toLowerCase());
+      targetBranch = matched ? matched.branch : String(wantChannel).trim();
+      channelLabel = matched && matched.name !== targetBranch ? `${matched.name} (${targetBranch})` : targetBranch;
+    }
+    if (!validBranch(targetBranch)) {
+      console.error(`Invalid branch or channel "${wantChannel ?? wantBranch}".`);
+      process.exit(1);
+    }
+    if (!tryGit(clone, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${targetBranch}`])) {
+      console.error(`Remote branch "origin/${targetBranch}" was not found.`);
+      process.exit(1);
+    }
+    const dirty = tryGit(clone, ["status", "--porcelain"]);
+    if (dirty) {
+      console.error(`Clone ${slashed(clone)} has uncommitted changes. Commit, stash, or discard them before switching branches.`);
+      process.exit(1);
+    }
+    const cur = tryGit(clone, ["branch", "--show-current"]);
+    if (cur) {
+      if (!tryGit(clone, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${cur}`])) {
+        console.error(`Current branch "${cur}" in ${slashed(clone)} is not on origin. Push it before switching.`);
+        process.exit(1);
+      }
+      const ahead = Number(tryGit(clone, ["rev-list", "--count", `refs/remotes/origin/${cur}..HEAD`]) || "0");
+      if (ahead > 0) {
+        console.error(`Current branch "${cur}" in ${slashed(clone)} has ${ahead} unpushed commit(s). Push them before switching.`);
+        process.exit(1);
+      }
+    }
+    if (tryGit(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${targetBranch}`])) {
+      const aheadTarget = Number(tryGit(clone, ["rev-list", "--count", `refs/remotes/origin/${targetBranch}..refs/heads/${targetBranch}`]) || "0");
+      if (aheadTarget > 0) {
+        console.error(`Local branch "${targetBranch}" in ${slashed(clone)} has ${aheadTarget} unpushed commit(s). Push or reset it before switching.`);
+        process.exit(1);
+      }
+    }
+    if (dryRun) {
+      switchedChannel = `[dry run] switch ${slashed(clone)} to ${channelLabel}`;
+    } else {
+      try {
+        if (tryGit(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${targetBranch}`])) {
+          if (cur !== targetBranch) execFileSync("git", ["-C", clone, "checkout", "--quiet", targetBranch], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+          execFileSync("git", ["-C", clone, "merge", "--ff-only", "--quiet", `refs/remotes/origin/${targetBranch}`], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+        } else {
+          execFileSync("git", ["-C", clone, "checkout", "--quiet", "-b", targetBranch, "--track", `refs/remotes/origin/${targetBranch}`], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+        }
+      } catch (e) {
+        console.error(`Could not switch ${slashed(clone)} to ${targetBranch}: ${String(e.stderr || e.message).trim().split("\n").pop()}`);
+        process.exit(1);
+      }
+      switchedChannel = channelLabel;
+    }
+  }
   const sourcesRoot = resolve(opt("--sources") ?? DEFAULT_SOURCES);
   // The name of the clone: its `origin`. A project with `catalog:` in skills.yaml links only to its own Catalog.
   const catalogAs = repoOfFolder(clone);
@@ -1204,6 +1365,7 @@ function cli(args) {
   done.errors.push(...cloneErrors);
   const say = (label, list) => { if (list.length) console.log(`${label}: ${list.join(", ")}`); };
   console.log(`${dryRun ? "[dry run] " : ""}${slashed(project)} → ${slashed(clone)}`);
+  if (switchedChannel) console.log(`Channel: ${switchedChannel}`);
   if (!state.manifest) console.log("No skills.yaml: nothing to link.");
   say("Linked", done.linked);
   say("Copies changed to links", done.converted);
@@ -1226,7 +1388,8 @@ function main() {
   if (input.op === "catalog") {
     const { catalog, skills, error } = readClone(input.clone);
     out = { catalog, skills: [...skills.keys()], error };
-  } else if (input.op === "read") out = read(input);
+  } else if (input.op === "channels") out = catalogChannels(input.clone, Boolean(input.own));
+  else if (input.op === "read") out = read(input);
   else if (input.op === "source") out = sourceClone(input.sourcesRoot, input.repo);
   else if (input.op === "sources") out = { sources: listSourceClones(input.sourcesRoot) };
   else if (input.op === "list") out = { skills: listSkills(input.dir) };

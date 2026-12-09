@@ -39,9 +39,108 @@ function segTab(t, id, label, active, onClick, { count = 0 } = {}) {
     .when(count > 0, (e) => e.child(div().px(5).h(15).flex().items_center().rounded(8).bg(t.ansi1).text_size(10).font_semibold().text_color(t.solid_foreground).child(String(count))));
 }
 
+function channelButton(t, m) {
+  if (m.cat.state !== "ready") return null;
+  const ch = m.cat.channel;
+  if (!ch?.shortLabel) return null;
+  const warn = Boolean(ch.missingBranch);
+  const nonDefault = !ch.isDefault;
+  const color = warn ? t.ansi3 : nonDefault ? t.accent : t.muted;
+  const border = warn ? t.ansi3 : nonDefault ? tint(t.accent, "66") : t.border;
+  const bg = m.channelOpen ? tint(t.accent, "24") : warn ? tint(t.ansi3, "18") : nonDefault ? tint(t.accent, "18") : t.raised;
+  const summary = ch.isDefault
+    ? fill(m.str.channelTooltip, { channel: ch.label })
+    : fill(m.str.channelTooltipNonDefault, { channel: ch.label, default: ch.defaultLabel || ch.defaultBranch || "default" });
+  const tip = `${summary}\n${m.cat.own ? m.str.channelOwnTip : m.str.channelSwitchTip}`;
+  return h_flex().id("sb-channel").h(22).px(7).gap(5).flex_none().items_center().rounded(6).text_size(11.5).cursor_pointer()
+    .border_1().border_color(m.channelOpen ? t.accent : border).bg(bg).text_color(color)
+    .hover((x) => x.bg(tint(nonDefault || warn ? color : t.accent, "26")).text_color(t.foreground))
+    .tooltip(tip)
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); m.a.toggleChannel(cx); })
+    .child(svg(ICON("branch")).size(12).flex_none())
+    .child(div().max_w(130).truncate().child(ch.shortLabel))
+    .child(svg(ICON("chevron-down")).size(11).flex_none());
+}
+
+function channelRow(t, m, { id, name, branch, desc, isDefault, active, readOnly, forceClick = false }) {
+  const busy = Boolean(m.job);
+  const clickable = !readOnly && !busy && (!active || forceClick);
+  return h_flex().id(id).min_h(28).px(10).py(4).gap(8).items_center().rounded(6)
+    .when(active, (e) => e.bg(tint(t.accent, "1c")))
+    .when(clickable, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover))
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); m.a.switchChannel(isDefault ? null : branch, cx); }))
+    .child(div().w(14).flex_none().text_size(11.5).font_semibold().text_color(active ? t.accent : t.dim).child(active ? "✓" : ""))
+    .child(v_flex().flex_1().min_w(0).gap(1)
+      .child(h_flex().gap(6).items_center().min_w(0)
+        .child(div().truncate().text_size(12).font_semibold().text_color(active ? t.accent : t.foreground).child(name))
+        .when(branch && branch !== name, (e) => e.child(badge(t, branch, t.muted)))
+        .when(isDefault, (e) => e.child(badge(t, m.str.channelDefault, t.ansi2))))
+      .when(Boolean(desc), (e) => e.child(div().truncate().text_size(10.5).text_color(t.muted).child(desc))));
+}
+
+function channelPicker(t, m, s) {
+  if (!m.channelOpen || m.cat.state !== "ready") return null;
+  const ch = m.cat.channel;
+  const own = m.cat.own;
+  const dirtyOwn = Boolean(own && m.cat.ref?.problem === "dirty");
+  const hasChannels = ch.channels.length > 0;
+  const branchesList = hasChannels ? ch.otherBranches : (ch.allBranches ?? ch.remoteBranches);
+  const expanded = !hasChannels || m.showOtherBranches;
+  const q = (m.branchQueryText ?? "").toLowerCase();
+  const filteredBranches = q ? branchesList.filter((b) => b.toLowerCase().includes(q)) : branchesList;
+
+  return v_flex().flex_none().px(12).py(8).gap(6).bg(t.surface).border_b(1).border_color(t.border)
+    .child(h_flex().gap(8).items_center()
+      .child(m.fetchingChannels
+        ? svg(ICON("spinner")).size(13).spin(900).text_color(t.accent)
+        : svg(ICON("branch")).size(13).text_color(t.accent))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(fill(m.str.channelTitle, { slug: m.cat.slug })))
+      .when(m.fetchingChannels, (e) => e.child(div().text_size(10.5).text_color(t.dim).child(m.str.fetchingBranches)))
+      .when(m.canOpenGit && Boolean(m.cat.dir), (e) => e.child(button(t, "sb-channel-git", m.str.openInGit, (cx) => m.a.openInGit(cx), { h: 21, icon: "branch", tip: m.str.openInGitTip })))
+      .when(Boolean(m.cat.dir), (e) => e.child(iconButton(t, "sb-channel-folder", "folder", m.str.openFolder, (cx) => m.a.openFolder(m.cat.dir, cx))))
+      .child(iconButton(t, "sb-channel-close", "close", m.str.close ?? "Close", (cx) => m.a.toggleChannel(cx))))
+    .when(Boolean(m.cat.dir), (e) => e.child(div().truncate().text_size(10.5).font_family(MONO(s)).text_color(t.dim).tooltip(m.cat.dir).child(m.cat.dir)))
+    .when(own, (e) => e.child(div().text_size(11).text_color(dirtyOwn ? t.ansi3 : t.muted).child(dirtyOwn ? m.str.channelOwnDirty : m.str.channelOwnHint)))
+    .when(hasChannels, (e) => e.child(v_flex().gap(2)
+      .children(ch.channels.map((c, i) => channelRow(t, m, {
+        id: `sb-ch-${i}`,
+        name: c.name,
+        branch: c.branch,
+        desc: c.description,
+        isDefault: c.isDefault || c.branch === ch.defaultBranch,
+        active: ch.activeBranch === c.branch,
+        readOnly: dirtyOwn,
+        forceClick: Boolean(ch.missingBranch),
+      })))))
+    .when(branchesList.length > 0, (e) => e.child(v_flex().gap(4)
+      .when(hasChannels, (x) => x.child(h_flex().id("sb-ch-other-toggle").h(22).px(4).gap(5).items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => { cx.stop_propagation(); m.a.toggleOtherBranches(cx); })
+        .child(svg(ICON(expanded ? "chevron-down" : "chevron-right")).size(12))
+        .child(fill(m.str.channelOtherBranches, { n: branchesList.length }))))
+      .when(expanded, (x) => x.child(v_flex().gap(4)
+        .when(branchesList.length > 6, (f) => f.child(field(t, m.branchQuery, "search")))
+        .child(v_flex().id("sb-br-list").w_full().max_h(200).overflow_y_scrollbar().gap(2)
+          .when(filteredBranches.length === 0, (n) => n.child(div().px(10).py(6).text_size(11).text_color(t.dim).child(m.str.noBranchesMatch)))
+          .children(filteredBranches.map((b, i) => channelRow(t, m, {
+            id: `sb-br-${i}`,
+            name: b,
+            branch: b,
+            desc: "",
+            isDefault: !hasChannels && b === ch.defaultRemoteBranch,
+            active: ch.activeBranch === b,
+            readOnly: dirtyOwn,
+            forceClick: Boolean(ch.missingBranch),
+          }))))))));
+}
+
 function header(t, m) {
   const reading = m.cat.fetching || m.cat.state === "cloning";
   const project = m.proj.state === "ready" ? m.proj.name : "";
+  const chBtn = channelButton(t, m);
   return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
     .child(svg(ICON("bundles")).size(16).text_color(t.accent))
     .child(div().flex_none().font_semibold().child(m.str.title))
@@ -49,6 +148,7 @@ function header(t, m) {
       .child(segTab(t, "sb-tab-project", m.str.tabProject, m.tab === "project" && !m.subMode, (cx) => m.a.tab("project", cx), { count: m.pending }))
       .child(segTab(t, "sb-tab-catalog", m.str.tabCatalog, m.tab === "catalog" && !m.subMode, (cx) => m.a.tab("catalog", cx))))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(project))
+    .when(Boolean(chBtn), (e) => e.child(chBtn))
     .child(iconButton(t, "sb-fetch", "refresh", m.str.fetch, (cx) => m.a.reload(cx), { spin: reading }))
     .child(iconButton(t, "sb-settings", "settings", m.str.openSettings, () => m.a.settings()))
     .when(Boolean(ownDialog()), (e) => e.child(iconButton(t, "sb-close", "close", m.str.close ?? "Close", () => closeOverlay(ownDialog()))));
@@ -59,6 +159,7 @@ function catalogLine(t, m) {
   const c = m.cat;
   const p = m.proj.state === "ready" ? m.proj : null;
   const notes = [];
+  if (c.channel?.missingBranch) notes.push([t.ansi3, fill(m.str.channelMissing, { branch: c.channel.missingBranch })]);
   if (c.ref?.branch) notes.push([t.accent, fill(m.str.branchWarn, { branch: c.ref.branch })]);
   if (m.cloneNote) notes.push([t.ansi3, m.cloneNote]);
   if (c.fetchError) notes.push([t.ansi3, c.fetchError.split("\n").pop()]);
@@ -68,13 +169,16 @@ function catalogLine(t, m) {
   if (p?.unknown?.length) notes.push([t.ansi3, fill(m.str.unknownBundles, { list: p.unknown.join(", ") })]);
   if (p?.info?.lockError) notes.push([t.ansi1, fill(m.str.lockError, { error: p.info.lockError })]);
   if (p?.info?.lockOther > 0) notes.push([t.dim, fill(m.str.lockOther, { n: p.info.lockOther })]);
-  const at = fill(m.str.catalogAt, { repo: c.catalog.repo, commit: c.commit || "?" }) + (c.own ? ` · ${m.str.ownClone}` : "");
+  const chTag = c.channel?.label ? ` · ${c.channel.label}` : "";
+  const at = fill(m.str.catalogAt, { repo: c.catalog.repo, commit: c.commit || "?" }) + chTag + (c.own ? ` · ${m.str.ownClone}` : "");
   const busy = Boolean(m.job);
-  if (!notes.length && !m.fixes.length && !p?.info?.oldGitignore) return null;
+  const missingSwitch = Boolean(c.channel?.missingBranch && !c.own);
+  if (!notes.length && !m.fixes.length && !p?.info?.oldGitignore && !missingSwitch) return null;
   return v_flex().flex_none().px(12).py(6).gap(3).border_b(1).border_color(t.border).text_size(11)
     .child(div().truncate().text_color(t.dim).child(at))
     .children(notes.map(([color, text]) => div().text_color(color).child(text)))
-    .when(m.fixes.length > 0, (e) => e.child(h_flex().pt(3).gap(6).flex_wrap()
+    .when(missingSwitch || m.fixes.length > 0, (e) => e.child(h_flex().pt(3).gap(6).flex_wrap()
+      .when(missingSwitch, (x) => x.child(button(t, "sb-channel-reset", fill(m.str.channelSwitchDefault, { channel: c.channel.defaultLabel || c.channel.defaultBranch || "default" }), (cx) => m.a.switchChannel(null, cx), { kind: "primary", disabled: busy })))
       .children(m.fixes.map((f) => button(t, `sb-fix-${f.id}`, f.label, f.run, { kind: f.kind, disabled: busy, tip: f.tip })))))
     .when(Boolean(p?.info?.oldGitignore), (e) => e.child(h_flex().pt(3).gap(8).items_center()
       .child(div().flex_1().min_w(0).text_color(t.dim).child(m.str.oldGitignore))
@@ -504,6 +608,7 @@ function body(t, m, s) {
 }
 
 export function panelView(t, m, keys, s) {
+  const picker = channelPicker(t, m, s);
   const line = catalogLine(t, m);
   const foot = footer(t, m, s);
   return dialogKeys(v_flex().id("skill-bundles").size_full().min_h(0).min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13), keys)
@@ -512,10 +617,12 @@ export function panelView(t, m, keys, s) {
       m.a.resize(Math.round(size.width / z), cx);
     })
     .on_mouse_down("back", (_e, cx) => {
+      if (m.channelOpen) { m.a.toggleChannel(cx); cx.stop_propagation(); return; }
       if (m.subMode) { m.a.subMode(null, cx); cx.stop_propagation(); return; }
       if (!m.wide && m.detailOpen) { m.a.closeDetail(cx); cx.stop_propagation(); }
     })
     .child(header(t, m))
+    .when(Boolean(picker), (e) => e.child(picker))
     .when(Boolean(line), (e) => e.child(line))
     .child(body(t, m, s))
     .when(Boolean(foot), (e) => e.child(foot));
@@ -524,6 +631,8 @@ export function panelView(t, m, keys, s) {
 export function statusView(t, m) {
   const p = m.proj;
   const str = m.str;
+  const ch = m.cat.state === "ready" ? m.cat.channel : null;
+  const nonDefault = Boolean(ch && (!ch.isDefault || ch.missingBranch));
   const text = str.statusLabel;
   let color = t.dim;
   let tip = str.statusTipNone;
@@ -550,12 +659,18 @@ export function statusView(t, m) {
       tip = fill(str.statusTipOk, { project: p.name });
     }
   }
+  if (!m.job && ch) {
+    if (ch.missingBranch) tip += `\n${fill(str.statusChannelMissingTip, { branch: ch.missingBranch })}`;
+    else if (ch.label && (!ch.isDefault || ch.channels.length > 0)) tip += `\n${fill(str.statusChannelTip, { channel: ch.label })}`;
+  }
+  const chDotColor = ch?.missingBranch ? t.ansi3 : t.accent;
   return h_flex().id("skill-bundles-status").size_full().pr(10).items_center().justify_end()
     .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8)
-    .child(h_flex().id("sb-status-open").h(20).px(6).gap(6).items_center().rounded(5).cursor_pointer()
+    .child(h_flex().id("sb-status-open").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
       .text_color(t.dim).hover((x) => x.bg(t.hover).text_color(t.foreground))
       .tooltip(tip)
       .on_click(() => m.a.open())
+      .when(nonDefault && !m.job, (e) => e.child(div().size(5).flex_none().rounded(3).bg(chDotColor)))
       .child(m.job ? svg(ICON("spinner")).size(12).spin(900).text_color(t.accent) : svg(ICON("bundles")).size(12))
       .child(text)
       .when(Boolean(mark), (e) => e.child(div().text_color(color).font_semibold().child(mark))));

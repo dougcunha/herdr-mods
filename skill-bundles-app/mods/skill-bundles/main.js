@@ -32,6 +32,7 @@ import { agentStart } from "./core.js";
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
 const kitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("skill-bundles"); };
+const gitClientOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("git-client"); };
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
 
 const MOD = "skill-bundles";
@@ -42,6 +43,7 @@ const KEY = {
   clones: "skill-bundles.clones", // [{ name: "owner/name", folder }]: the person's own clones, by Catalog
   // { "<machine>|<root>": "owner/name" }: the Catalog chosen for a project that has no skills.yaml yet
   choice: "skill-bundles.choice",
+  channels: "skill-bundles.channels", // { "<owner/name in lower case>": "<branch>" }: chosen release channel branch per Catalog
   gitUrl: "skill-bundles.gitUrl", // optional: the URL for `git clone` (default: GitHub SSH)
   minutes: "skill-bundles.fetchMinutes", // minutes between 2 fetches of the Catalog
   fetched: "skill-bundles.fetchedAt", // { "<clone dir>" | "<machine>|<clone dir>": time of the last fetch }
@@ -78,6 +80,7 @@ function location() {
 
 /** True when 2 Catalog names ("owner/name") are the same. Null and "" are the same: no Catalog. */
 const sameSlug = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+const samePath = (a, b) => String(a ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === String(b ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const projectKey = (machine, root) => `${machine ?? ""}|${root}`;
 
 const baseName = (p) => String(p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
@@ -114,6 +117,9 @@ export default class SkillBundles extends View {
     this.tab = "project"; // "project" | "catalog"
     this.userChoseTab = false;
     this.subMode = null; // null | "bundles" | "manageBundles"
+    this.channelOpen = false;
+    this.showOtherBranches = false;
+    this.fetchingChannels = false;
 
     // Filters & sorting
     this.pf = { state: "all", bundle: "all", attrs: new Set(), sort: "grouped" };
@@ -144,6 +150,7 @@ export default class SkillBundles extends View {
     this.locKey = null;
     this.settingsKey = null;
     this.changedAt = shared(KEY.changed)?.at ?? 0;
+    this.gitChangedAt = shared("git-client.changed")?.at ?? 0;
     this.keys = cx.focus_handle();
     this.confirm = null; // { fix, until }: a dangerous action waits for a second click (see armed)
     this.collapsed = new Set(); // the keys of the folded groups of the list (UI state of this copy)
@@ -157,6 +164,8 @@ export default class SkillBundles extends View {
       this.repoInput = InputState.new({ placeholder: this.str.repoPlaceholder });
       this.bundleName = InputState.new({ placeholder: this.str.newBundleName });
       this.bundleDesc = InputState.new({ placeholder: this.str.newBundleDesc });
+      this.branchQuery = InputState.new({ placeholder: this.str.searchBranches });
+      this.branchQuery.on("change", (_e, cx) => cx.notify());
       cx.spawn(async (cx) => {
         try { this.agents = (await knownAgents()).filter((a) => a.installed && a.run?.length); } catch {}
         cx.notify();
@@ -322,17 +331,69 @@ export default class SkillBundles extends View {
     });
   }
 
+  /** The user's chosen branch for `slug`, from the remote machine's shared.json with fallback to this computer. */
+  chosenBranchFor(slug, there = {}) {
+    if (!slug) return null;
+    const key = slug.toLowerCase();
+    const mapThere = there?.[KEY.channels];
+    const fromThere = mapThere && typeof mapThere === "object" ? String(mapThere[key] ?? "").trim() : "";
+    if (fromThere) return fromThere;
+    const mapHere = shared(KEY.channels);
+    const fromHere = mapHere && typeof mapHere === "object" ? String(mapHere[key] ?? "").trim() : "";
+    return fromHere || null;
+  }
+
+  /** Normalized channel metadata for the UI and status indicator. */
+  buildChannelState(meta, chosen, missingBranch = null, own = false) {
+    const channels = Array.isArray(meta?.channels) ? meta.channels : [];
+    const defaultBranch = meta?.defaultBranch ?? meta?.defaultRemoteBranch ?? null;
+    const defaultChannel = channels.find((c) => c.isDefault)
+      ?? (defaultBranch ? channels.find((c) => c.branch === defaultBranch) : null)
+      ?? null;
+    const activeBranch = meta?.currentBranch || chosen || defaultBranch || null;
+    const activeChannel = activeBranch ? channels.find((c) => c.branch === activeBranch) ?? null : null;
+    const isDefault = !defaultBranch || activeBranch === defaultBranch;
+    const shortLabel = activeChannel ? activeChannel.name : (activeBranch || "");
+    const label = activeChannel && activeChannel.name !== activeChannel.branch
+      ? `${activeChannel.name} (${activeChannel.branch})`
+      : shortLabel;
+    const defaultLabel = defaultChannel ? defaultChannel.name : (defaultBranch || "");
+    const remoteBranches = Array.isArray(meta?.remoteBranches) ? meta.remoteBranches : [];
+    const localBranches = Array.isArray(meta?.localBranches) ? meta.localBranches : [];
+    const allBranches = own ? [...new Set([...localBranches, ...remoteBranches])].sort((a, b) => a.localeCompare(b)) : remoteBranches;
+    const channelBranchSet = new Set(channels.map((c) => c.branch));
+    const otherBranches = allBranches.filter((b) => !channelBranchSet.has(b));
+    return {
+      channels,
+      defaultBranch,
+      defaultChannel,
+      defaultLabel,
+      defaultRemoteBranch: meta?.defaultRemoteBranch ?? null,
+      activeBranch,
+      activeChannel,
+      isDefault,
+      shortLabel,
+      label,
+      remoteBranches,
+      localBranches,
+      allBranches,
+      otherBranches,
+      chosen,
+      missingBranch,
+    };
+  }
+
   /**
    * this.cat: { state: "unset" } | { state: "cloning", slug } | { state: "error", slug, error } |
-   * { state: "ready", slug, dir, own, catalog, commit, ref, fetchError }
+   * { state: "ready", slug, dir, own, catalog, commit, ref, channel, fetchError }
    * It is the Catalog of the machine of the focused space (this.on). There, a setting comes from
    * the shared.json of that machine, else from this computer; "Your own clone" only from there.
-   * catalog: { repo, bundles: Map<name, skills>, descriptions: Map<name, text>, skills: [every skill of the Clone] }
+   * catalog: { repo, bundles: Map<name, skills>, descriptions: Map<name, text>, channels: [...], skills: [every skill of the Clone] }
    */
   async loadCatalog(cx, force) {
     const on = location().machine ?? null;
     // Another machine: the Catalog that a project of the old machine named does not apply there.
-    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null }; }
+    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; this.channelOpen = false; this.showOtherBranches = false; this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null }; }
     this.on = on;
     this.place = null;
     // The refresh button reads the settings of the other machine again.
@@ -344,8 +405,8 @@ export default class SkillBundles extends View {
     const def = C.repoSlug(setting(KEY.catalog));
     this.defaultSlug = def;
     const slug = this.want ?? def;
-    if (!slug) { this.cat = { state: "unset" }; return; }
-    if (!sameSlug(this.cat.slug, slug)) this.cat = { state: "loading" };
+    if (!slug) { this.cat = { state: "unset" }; this.channelOpen = false; return; }
+    if (!sameSlug(this.cat.slug, slug)) { this.cat = { state: "loading" }; this.channelOpen = false; this.showOtherBranches = false; }
     // The person's own clone: the row of the table for this Catalog, else the old setting (the default Catalog only).
     const isDefault = sameSlug(slug, def);
     const table = on ? there[KEY.clones] : shared(KEY.clones);
@@ -354,9 +415,10 @@ export default class SkillBundles extends View {
     const own = String(row?.folder ?? old ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
     const dir = own || `${this.place.cache}/${slug}`;
     const previous = this.cat.dir === dir ? this.cat : null;
+    let freshlyCloned = false;
     if (!own) {
       const here = (await (on ? readTextFile(`${dir}/bundles.yaml`, { on }) : readTextFile(`${dir}/bundles.yaml`)).catch(() => null)) !== null;
-      if (!here) { this.cat = { state: "cloning", slug }; cx.notify(); }
+      if (!here) { this.cat = { state: "cloning", slug }; cx.notify(); freshlyCloned = true; }
       // "Clone URL" is the URL of the default Catalog.
       const error = await cloneOnce(slug, dir, isDefault ? setting(KEY.gitUrl) : "", on);
       if (error) { this.cat = { state: "error", slug, error }; return; }
@@ -365,10 +427,37 @@ export default class SkillBundles extends View {
     const minutes = Number(shared(KEY.minutes)) > 0 ? Number(shared(KEY.minutes)) : DEFAULT_MINUTES;
     const times = shared(KEY.fetched) ?? {};
     const fetchKey = on ? `${on}|${dir}` : dir;
-    if (force || Date.now() - (times[fetchKey] ?? 0) > minutes * 60 * 1000) {
-      setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
-      if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
-      fetchError = own ? await C.pullOwnClone(dir, on) : await C.updateOwnClone(dir, on);
+    const due = force || freshlyCloned || Date.now() - (times[fetchKey] ?? 0) > minutes * 60 * 1000;
+    const chosen = this.chosenBranchFor(slug, there);
+    let missingBranch = null;
+    let channelMeta = null;
+    if (!own) {
+      if (due) {
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+        if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
+        fetchError = await C.fetchOrigin(dir, on);
+      }
+      channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+      const targetBranch = chosen || channelMeta?.defaultBranch || channelMeta?.defaultRemoteBranch || null;
+      const needsCheckout = due || (targetBranch && channelMeta?.currentBranch !== targetBranch);
+      if (needsCheckout) {
+        if (!due && targetBranch && !(channelMeta?.remoteBranches ?? []).includes(targetBranch)) {
+          const ferr = await C.fetchOrigin(dir, on);
+          if (ferr) fetchError = fetchError || ferr;
+          channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+        }
+        const co = await C.checkoutCacheBranch(dir, targetBranch, on);
+        if (co.missingBranch) missingBranch = co.missingBranch;
+        else if (co.error) fetchError = fetchError || co.error;
+        else channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+      }
+    } else {
+      if (due) {
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+        if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
+        fetchError = await C.pullOwnClone(dir, on);
+      }
+      channelMeta = await C.linkScript({ op: "channels", clone: dir, own: true }, on);
     }
     const read = await C.linkScript({ op: "catalog", clone: dir }, on);
     // `missing`: the person's own clone has no bundles.yaml yet (it is not a Catalog yet).
@@ -377,12 +466,15 @@ export default class SkillBundles extends View {
       repo: read.catalog.repo || slug,
       bundles: new Map(read.catalog.bundles),
       descriptions: new Map(Object.entries(read.catalog.descriptions ?? {})),
+      channels: read.catalog.channels ?? [],
       skills: read.skills ?? [],
     };
+    const channel = this.buildChannelState(channelMeta, chosen, missingBranch, Boolean(own));
     this.cat = {
       state: "ready", slug, dir, own: Boolean(own), catalog, fetchError,
-      commit: await C.headCommit(dir, on),
-      ref: own ? await C.ownCloneRef(dir, on) : { branch: null },
+      commit: channelMeta?.commit || await C.headCommit(dir, on),
+      ref: own ? await C.ownCloneRef(dir, on, channel.channels.map((c) => c.branch)) : { branch: null },
+      channel,
     };
   }
 
@@ -518,11 +610,22 @@ export default class SkillBundles extends View {
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { link: o.link, remove: o.remove }), project);
   }
 
+  currentSettingsKey() {
+    return [shared(KEY.catalog), shared(KEY.clone), shared(KEY.gitUrl), JSON.stringify(shared(KEY.clones) ?? null), JSON.stringify(shared(KEY.choice) ?? null), JSON.stringify(shared(KEY.channels) ?? null)].map((v) => String(v ?? "")).join("|");
+  }
+
   watchChanges(cx) {
     const loc = location();
     const locKey = `${loc.machine ?? ""}|${loc.cwd ?? ""}`;
-    const settingsKey = [shared(KEY.catalog), shared(KEY.clone), shared(KEY.gitUrl), JSON.stringify(shared(KEY.clones) ?? null), JSON.stringify(shared(KEY.choice) ?? null)].map((v) => String(v ?? "")).join("|");
+    const settingsKey = this.currentSettingsKey();
     const changed = shared(KEY.changed)?.at ?? 0;
+    const gitEv = shared("git-client.changed");
+    if (gitEv?.at && gitEv.at !== this.gitChangedAt) {
+      this.gitChangedAt = gitEv.at;
+      if (this.cat.state === "ready" && (gitEv.on ?? null) === this.on && samePath(gitEv.root, this.cat.dir)) {
+        cx.timer.after(1, (cx) => this.syncFromGitClient(cx));
+      }
+    }
     if (settingsKey !== this.settingsKey) {
       this.settingsKey = settingsKey;
       this.locKey = locKey;
@@ -1009,6 +1112,159 @@ export default class SkillBundles extends View {
     });
   }
 
+  /** Opens the active Catalog clone in the git-client mod in dialog mode (on the Branches tab). */
+  openInGit() {
+    if (this.cat.state !== "ready" || !this.cat.dir || gitClientOff()) return;
+    this.channelOpen = false;
+    this.branchQuery?.set_value?.("");
+    openOverlay({
+      mod: "git-client",
+      kind: "dialog",
+      width: 0.82,
+      height: 0.85,
+      props: { folder: this.cat.dir, on: this.on, tab: "branches", modal: true },
+    });
+  }
+
+  /** Fetches origin in the background when the channel picker opens so remote branches are up to date. */
+  refreshChannels(cx) {
+    if (this.cat.state !== "ready" || !this.cat.dir || this.fetchingChannels || this.job()) return;
+    const { slug, dir, own } = this.cat;
+    const on = this.on;
+    this.fetchingChannels = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await C.fetchOrigin(dir, on);
+        const meta = await C.linkScript({ op: "channels", clone: dir, own }, on);
+        if (this.cat.state === "ready" && this.cat.dir === dir && this.on === on && !meta?.error) {
+          const chosen = this.chosenBranchFor(slug, this.place?.shared ?? {});
+          const channel = this.buildChannelState(meta, chosen, this.cat.channel?.missingBranch ?? null, own);
+          const ref = own ? await C.ownCloneRef(dir, on, channel.channels.map((c) => c.branch)) : this.cat.ref;
+          this.cat = { ...this.cat, commit: meta.commit || this.cat.commit, ref, channel };
+        }
+      } catch {}
+      this.fetchingChannels = false;
+      cx.notify();
+    });
+  }
+
+  /** Syncs skill-bundles after git-client modifies or switches branches in the active Catalog clone. */
+  syncFromGitClient(cx) {
+    if (this.reading || this.job() || this.cat.state !== "ready") return;
+    const { slug, dir, own, channel } = this.cat;
+    const on = this.on;
+    this.inspectCache.clear();
+    cx.spawn(async (cx) => {
+      try {
+        if (!own) {
+          const meta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+          if (meta?.currentBranch && meta.currentBranch !== channel?.activeBranch) {
+            const def = meta.defaultBranch ?? meta.defaultRemoteBranch ?? channel?.defaultBranch ?? null;
+            const all = { ...(shared(KEY.channels) ?? {}) };
+            const slugKey = slug.toLowerCase();
+            if (def && meta.currentBranch === def) delete all[slugKey];
+            else all[slugKey] = meta.currentBranch;
+            setShared(KEY.channels, Object.keys(all).length ? all : null);
+            this.settingsKey = this.currentSettingsKey();
+          }
+        }
+      } catch {}
+      this.reload(cx, false);
+    });
+  }
+
+  /** Switches the active Catalog clone (cache or clean own clone) to another release channel or branch. */
+  switchChannel(cx, branchOrNull) {
+    if (this.job() || this.cat.state !== "ready") return;
+    const { slug, dir, own, channel, ref } = this.cat;
+    const on = this.on;
+    const defaultBranch = channel?.defaultBranch ?? channel?.defaultRemoteBranch ?? null;
+    if (own) {
+      if (ref?.problem === "dirty") { this.error = { text: this.str.channelOwnDirty }; cx.notify(); return; }
+      const target = branchOrNull || defaultBranch;
+      if (!target) return;
+      this.channelOpen = false;
+      this.branchQuery?.set_value?.("");
+      setShared(KEY.job, { project: null, label: fill(this.str.busyChannel, { channel: target }), at: Date.now() });
+      this.running = true;
+      this.error = null;
+      cx.notify();
+      cx.spawn(async (cx) => {
+        let failed = null;
+        try {
+          failed = await C.checkoutOwnBranch(dir, target, on);
+        } catch (e) {
+          failed = errorText(e);
+        }
+        this.inspectCache.clear();
+        this.running = false;
+        setShared(KEY.job, null);
+        if (failed) this.error = { text: failed };
+        this.changedAt = Date.now();
+        setShared(KEY.changed, { project: this.proj.root ?? null, at: this.changedAt });
+        try {
+          await this.loadCatalog(cx, false);
+          await this.loadProject(cx);
+          if (this.tab === "catalog" || this.catalogIndex.state === "ready") await this.loadCatalogIndex(cx, true);
+        } catch (e) {
+          this.error ??= { text: errorText(e) };
+        }
+        cx.notify();
+      });
+      return;
+    }
+    const slugKey = slug.toLowerCase();
+    this.channelOpen = false;
+    this.branchQuery?.set_value?.("");
+    const label = branchOrNull || channel?.defaultLabel || defaultBranch || "default";
+    setShared(KEY.job, { project: null, label: fill(this.str.busyChannel, { channel: label }), at: Date.now() });
+    this.running = true;
+    this.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let failed = null;
+      try {
+        const ferr = await C.fetchOrigin(dir, on);
+        const meta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+        const def = meta?.defaultBranch ?? meta?.defaultRemoteBranch ?? defaultBranch ?? null;
+        const target = branchOrNull || def || null;
+        const co = await C.checkoutCacheBranch(dir, target, on);
+        if (co.missingBranch) {
+          failed = fill(this.str.channelMissing, { branch: co.missingBranch });
+        } else if (co.error) {
+          failed = co.error;
+        } else {
+          if (ferr) failed = ferr;
+          const all = { ...(shared(KEY.channels) ?? {}) };
+          if (!branchOrNull || branchOrNull === def) delete all[slugKey];
+          else all[slugKey] = branchOrNull;
+          setShared(KEY.channels, Object.keys(all).length ? all : null);
+          this.settingsKey = this.currentSettingsKey();
+        }
+        const times = shared(KEY.fetched) ?? {};
+        const fetchKey = on ? `${on}|${dir}` : dir;
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+      } catch (e) {
+        failed = errorText(e);
+      }
+      this.inspectCache.clear();
+      this.running = false;
+      setShared(KEY.job, null);
+      if (failed) this.error = { text: failed };
+      this.changedAt = Date.now();
+      setShared(KEY.changed, { project: this.proj.root ?? null, at: this.changedAt });
+      try {
+        await this.loadCatalog(cx, false);
+        await this.loadProject(cx);
+        if (this.tab === "catalog" || this.catalogIndex.state === "ready") await this.loadCatalogIndex(cx, true);
+      } catch (e) {
+        this.error ??= { text: errorText(e) };
+      }
+      cx.notify();
+    });
+  }
+
   // ---- views & navigation -----------------------------------------------------------------
 
   openDialog() {
@@ -1170,6 +1426,12 @@ export default class SkillBundles extends View {
       filePreview: this.filePreview,
       curatingSkill: this.curatingSkill,
       curPick: this.curPick,
+      channelOpen: this.channelOpen,
+      showOtherBranches: this.showOtherBranches,
+      fetchingChannels: this.fetchingChannels,
+      canOpenGit: !gitClientOff(),
+      branchQuery: this.branchQuery,
+      branchQueryText: String(this.branchQuery?.value?.() ?? "").trim(),
       a: {
         resize: (w, cx) => { if (Math.abs(this.panelW - w) > 4) { this.panelW = w; cx.notify(); } },
         reload: (cx) => this.reload(cx, true),
@@ -1221,6 +1483,15 @@ export default class SkillBundles extends View {
         createCatalogFile: (cx) => this.createCatalogFile(cx),
         curateDelete: (kind, name, cx) => this.curateDelete(cx, kind, name),
         dropGitignore: (cx) => this.dropGitignore(cx),
+        toggleChannel: (cx) => {
+          this.channelOpen = !this.channelOpen;
+          if (this.channelOpen) this.refreshChannels(cx);
+          else this.branchQuery?.set_value?.("");
+          cx.notify();
+        },
+        toggleOtherBranches: (cx) => { this.showOtherBranches = !this.showOtherBranches; cx.notify(); },
+        switchChannel: (branch, cx) => this.switchChannel(cx, branch),
+        openInGit: (cx) => { this.openInGit(); cx.notify(); },
         open: () => this.openDialog(),
       },
     };

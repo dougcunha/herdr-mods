@@ -1,6 +1,6 @@
 {
   "app": "skill-bundles-app",
-  "description": "The agent skills of the focused project as links to one clone of a skill Catalog (bundles.yaml): a directory junction on Windows, a symbolic link on macOS and Linux. Only the clone has the skill files and version control, so a change there shows in every project at once. Includes Project and Catalog tabs with search, state/bundle/attribute filters, sorting, Context footprint estimates (Always-loaded vs On-demand), and a detail inspector with SKILL.md rendering and inline file previews. A toast offers to make missing links and remove stale ones. Catalog curation (assigning Bundles, creating/deleting Bundles, deleting skills) is integrated in the Catalog view.",
+  "description": "The agent skills of the focused project as links to one clone of a skill Catalog (bundles.yaml): a directory junction on Windows, a symbolic link on macOS and Linux. Only the clone has the skill files and version control, so a change there shows in every project at once. Includes Project and Catalog tabs with search, state/bundle/attribute filters, sorting, Context footprint estimates (Always-loaded vs On-demand), a detail inspector with SKILL.md rendering and inline file previews, and branch-based release channels for Catalogs. A toast offers to make missing links and remove stale ones. Catalog curation (assigning Bundles, creating/deleting Bundles, deleting skills) is integrated in the Catalog view.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/skill-bundles-app",
   "settings": [
     {

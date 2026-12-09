@@ -11,7 +11,7 @@ One mod, `skill-bundles`, with 2 places:
 | **Dock panel** | The skills of the focused project, grouped by Bundle, with their state and buttons. | An entry in `dock/panels.json` (the **Skills** button of the `main-dock` and `kanban` bars). |
 | **Status bar** | `skills ✓` when all skills are linked, else the number of skills that ask for action. A click opens the panel as a dialog. | A block in the `status-row` of your layout. |
 
-The words of this README (Catalog, Clone, Bundle, Manifest, Source, Link, Extra skill, Local skill, Copy, Backup, Context footprint, Always-loaded, On-demand, Manual skill) are defined in [CONTEXT.md](CONTEXT.md). The decisions are in [docs/adr/0002](docs/adr/0002-links-to-the-clone.md).
+The words of this README (Catalog, Channel, Clone, Bundle, Manifest, Source, Link, Extra skill, Local skill, Copy, Backup, Context footprint, Always-loaded, On-demand, Manual skill) are defined in [CONTEXT.md](CONTEXT.md). The decisions are in [docs/adr/0002](docs/adr/0002-links-to-the-clone.md) and [docs/adr/0005](docs/adr/0005-catalog-channels.md).
 
 ## The Catalog and the Clone
 
@@ -110,6 +110,34 @@ A project in a space on another machine (`hc machine ls`) works too. A link must
 - **Script:** the mod writes `link-skills.mjs` into that cache and runs it there. That machine needs `git` and `node`; a private Catalog needs `gh auth login` or a Git credential there.
 - The header shows `<project> · <machine>`. The refresh button reads the settings of that machine again.
 
+## Release channels
+
+A Catalog can declare release **Channels** in `bundles.yaml`, each backed by a Git branch:
+
+```yaml
+repo: your-org/agent-skills
+
+channels:
+  production:
+    default: true
+    description: Stable skills tested for the team.
+  master:
+    description: Latest skills in development.
+  stable:
+    branch: production
+    description: Alias for production.
+
+bundles:
+  core:
+    skills:
+      - commit
+```
+
+- **Default Channel:** When `channels:` marks a Channel with `default: true`, the mod's cache Clone checks out that branch automatically instead of `origin/HEAD` (so pull requests can still target `master` while projects default to `production`). Without `channels:`, any Catalog still works generically using `origin/HEAD` as the default.
+- **Switching Channels:** Click the branch badge in the panel header to fetch remote branches, see the Clone path, open the Clone folder or open it directly in the **Git** mod dialog (**Open in Git**, automatically syncing back on branch changes), switch between declared Channels, or expand **Other branches** to test any remote branch (`origin/*`). The choice is saved per Catalog (`skill-bundles.channels`) and shared with remote machines unless overridden there. When a non-default Channel is active, the status bar shows a colored dot next to the icon and includes the Channel in its tooltip.
+- **Deleted remote branch:** If a selected branch is deleted on the remote, the mod keeps the current Clone intact, warns in the Catalog header, and offers **Switch to \<default\>**.
+- **Your own clone:** The mod never changes your own Clone's branch automatically; it displays the active Channel/branch, suppresses the non-default branch warning when you are on a declared Channel branch, and lets you switch to another local or remote branch from the Channel picker when there are no uncommitted changes.
+
 ## More than one Catalog
 
 A computer has one default Catalog (the **Skill Catalog** setting). A project can use another one: its `skills.yaml` names it.
@@ -189,9 +217,10 @@ Each action runs in the background. The bottom of the panel shows what runs; a t
 cd my-project
 node ../agent-skills/link-skills.mjs            # the clone is the folder of the script
 node ../agent-skills/link-skills.mjs --dry-run  # says what it would do
+node ../agent-skills/link-skills.mjs --channel production  # safely switch to a channel first
 ```
 
-It links the Missing skills, changes the Copies to links and removes the Stale links. It does not change a Conflict. When `skills.yaml` names a Catalog (`catalog:`) that is not the one of the clone (its `repo:` in `bundles.yaml`, or its `origin`), it stops and changes nothing: give the clone of that Catalog with `--clone`. For a Source of another repository, it clones that repository with `git clone` into `--sources <dir>` (default: `~/.config/herdr-app/cache/skill-bundles/sources`, the folder of the mod) when it is not there. Options: `--project <dir>`, `--clone <dir>`, `--sources <dir>`.
+It links the Missing skills, changes the Copies to links and removes the Stale links. It does not change a Conflict. When `skills.yaml` names a Catalog (`catalog:`) that is not the one of the clone (its `repo:` in `bundles.yaml`, or its `origin`), it stops and changes nothing: give the clone of that Catalog with `--clone`. For a Source of another repository, it clones that repository with `git clone` into `--sources <dir>` (default: `~/.config/herdr-app/cache/skill-bundles/sources`, the folder of the mod) when it is not there. Pass `--channel <name>` or `--branch <name>` to safely fetch and fast-forward/switch a clean Catalog clone before linking (refuses if there are uncommitted changes or unpushed commits). Options: `--project <dir>`, `--clone <dir>`, `--sources <dir>`, `--channel <name>`, `--branch <name>`.
 
 ## What it needs
 
@@ -201,7 +230,7 @@ It links the Missing skills, changes the Copies to links and removes the Stale l
 ## What it runs
 
 - `git -C <folder> rev-parse --show-toplevel` in the folder of the focused terminal, to find the project.
-- `gh auth status` once, then `gh repo clone <catalog>` (or `git clone <url>`) into `~/.config/herdr-app/cache/skill-bundles/<owner>/<name>`, when you have no clone of your own. Every 15 minutes (a setting): `git fetch` and `git reset --hard origin/HEAD` in that folder. The mod owns that folder. With your own clone: `git fetch` and, when the clone has no changes, `git merge --ff-only @{u}`.
+- `gh auth status` once, then `gh repo clone <catalog>` (or `git clone <url>`) into `~/.config/herdr-app/cache/skill-bundles/<owner>/<name>`, when you have no clone of your own. Every 15 minutes (a setting): `git fetch --prune origin` and `git reset --hard origin/<channel>` in that folder (defaulting to the Catalog's `default: true` channel branch, or `origin/HEAD`). The mod owns that folder. With your own clone: `git fetch` and, when the clone has no changes, `git merge --ff-only @{u}`.
 - `node mods/skill-bundles/link-skills.mjs` on each read: it reads `bundles.yaml`, `skills.yaml`, the agent folders, `skills-lock.json` and `.git/info/exclude`, and runs `git rev-parse --git-path info/exclude` and `git ls-files` in the project. A read writes nothing.
 - The same script when you click an action: it makes and removes links, deletes or moves Copies, and writes `.git/info/exclude` and `skills-lock.json`. `.gitignore` only with **Remove the old block**.
 - For each repository of a project that is not the Catalog: `gh repo clone` (or `git clone`) into `~/.config/herdr-app/cache/skill-bundles/sources/` once, then `git fetch` on the fetch interval. `git reset --hard origin/HEAD` there only when you click **Update**.
