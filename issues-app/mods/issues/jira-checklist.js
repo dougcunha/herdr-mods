@@ -573,6 +573,7 @@ export class JiraChecklist {
         if (this.refinementAction && this.actionContext) {
           const r = getRun(issueRunKey(this.site, "", this.key));
           const running = r?.status === "running" || r?.status === "awaiting_verification";
+          const remote = this.actionContext.space?.machine;
           actions.push(btn("chk-ref-action", running ? "Running…" : `Run ${this.refinementAction.name}`, (cx) => {
             if (running) return;
             cx.spawn(async (cx) => {
@@ -593,7 +594,7 @@ export class JiraChecklist {
                 cx.notify();
               }
             });
-          }, { disabled: busy || running }));
+          }, { disabled: busy || running, tooltip: remote ? `Runs interactively in a new tab on ${remote}` : undefined }));
         }
         actions.push(btn("chk-ref-edit", this.openEditor === "refinement" ? "Close" : "Edit", (cx) => this.openRefinement(cx)));
         actions.push(btn("chk-ref-open", "Jira ↗", () => openUrl(this.url), { kind: "link", disabled: false }));

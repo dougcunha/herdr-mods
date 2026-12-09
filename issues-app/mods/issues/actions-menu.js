@@ -16,6 +16,7 @@ import {
 import { cancelActionRun, resolveCwd, retryCurrentStepInteractively, startActionRun } from "./actions-runner.js";
 
 const SPIN = "mods/workspace-chrome/spinner.svg";
+const SERVER = "mods/workspace-chrome/server.svg";
 const MAX_ROWS = 10;
 const ROW_H = 32;
 
@@ -190,7 +191,7 @@ export class ActionsMenu extends View {
           steps: row.steps,
           label: row.label,
         });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -207,7 +208,7 @@ export class ActionsMenu extends View {
     cx.spawn(async (cx) => {
       try {
         await retryCurrentStepInteractively(this.runKey(), { space: this.space(), repo: this.repoObj() });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -224,7 +225,7 @@ export class ActionsMenu extends View {
       try {
         await setActionModeOrOverride({ id: step.actionId, _source: step.source ?? "personal" }, { mode: "interactive" });
         await retryCurrentStepInteractively(this.runKey(), { space: this.space(), repo: this.repoObj() });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -270,6 +271,9 @@ export class ActionsMenu extends View {
   render() {
     const t = theme(), p = this.p, run = getRun(this.runKey());
     const running = run?.status === "running" || run?.status === "awaiting_verification";
+    const sp = this.space();
+    const remoteMachine = sp?.machine || null;
+    const hasBgRows = this.rows.some((r) => (r.steps ?? []).some((s) => s.mode !== "interactive"));
     const rowEl = (x, n) => {
       const active = n === this.at;
       const iconName = x.kind === "runAll" ? "play" : x.kind === "sequence" ? "stack" : x.filled ? "check" : "zap";
@@ -308,6 +312,14 @@ export class ActionsMenu extends View {
           closeOverlay(props().overlay);
           openActionsConfigDialog(p.mod ?? "issues", this.space());
         }, { kind: "link", small: true })))
+      .when(Boolean(remoteMachine && hasBgRows && !this.loading), (e) => {
+        const col = t.ansi5 || t.accent;
+        return e.child(h_flex().gap(6).items_center().px(8).py(5).rounded(6)
+          .bg(tint(col, "16")).border_1().border_color(tint(col, "44"))
+          .child(svg(SERVER).size(12).flex_none().text_color(col))
+          .child(div().flex_1().min_w(0).text_size(fs.tiny).text_color(t.muted)
+            .child(`Remote (${remoteMachine}) · actions open in an interactive tab`)));
+      })
       .when(Boolean(this.repoCfg?.exists && !this.repoCfg.trusted), (e) => e.child(h_flex().gap(6).items_center().px(8).py(6).rounded(6).bg(tint(t.ansi3, "18")).border_1().border_color(tint(t.ansi3, "44"))
         .child(icon("alert", t.ansi3, 13))
         .child(div().flex_1().min_w(0).text_size(fs.tiny).child(".herdr/issue-actions.json is waiting for approval."))
