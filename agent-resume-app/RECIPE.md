@@ -16,10 +16,11 @@ lost terminal, and shows a toast.
 - The block shows a dot of 7 px (`ansi2` when auto resume is on, else `dim`)
   and `Resume on · <n> sessions` or `Resume off`. Its tooltip says if the mod
   is on and how many sessions the last resume started.
-- The panel (a popup of 440 × 520 px, background `popover`, text 12.5 px):
-  - Header: a dot of 8 px, "Agent Resume" in semibold 13.5 px, a `✕` button.
+- The panel (a popup of 480 × 680 px, background `popover`, text 12.5 px):
+  - Header (pinned at the top): a dot of 8 px, "Agent Resume" in semibold 13.5 px, a `✕` button.
     Border below.
-  - "SETTINGS" (11 px, semibold, `muted`), then 4 rows with a title and a
+  - Scrollable body (`overflow_y_scrollbar`):
+    - "SETTINGS" (11 px, semibold, `muted`, clickable to collapse/expand), then 6 rows with a title and a
     hint (11.5 px, `dim`) at the left and a control at the right:
     "Auto resume" (a switch 34 × 18 px: `accent` track with an
     `accent_foreground` knob at the right when on, `input` track with a

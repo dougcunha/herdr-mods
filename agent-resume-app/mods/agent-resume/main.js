@@ -238,8 +238,8 @@ export default class AgentResume extends View {
       mod: "agent-resume",
       kind: atPointer ? "popup" : "dialog",
       ...(atPointer ? { at: "pointer" } : {}),
-      width: 440,
-      height: 520,
+      width: 480,
+      height: 680,
       props: { panel: true },
     });
   }
