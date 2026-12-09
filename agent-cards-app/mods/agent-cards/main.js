@@ -3,7 +3,7 @@
 // for attention, done jumps, waiting watches an hourglass. A replacement for the shipped `agents` panel.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
   openOverlay, readTextFile, appHome, hc, home, exec, window } from "herdr";
 import { stage, STYLES } from "./robot.js";
@@ -197,6 +197,8 @@ function shortFolder(cwd) {
 
 export default class AgentCards extends View {
   init(_props, cx) {
+    // Each list keeps its own scroll position across redraws (the panel redraws often with many agents).
+    this.scrolls = { list: ScrollHandle.new(), hidden: ScrollHandle.new(), terms: ScrollHandle.new(), rail: ScrollHandle.new() };
     // Active panel tab: "agents" or "terminals".
     this.view = "agents";
     // When each agent last changed its status (ms). Done and idle count as one.
@@ -1040,7 +1042,7 @@ export default class AgentCards extends View {
 
     if (narrow()) {
       return v_flex().size_full().min_h(0).bg(t.chrome).border_t(1).border_color(t.border).text_size(13)
-        .child(v_flex().id("ac-rail").flex_1().min_h(0).overflow_y_scrollbar().children(visibleAgents.map((a, i) => this.railRow(t, a, i))));
+        .child(v_flex().id("ac-rail").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scrolls.rail).children(visibleAgents.map((a, i) => this.railRow(t, a, i))));
     }
 
     const busy = cards.filter((c) => c.a.status !== "idle").length;
@@ -1177,14 +1179,14 @@ export default class AgentCards extends View {
       .when(!collapsed && showAgents && allActiveCards.length > 0 && cards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
         .child(div().text_size(12).text_color(t.dim).child("No agents on the selected machines."))
         .child(resetButton("ac-mf-reset"))))
-      .when(!collapsed && showAgents && cards.length > 0, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && showAgents && cards.length > 0, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar().track_scroll(this.scrolls.list)
         .children(body)))
       .when(!collapsed && showHidden && allHiddenCards.length === 0, (el) => el.child(div().px(16).py(6).text_size(12).text_color(t.dim)
         .child("No hidden agents. Hover an agent card and click the eye icon to hide it.")))
       .when(!collapsed && showHidden && allHiddenCards.length > 0 && hiddenCards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
         .child(div().text_size(12).text_color(t.dim).child("No hidden agents on the selected machines."))
         .child(resetButton("ac-hidden-mf-reset"))))
-      .when(!collapsed && showHidden && hiddenCards.length > 0, (el) => el.child(v_flex().id("ac-hidden-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && showHidden && hiddenCards.length > 0, (el) => el.child(v_flex().id("ac-hidden-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar().track_scroll(this.scrolls.hidden)
         .when(hiddenCards.length >= 2, (list) => list.child(h_flex().justify_end().child(restoreAllButton)))
         .children(hiddenCards.map(drawHidden))))
       .when(!collapsed && showTerms && allTerms.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
@@ -1192,7 +1194,7 @@ export default class AgentCards extends View {
       .when(!collapsed && showTerms && allTerms.length > 0 && terms.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
         .child(div().text_size(12).text_color(t.dim).child("No open terminals on the selected machines."))
         .child(resetButton("ac-term-mf-reset"))))
-      .when(!collapsed && showTerms && terms.length > 0, (el) => el.child(v_flex().id("ac-term-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && showTerms && terms.length > 0, (el) => el.child(v_flex().id("ac-term-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar().track_scroll(this.scrolls.terms)
         .children(terms.map((item) => this.terminalCard(t, item)))));
   }
 }
