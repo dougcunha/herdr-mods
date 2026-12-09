@@ -56,6 +56,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - **Working** cards have a pulsing line on top and a spinner. **Needs you** has a pulsing bell and an amber border. **Done** has a check. **Idle** has a moon.
 - **Click a card:** `agent.focus` selects it and opens the terminal panel. A **Done** agent becomes **Idle** after you look at it, so its card moves.
 - **Pin** keeps a card at the top of its column. **Open in its tab** goes to the tab of the agent and switches to the **Terminals** view.
+- **Hide & restore individual agents:** click the eye-off button on any agent card to move it out of the main columns, active counts, and `agent.next` / `agent.prev` order without closing its terminal or clearing its pin. When at least one agent is hidden, a **Hidden** chip appears in the top bar (with a red dot if any hidden agent needs you) that toggles a **Hidden** column on the right side of the board. Click a card in **Hidden** to view its terminal without restoring it, click the card's eye button to restore it, or click **Restore all** in the column header when 2 or more hidden cards are shown. The list is stored in `shared("herdr-mods.hiddenAgents")` and stays in sync with [agent-cards](../agent-cards-app).
 - **Duplicate** (the copy button of a card) opens a menu with 2 items. Each item starts a new session of the same agent with the same flags, without the flags that continue a session (`--resume`, `--continue` and the like):
   - **Duplicate in this space** opens it in a new tab of the same space, in the folder of the agent.
   - **Duplicate in a new worktree…** opens Herdr's worktree dialog. Type a branch: Herdr makes the worktree and opens a new space with the agent in its first tab.
@@ -92,7 +93,7 @@ The gear button of the bar (next to **Apps**) opens a menu: **Herdr settings**, 
 
 ## What it does on your machine
 
-- It reads the live data of Herdr (agents, spaces, panes). It stores 12 values in `shared()`: `kanban.hidden`, `kanban.query`, `kanban.scope`, `kanban.width`, `kanban.order`, `kanban.density`, `kanban.cards`, `kanban.panelOpen`, `kanban.panelDialog`, `kanban.barButtons`, `kanban.waiting` and `kanban.waiting.dismissed`.
+- It reads the live data of Herdr (agents, spaces, panes). It stores values in `shared()`: `kanban.hidden`, `kanban.showHiddenAgents`, `kanban.query`, `kanban.scope`, `kanban.width`, `kanban.order`, `kanban.density`, `kanban.cards`, `kanban.panelOpen`, `kanban.panelDialog`, `kanban.barButtons`, `kanban.waiting`, `kanban.waiting.dismissed`, and `herdr-mods.hiddenAgents`.
 - It reads `dock/panels.json` and the folder list of `mods/` in the Herdr home, and watches the `dock/` folder.
 - It edits `layouts/kanban.json` with the `layout.set` command, to add or remove the side-panel blocks of `panels.json`, and to add the shell block.
 - With the Waiting column on, it reads (never writes) files in your Claude Code folders under your home folder: `sessions/*.json` (with the `status` field: `"shell"` while a background command runs) and the transcript `projects/*/<session>.jsonl` of the Claude agents that show as Done or Idle. It runs `hc get <terminal> --json` for them. It reads a transcript again only when the agent changes turn, and every 30 seconds for an agent known to wait. Nothing leaves your computer.

@@ -42,6 +42,24 @@ export function columnChip(t, id, { label, color, count, on, tooltip, compact = 
       .bg(on ? tint(color, "33") : tint(t.foreground, "14")).text_color(on ? color : t.dim).child(String(count)));
 }
 
+/** A toggle chip for the temporary Hidden agents column in the top bar. */
+export function hiddenAgentsChip(t, id, { label, count, on, alert = false, compact = false, tooltip = "" }, onClick) {
+  const color = alert ? t.blocked : t.accent;
+  return h_flex().id(id).h(28).px(compact ? 8 : 11).gap(compact ? 5 : 7).flex_none().items_center().rounded(14).text_size(12).cursor_pointer()
+    .border_1().border_color(on ? tint(color, "66") : t.border)
+    .when(on, (e) => e.bg(tint(color, "1c")))
+    .text_color(on ? t.foreground : t.dim)
+    .hover((s) => s.bg(on ? tint(color, "30") : t.hover))
+    .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => onClick(cx))
+    .child(svg(icon("eye-off")).size(12).flex_none().text_color(on ? color : t.dim))
+    .when(!compact, (e) => e.child(div().child(label)))
+    .child(div().h(16).px(6).rounded(8).flex().items_center().text_size(10).font_semibold()
+      .bg(on ? tint(color, "33") : tint(t.foreground, "14")).text_color(on ? color : t.dim).child(String(count)))
+    .when(alert, (e) => e.child(div().size(6).rounded(3).flex_none().bg(t.blocked)));
+}
+
 /** A pill-shaped switch between a few views. Items: { id, label, symbol, active, tooltip, onClick }.
  *  An item with no label shows only its icon. */
 export function segmented(t, items) {

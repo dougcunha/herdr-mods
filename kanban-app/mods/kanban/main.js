@@ -12,10 +12,10 @@
 // The parts share their state through shared(): hidden columns, search text, scope.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, spaces, panes, focused, layout, layouts, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
+import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
   setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys } from "herdr";
 import * as fs from "fs/promises";
-import { icon, tint, mono, iconButton, columnChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
+import { icon, tint, mono, iconButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
 
 /** The machine of an agent on another computer: its address is "<machine>/<terminal>". */
 const machineOf = (a) => (String(a?.address ?? "").includes("/") ? a.address.split("/")[0] : null);
@@ -23,6 +23,8 @@ import { WaitingTracker } from "./waiting.js";
 
 const KEY_LANG = "herdr-mods.lang"; // the language of the whole kit, set in the mods-hub; absent: props.lang
 const KEY_HIDDEN = "kanban.hidden"; // ids of the hidden columns
+const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents"; // addresses of agents hidden manually across agent-cards and kanban
+const KEY_SHOW_HIDDEN_AGENTS = "kanban.showHiddenAgents"; // whether the Hidden agents column is open on the board
 const KEY_WAITING = "kanban.waiting"; // "on" | "off"; absent: props.waiting (on unless it is false)
 const KEY_DISMISSED = "kanban.waiting.dismissed"; // { "<terminal>": turn }: cards the person sent back to Done/Idle, for that turn
 const KEY_QUERY = "kanban.query"; // the search text
@@ -290,6 +292,9 @@ const STR = {
     toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", closeDialog: "Close",
     rename: "Rename the tab", duplicate: "Duplicate this agent", cloneHere: "Duplicate in this space", cloneWorktree: "Duplicate in a new worktree…",
     cloneTitle: "Duplicate {name}", cloneFail: "Kanban: duplicate", noCommand: "The command of this agent is not known.",
+    hiddenAgents: "Hidden", hideAgent: "Hide agent", restoreAgent: "Restore agent", restoreAll: "Restore all",
+    showHiddenAgents: "Show hidden agents ({n})", hideHiddenAgents: "Hide the Hidden column",
+    allAgentsHidden: "All agents are hidden", allAgentsHiddenHint: "Open the Hidden column to view or restore them.", openHiddenCol: "Show hidden",
   },
   pt: {
     title: "Agentes", search: "Buscar agentes…",
@@ -340,6 +345,9 @@ const STR = {
     toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", closeDialog: "Fechar",
     rename: "Renomear a tab", duplicate: "Duplicar este agente", cloneHere: "Duplicar neste espaço", cloneWorktree: "Duplicar num novo worktree…",
     cloneTitle: "Duplicar {name}", cloneFail: "Kanban: duplicar", noCommand: "O comando deste agente não é conhecido.",
+    hiddenAgents: "Ocultos", hideAgent: "Ocultar agente", restoreAgent: "Restaurar agente", restoreAll: "Restaurar todos",
+    showHiddenAgents: "Mostrar agentes ocultos ({n})", hideHiddenAgents: "Ocultar a coluna Ocultos",
+    allAgentsHidden: "Todos os agentes estão ocultos", allAgentsHiddenHint: "Abra a coluna Ocultos para vê-los ou restaurá-los.", openHiddenCol: "Mostrar ocultos",
   },
 };
 
@@ -438,6 +446,7 @@ export default class Kanban extends View {
     this.tracker = new WaitingTracker({ hc, home, exec, dirs: this.props.claudeDirs, ttlMs: minutes > 0 ? minutes * 60000 : undefined });
     this.waitSig = null;
     this.waitBusy = false;
+    this.pruneSig = null;
     // The pencil of a card opens the tab-namer dialog, when that mod is installed.
     this.namer = false;
     const findNamer = (cx) => cx.spawn(async (cx) => {
@@ -482,6 +491,7 @@ export default class Kanban extends View {
           else if (cmd === "apps") this.openApps();
           else if (cmd === "gear") this.openGear();
           else if (cmd === "buttons") this.openButtons();
+          else if (cmd === "toggle-hidden") this.toggleHiddenCol();
           else if (cmd.startsWith("group-")) this.openGroup(cmd.slice(6));
           else if (cmd.startsWith("panel-")) this.togglePanel(cmd.slice(6));
           else if (cmd.startsWith("dialog-")) this.panelToDialog(cmd.slice(7));
@@ -515,6 +525,54 @@ export default class Kanban extends View {
   hidden() {
     const list = shared(KEY_HIDDEN);
     return new Set(Array.isArray(list) ? list : []);
+  }
+
+  hiddenAgentList() {
+    const list = shared(KEY_HIDDEN_AGENTS);
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  }
+
+  hiddenAgents() { return new Set(this.hiddenAgentList()); }
+  showHiddenCol() { return Boolean(shared(KEY_SHOW_HIDDEN_AGENTS)); }
+  toggleHiddenCol() { setShared(KEY_SHOW_HIDDEN_AGENTS, !this.showHiddenCol()); }
+
+  hideAgent(address) {
+    const list = this.hiddenAgentList();
+    if (!list.includes(address)) setShared(KEY_HIDDEN_AGENTS, [...list, address]);
+    this.hoverCard = null;
+  }
+
+  restoreAgent(address) {
+    const next = this.hiddenAgentList().filter((a) => a !== address);
+    setShared(KEY_HIDDEN_AGENTS, next);
+    if (next.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    this.hoverCard = null;
+  }
+
+  restoreAgents(addresses) {
+    const target = new Set(addresses);
+    const next = this.hiddenAgentList().filter((a) => !target.has(a));
+    setShared(KEY_HIDDEN_AGENTS, next);
+    if (next.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    this.hoverCard = null;
+  }
+
+  /** Drops terminated agents from shared hidden state while keeping agents on offline remote machines. */
+  pruneHiddenAgents(cx, allAgents) {
+    if (spaces().length === 0) return;
+    const raw = this.hiddenAgentList();
+    if (raw.length === 0) { this.pruneSig = null; return; }
+    const live = new Set(allAgents.map((a) => a.address));
+    const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
+    const pruned = raw.filter((addr) => live.has(addr) || (addr.includes("/") && offlineSet.has(addr.split("/")[0])));
+    if (pruned.length === raw.length) { this.pruneSig = null; return; }
+    const sig = `${raw.join(",")}->${pruned.join(",")}`;
+    if (sig === this.pruneSig) return;
+    this.pruneSig = sig;
+    cx.timer.after(0, () => {
+      setShared(KEY_HIDDEN_AGENTS, pruned);
+      if (pruned.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    });
   }
 
   toggleColumn(id) {
@@ -659,8 +717,8 @@ export default class Kanban extends View {
     return typeof width === "number" && width < wide;
   }
 
-  /** Agents after the scope and the search text. */
-  visible() {
+  /** Agents matching the scope and search filter (before excluding hidden agents). */
+  filteredAgents() {
     const q = String(shared(KEY_QUERY) ?? "").trim().toLowerCase();
     const space = spaces().find((p) => p.active)?.id;
     const scoped = this.withWaiting(this.scope() === "space" ? agents().filter((a) => a.space === space) : agents());
@@ -669,6 +727,20 @@ export default class Kanban extends View {
       const pane = panes().find((p) => p.pane === a.pane);
       return `${a.title} ${a.program?.name} ${a.space_name} ${a.tab_name} ${pane?.branch ?? ""}`.toLowerCase().includes(q);
     });
+  }
+
+  /** Active (non-hidden) agents after the scope and the search text. */
+  visible() {
+    const hidden = this.hiddenAgents();
+    return this.filteredAgents().filter((a) => !hidden.has(a.address));
+  }
+
+  /** Hidden agents after the scope and the search text, pinned first. */
+  visibleHidden() {
+    const hidden = this.hiddenAgents();
+    return this.filteredAgents()
+      .filter((a) => hidden.has(a.address))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
   }
 
   /** The stack child that shows now ("board-view" or "tabs-view"). */
@@ -1496,7 +1568,7 @@ export default class Kanban extends View {
   /** A card of 2 lines: the program icon, the space and the status mark, then the title, with no
    *  age so the title has room. The icon tells the program, so the space names the card. While the
    *  pointer is on the card, the pin and open buttons show at the end of the title line. */
-  summaryCard(a, t) {
+  summaryCard(a, t, isHidden = false) {
     const color = statusColor(t, a.status);
     const pane = panes().find((p) => p.pane === a.pane);
     const selected = a.focused || focused()?.agent === a.address;
@@ -1509,8 +1581,8 @@ export default class Kanban extends View {
       : title && title !== name ? title : [name, pane?.branch].filter(Boolean).join(" · ");
     const over = this.hoverCard === a.address;
     const machine = machineOf(a);
-    const small = (id, symbol, action, tooltip, active = false) => iconButton(t, `${id}-${a.address}`, symbol, action,
-      { active, tooltip, size: 20, glyph: 11, color: active ? t.accent : t.dim });
+    const small = (id, symbol, action, tooltip, active = false, colorOverride) => iconButton(t, `${id}-${a.address}`, symbol, action,
+      { active, tooltip, size: 20, glyph: 11, color: colorOverride || (active ? t.accent : t.dim) });
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().px(9).py(7).gap(4).rounded(9).cursor_pointer()
       .bg(selected ? t.raised : t.background)
@@ -1534,8 +1606,10 @@ export default class Kanban extends View {
           .when(Boolean(a.wait), (e) => e.child(small("notwait", "check", () => this.dismissWaiting(a), this.s("notWaiting"))))
           .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(small("rename", "pencil", () => this.openNamer(a), this.s("rename"))))
           .child(small("clone", "copy", () => this.openClone(a), this.s("duplicate")))
+          .when(!isHidden, (e) => e.child(small("hide-agent", "eye-off", () => this.hideAgent(a.address), this.s("hideAgent"))))
           .child(small("pin", "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), this.s(a.pinned ? "unpin" : "pin"), a.pinned))
-          .child(small("open", "open", () => this.openInTab(a), this.s("open")))));
+          .child(small("open", "open", () => this.openInTab(a), this.s("open"))))
+        .when(isHidden, (e) => e.child(small("restore-agent", "eye", () => this.restoreAgent(a.address), this.s("restoreAgent"), false, t.accent))));
   }
 
   /** The title of a card: the name of its tab when a person named the tab (not a number, not the
@@ -1563,7 +1637,7 @@ export default class Kanban extends View {
     return parts.join(" · ");
   }
 
-  card(a, t, compact = false) {
+  card(a, t, compact = false, isHidden = false) {
     const color = statusColor(t, a.status);
     const pane = panes().find((p) => p.pane === a.pane);
     const tab = spaces().find((p) => p.id === a.space)?.tabs.find((x) => x.id === a.tab);
@@ -1611,6 +1685,10 @@ export default class Kanban extends View {
           { tooltip: this.s("rename"), size: 22, glyph: 12, color: t.dim })))
         .child(iconButton(t, `clone-${a.address}`, "copy", () => this.openClone(a),
           { tooltip: this.s("duplicate"), size: 22, glyph: 12, color: t.dim }))
+        .when(!isHidden, (e) => e.child(iconButton(t, `hide-agent-${a.address}`, "eye-off", () => this.hideAgent(a.address),
+          { tooltip: this.s("hideAgent"), size: 22, glyph: 12, color: t.dim })))
+        .when(isHidden, (e) => e.child(iconButton(t, `restore-agent-${a.address}`, "eye", () => this.restoreAgent(a.address),
+          { tooltip: this.s("restoreAgent"), size: 22, glyph: 12, color: t.accent })))
         .child(iconButton(t, `pin-${a.address}`, "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }),
           { active: a.pinned, tooltip: this.s(a.pinned ? "unpin" : "pin"), size: 22, glyph: 12, color: a.pinned ? t.accent : t.dim }))
         .child(iconButton(t, `open-${a.address}`, "open", () => this.openInTab(a),
@@ -1676,25 +1754,78 @@ export default class Kanban extends View {
       .child(action);
   }
 
-  board(t) {
+  hiddenColumn(list, t, searching, { compact = false, fixed = false, summary = false } = {}) {
+    const hasBlocked = list.some((a) => a.status === "blocked");
+    const color = hasBlocked ? t.blocked : t.muted;
+    const tile = div().size(compact ? 22 : 26).rounded(compact ? 7 : 8).flex_none().flex().items_center().justify_center().bg(tint(color, "26"))
+      .child(svg(icon("eye-off")).size(compact ? 12 : 14).text_color(color));
+    const btn = compact ? 20 : 24;
+    const restoreAllBtn = h_flex()
+      .id("kb-restore-all")
+      .h(compact ? 20 : 22)
+      .px(compact ? 6 : 7)
+      .gap(4)
+      .flex_none()
+      .items_center()
+      .rounded(6)
+      .text_size(11)
+      .font_medium()
+      .cursor_pointer()
+      .bg(tint(t.accent, "1f"))
+      .text_color(t.accent)
+      .hover((s) => s.bg(tint(t.accent, "33")))
+      .tooltip(this.s("restoreAll"))
+      .on_mouse_down("left", stop)
+      .on_click(() => this.restoreAgents(list.map((a) => a.address)))
+      .child(svg(icon("eye")).size(11).flex_none())
+      .when(!compact, (e) => e.child(this.s("restoreAll")));
+    return this.sized(v_flex().id("col-hidden-agents").h_full().min_h(0).rounded(compact ? 12 : 16).overflow_hidden(), compact, fixed)
+      .border_1().border_color(hasBlocked ? tint(t.blocked, "66") : tint(t.muted, "33")).bg(tint(t.muted, "0d"))
+      .child(h_flex().id("head-hidden-agents").h(compact ? 40 : 48).flex_none().px(compact ? 8 : 12).gap(compact ? 4 : 9).items_center()
+        .child(tile)
+        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_semibold().text_color(t.foreground).child(this.s("hiddenAgents")))
+        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_semibold()
+          .bg(tint(color, "26")).text_color(color).child(String(list.length)))
+        .when(list.length >= 2, (e) => e.child(restoreAllBtn))
+        .child(iconButton(t, "hide-col-hidden-agents", "close", () => this.toggleHiddenCol(),
+          { tooltip: this.s("hideHiddenAgents"), size: btn, glyph: compact ? 12 : 13, color: t.dim })))
+      .child(v_flex().id("scroll-hidden-agents").flex_1().min_h(0).overflow_y_scrollbar().px(compact ? 7 : 10).pb(compact ? 7 : 10).gap(summary ? 6 : compact ? 7 : 10)
+        .children(list.map((a) => (summary ? this.summaryCard(a, t, true) : this.card(a, t, compact, true))))
+        .when(list.length === 0, (e) => e.child(
+          v_flex().h(compact ? 64 : 96).flex_none().items_center().justify_center().gap(compact ? 4 : 8).rounded(12)
+            .border_1().border_dashed().border_color(tint(t.muted, "44"))
+            .child(svg(icon("eye-off")).size(18).text_color(tint(t.muted, "88")))
+            .child(div().px(8).text_center().text_size(12).text_color(t.dim).child(this.s(searching ? "emptyColSearch" : "emptyCol"))))));
+  }
+
+  board(t, cx) {
     const hidden = this.hidden();
     const all = agents();
+    this.pruneHiddenAgents(cx, all);
     const searching = String(shared(KEY_QUERY) ?? "").trim().length > 0;
     if (!all.length) {
       return this.emptyState(t, this.s("none"), this.s("noneHint"),
         button(t, "kb-new", this.s("newAgent"), () => this.newAgent(), { primary: true, symbol: "plus" }));
     }
+    const hiddenSet = this.hiddenAgents();
+    const totalHidden = all.filter((a) => hiddenSet.has(a.address)).length;
+    const showHidden = this.showHiddenCol() && totalHidden > 0;
     const shown = this.visible();
     const byStatus = (id) => shown.filter((a) => a.status === id)
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
     const cols = this.columns().filter((c) => !hidden.has(c.id));
-    // agent.next and agent.prev walk the cards in the order they show.
+    // agent.next and agent.prev walk the active cards in the order they show.
     setAgentOrder(cols.flatMap((c) => byStatus(c.id)).map((a) => a.address));
-    if (!cols.length) {
+    if (!cols.length && !showHidden) {
       return this.emptyState(t, this.s("allHidden"), this.s("allHiddenHint"),
         button(t, "kb-show-all", this.s("showAll"), () => setShared(KEY_HIDDEN, []), { primary: true, symbol: "eye" }));
     }
-    const compact = this.compact(this.boardW, cols.length * COLUMN_WIDE + (cols.length - 1) * GAP);
+    if (totalHidden === all.length && !showHidden) {
+      return this.emptyState(t, this.s("allAgentsHidden"), this.s("allAgentsHiddenHint"),
+        button(t, "kb-open-hidden", this.s("openHiddenCol"), () => this.toggleHiddenCol(), { primary: true, symbol: "eye" }));
+    }
+    const colCount = cols.length + (showHidden ? 1 : 0);
+    const compact = this.compact(this.boardW, colCount * COLUMN_WIDE + Math.max(0, colCount - 1) * GAP);
     // Places in the row: one column each. In compact density the columns of a group (Working with
     // Waiting, Done with Idle) share one place, one under the other, at the place of the first of
     // them in the order.
@@ -1707,16 +1838,18 @@ export default class Kanban extends View {
     // A row that scrolls sideways lays its children out at their content width, so the columns
     // would not share the board. Scroll only when the places do not fit at their minimum width,
     // and then give each place exactly that width.
-    const n = places.length;
+    const n = places.length + (showHidden ? 1 : 0);
     const min = compact ? MIN_COLUMN_COMPACT : MIN_COLUMN, gap = compact ? GAP_COMPACT : GAP;
-    const fixed = typeof this.boardW === "number" && this.boardW < n * min + (n - 1) * gap;
+    const fixed = typeof this.boardW === "number" && this.boardW < n * min + Math.max(0, n - 1) * gap;
     const opts = { compact, fixed, summary: this.summary(compact) };
+    const hiddenList = showHidden ? this.visibleHidden() : [];
     return h_flex().id("kb-columns").size_full().min_h(0).gap(gap)
       .when(fixed, (e) => e.overflow_x_scrollbar())
       .children(places.map((p) => p.length === 1
         ? this.column(p[0], byStatus(p[0].id), t, searching, opts)
         : this.sized(v_flex().id(`place-${p[0].id}`).h_full().min_h(0).gap(gap), compact, fixed)
-          .children(p.map((c) => this.column(c, byStatus(c.id), t, searching, { ...opts, stacked: true })))));
+          .children(p.map((c) => this.column(c, byStatus(c.id), t, searching, { ...opts, stacked: true })))))
+      .when(showHidden, (e) => e.child(this.hiddenColumn(hiddenList, t, searching, opts)));
   }
 
   // ---- the top bar -------------------------------------------------------------
@@ -1896,10 +2029,14 @@ export default class Kanban extends View {
       { active: v === "summary", size: 26, tooltip: this.s("cardsTip", { mode: v === "auto" ? this.s("cardsAuto") : name(v), next: name(next) }) });
   }
 
-  bar(t) {
+  bar(t, cx) {
     const hidden = this.hidden();
     const all = agents();
-    const need = all.filter((a) => a.status === "blocked").length;
+    this.pruneHiddenAgents(cx, all);
+    const hiddenSet = this.hiddenAgents();
+    const activeAll = all.filter((a) => !hiddenSet.has(a.address));
+    const hiddenAll = all.filter((a) => hiddenSet.has(a.address));
+    const need = activeAll.filter((a) => a.status === "blocked").length;
     const view = this.view();
     const w = window();
     const wbtn = (id, glyph, action) => div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7)
@@ -1908,7 +2045,7 @@ export default class Kanban extends View {
     const win = w?.platform === "windows";
     const onBoard = view !== "tabs-view";
     const compact = this.compact(this.barW, BAR_WIDE);
-    const count = need ? `${this.s("agents", all.length)} · ${this.s("needYou", { n: need })}` : this.s("agents", all.length);
+    const count = need ? `${this.s("agents", activeAll.length)} · ${this.s("needYou", { n: need })}` : this.s("agents", activeAll.length);
 
     // The bar reads left to right: what to see (Board / Terminals) | what to show (search, scope, columns)
     // | how it looks (width, density, cards) | the agent and shell blocks | Settings | New agent | the right end.
@@ -1947,6 +2084,17 @@ export default class Kanban extends View {
       ...chips,
       iconButton(t, "kb-waiting", "hourglass", () => this.toggleWaiting(),
         { active: this.waitingOn(), tooltip: this.s(this.waitingOn() ? "waitingOn" : "waitingOff") }),
+      ...(hiddenAll.length > 0 ? [
+        divider(t, true),
+        hiddenAgentsChip(t, "kb-chip-hidden-agents", {
+          label: this.s("hiddenAgents"),
+          count: this.visibleHidden().length,
+          on: this.showHiddenCol(),
+          alert: hiddenAll.some((a) => a.status === "blocked"),
+          compact,
+          tooltip: this.s(this.showHiddenCol() ? "hideHiddenAgents" : "showHiddenAgents", { n: hiddenAll.length }),
+        }, () => this.toggleHiddenCol()),
+      ] : []),
     ];
     const search = h_flex().flex_none().gap(4).items_center()
       .child(searchBox(t, "kb-search", this.query, {
@@ -2000,12 +2148,12 @@ export default class Kanban extends View {
     const waitForce = Boolean(this.waitDue && window()?.visible !== false && this.waitingOn() && this.tracker.waits.size);
     if (waitForce) this.waitDue = false;
     this.syncWaiting(cx, waitForce);
-    if (this.part === "bar") return this.bar(t);
+    if (this.part === "bar") return this.bar(t, cx);
     return v_flex().id("kanban").size_full().min_h(0).min_w(0).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
         const w = Math.round(size.width);
         if (w !== this.boardW) { this.boardW = w; cx.notify(); }
       })
-      .child(this.board(t));
+      .child(this.board(t, cx));
   }
 }

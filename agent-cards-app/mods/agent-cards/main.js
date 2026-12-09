@@ -19,6 +19,13 @@ const animStyle = () => { const v = shared(KEY_STYLE); return STYLES.includes(v)
 // and the other cards go to the bottom of the panel, under a line.
 const KEY_NEEDS_YOU = "agent-cards.needsYouFirst";
 const needsYouFirst = () => shared(KEY_NEEDS_YOU) === true;
+// Synchronized with kanban: addresses of agents hidden manually by the person.
+const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents";
+const hiddenAgentList = () => {
+  const v = shared(KEY_HIDDEN_AGENTS);
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+};
+const hiddenAgentSet = () => new Set(hiddenAgentList());
 // True when the person turned a kit mod off in the mods-hub: tab-namer off, the cards show no pencil;
 // kanban off, no duplicate button.
 const modOff = (name) => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes(name); };
@@ -196,6 +203,9 @@ export default class AgentCards extends View {
     this.changed = {};
     this.demo = false;
     this.demoPins = new Set(["demo-3"]);
+    this.demoHidden = new Set();
+    this.panelW = null;
+    this.pruneSig = null;
     // Cards whose sub-agents are folded.
     this.folded = new Set();
     this.hovered = null;
@@ -237,7 +247,7 @@ export default class AgentCards extends View {
     // `herdr-app do agent-cards.demo` shows one example card for each status.
     // `agent-cards.needs-you` turns "Needs you first" on or off.
     // `agent-cards.style` shows the next animation style.
-    // `agent-cards.tab` / `agent-cards.agents` / `agent-cards.terminals` switches the active tab.
+    // `agent-cards.tab` / `agent-cards.agents` / `agent-cards.terminals` / `agent-cards.hidden` switches the active tab.
     // `agent-cards.machines-next` / `agent-cards.machines-all` cycles or resets the machine filter.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -245,9 +255,13 @@ export default class AgentCards extends View {
         if (c === "demo") this.demo = !this.demo;
         if (c === "needs-you") setShared(KEY_NEEDS_YOU, !needsYouFirst());
         if (c === "style") setShared(KEY_STYLE, STYLES[(STYLES.indexOf(animStyle()) + 1) % STYLES.length]);
-        if (c === "tab") this.view = this.view === "agents" ? "terminals" : "agents";
+        if (c === "tab") {
+          const order = ["agents", "terminals", "hidden"];
+          this.view = order[(order.indexOf(this.view) + 1) % order.length];
+        }
         if (c === "agents") this.view = "agents";
         if (c === "terminals") this.view = "terminals";
+        if (c === "hidden") this.view = "hidden";
         if (c === "machines-all") setShared(KEY_MACHINES, []);
         if (c === "machines-next") this.cycleMachineFilter();
         if (c === "collapse") toggleCollapse("agents", "spaces", COLLAPSED_PX);
@@ -580,6 +594,52 @@ export default class AgentCards extends View {
       .child(svg("mods/agent-cards/copy.svg").size(13));
   }
 
+  hideAgent(address) {
+    if (this.demo) {
+      this.demoHidden.add(address);
+    } else {
+      const list = hiddenAgentList();
+      if (!list.includes(address)) setShared(KEY_HIDDEN_AGENTS, [...list, address]);
+    }
+    this.hovered = null;
+  }
+
+  restoreAgent(address) {
+    if (this.demo) {
+      this.demoHidden.delete(address);
+    } else {
+      const next = hiddenAgentList().filter((a) => a !== address);
+      setShared(KEY_HIDDEN_AGENTS, next);
+    }
+    this.hovered = null;
+  }
+
+  restoreAgents(addresses) {
+    const target = new Set(addresses);
+    if (this.demo) {
+      for (const addr of target) this.demoHidden.delete(addr);
+    } else {
+      const next = hiddenAgentList().filter((a) => !target.has(a));
+      setShared(KEY_HIDDEN_AGENTS, next);
+    }
+    this.hovered = null;
+  }
+
+  /** Drops addresses of terminated agents from shared hidden state, while keeping agents on
+   *  temporarily offline remote machines. Scheduled off-render to avoid mutating shared state mid-draw. */
+  syncHiddenAgents(cx, allAgents, offlineSet) {
+    if (this.demo || spaces().length === 0) return;
+    const raw = hiddenAgentList();
+    if (raw.length === 0) { this.pruneSig = null; return; }
+    const live = new Set(allAgents.map((a) => a.address));
+    const pruned = raw.filter((addr) => live.has(addr) || (addr.includes("/") && offlineSet.has(addr.split("/")[0])));
+    if (pruned.length === raw.length) { this.pruneSig = null; return; }
+    const sig = `${raw.join(",")}->${pruned.join(",")}`;
+    if (sig === this.pruneSig) return;
+    this.pruneSig = sig;
+    cx.timer.after(0, () => setShared(KEY_HIDDEN_AGENTS, pruned));
+  }
+
   // The close button: shown while the pointer is on the card. It closes the pane of the agent, as the
   // X of a terminal card does (this ends the agent's terminal).
   close(t, a) {
@@ -597,6 +657,42 @@ export default class AgentCards extends View {
         if (!a.demo && a.pane) run("pane.close", { pane: a.pane });
       })
       .child(svg("mods/workspace-chrome/x.svg").size(13));
+  }
+
+  hideButton(t, a) {
+    return div()
+      .id(`hide-${a.address}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .text_color(t.dim)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("Hide agent")
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.hideAgent(a.address);
+        cx.notify();
+      })
+      .child(svg("mods/agent-cards/eye-off.svg").size(13));
+  }
+
+  restoreButton(t, a) {
+    return div()
+      .id(`restore-${a.address}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .text_color(t.accent)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.accent + "22").text_color(t.foreground))
+      .tooltip("Restore agent")
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.restoreAgent(a.address);
+        cx.notify();
+      })
+      .child(svg("mods/agent-cards/eye.svg").size(13));
   }
 
   // Open non-agent terminal panes across all spaces, enriched with space/tab metadata.
@@ -748,7 +844,7 @@ export default class AgentCards extends View {
         .when(Boolean(item.machine), (el) => el.child(this.machineChip(t, item.machine, `term-${item.pane}`))));
   }
 
-  tabButton(t, id, label, count, collapsed) {
+  tabButton(t, id, label, count, collapsed, { alert = false, tooltip = "" } = {}) {
     const active = this.view === id && !collapsed;
     return h_flex()
       .id(`ac-tab-${id}`)
@@ -759,6 +855,7 @@ export default class AgentCards extends View {
       .rounded(6)
       .items_center()
       .cursor_pointer()
+      .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
       .when(active, (el) => el.bg(t.surface).border(1).border_color(t.border))
       .when(!active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => {
@@ -766,7 +863,8 @@ export default class AgentCards extends View {
         if (this.view !== id) { this.view = id; cx.notify(); }
       })
       .child(div().text_size(11.5).font_medium().text_color(active ? t.foreground : t.dim).child(label))
-      .when(count > 0, (el) => el.child(div().text_size(10.5).text_color(active ? t.muted : t.dim).child(String(count))));
+      .when(count > 0, (el) => el.child(div().text_size(10.5).text_color(active ? t.muted : t.dim).child(String(count))))
+      .when(alert, (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.blocked)));
   }
 
   collapseButton(t, collapsed) {
@@ -831,7 +929,7 @@ export default class AgentCards extends View {
       .when(open, (el) => el.children(subs.map(row)));
   }
 
-  card(t, a, info, now, subs = []) {
+  card(t, a, info, now, subs = [], isHidden = false) {
     const since = this.changed[a.address]?.at;
     const machine = machineOf(a);
     const border = a.status === "blocked" ? t.blocked + "99" : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
@@ -858,12 +956,14 @@ export default class AgentCards extends View {
           .child(h_flex().gap(6).items_center()
             .when(Boolean(icon(a.program, 14, t.foreground)), (el) => el.child(icon(a.program, 14, t.foreground)))
             .child(div().flex_1().min_w(0).truncate().font_medium().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
-            .when(Boolean(since) && !hovered, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
+            .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
             .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
             .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
             .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
+            .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
             .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
-            .when(hovered || a.pinned, (el) => el.child(this.pin(t, a))))
+            .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
+            .when(isHidden, (el) => el.child(this.restoreButton(t, a))))
           .when(Boolean(info.detail), (el) => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(info.detail)))
           .child(h_flex().gap(6).items_center()
             .child(this.pill(t, a.status))
@@ -922,13 +1022,20 @@ export default class AgentCards extends View {
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
+    const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
+    this.syncHiddenAgents(cx, allAgents, offlineSet);
+    const hiddenSet = this.demo ? this.demoHidden : hiddenAgentSet();
+    const allActiveCards = allCards.filter((c) => !hiddenSet.has(c.a.address));
+    const allHiddenCards = allCards.filter((c) => hiddenSet.has(c.a.address));
+
     const avail = this.availableMachines(allCards, allTerms);
     this.lastAvail = avail;
     const selected = activeMachineFilter(avail);
     const matches = (m) => !selected || selected.has(machineKey(m));
-    const cards = selected ? allCards.filter((c) => matches(machineOf(c.a))) : allCards;
+    const cards = selected ? allActiveCards.filter((c) => matches(machineOf(c.a))) : allActiveCards;
+    const hiddenCards = selected ? allHiddenCards.filter((c) => matches(machineOf(c.a))) : allHiddenCards;
     const terms = selected ? allTerms.filter((item) => matches(item.machine)) : allTerms;
-    const visibleAgents = selected ? allAgents.filter((a) => matches(machineOf(a))) : allAgents;
+    const visibleAgents = cards.map((c) => c.a);
     setAgentOrder(visibleAgents.map((a) => a.address));
 
     if (narrow()) {
@@ -938,14 +1045,19 @@ export default class AgentCards extends View {
 
     const busy = cards.filter((c) => c.a.status !== "idle").length;
     const showTerms = this.view === "terminals";
+    const showHidden = this.view === "hidden";
+    const showAgents = !showTerms && !showHidden;
+    const hiddenBlocked = allHiddenCards.filter((c) => c.a.status === "blocked").length;
     const counts = new Map();
-    for (const item of showTerms ? allTerms : allCards) {
+    const countSource = showTerms ? allTerms : showHidden ? allHiddenCards : allActiveCards;
+    for (const item of countSource) {
       const k = machineKey(showTerms ? item.machine : machineOf(item.a));
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
-    const blockedByMachine = new Set(allCards.filter((c) => c.a.status === "blocked").map((c) => machineKey(machineOf(c.a))));
-    const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
-    const draw = (c) => this.card(t, c.a, c.info, now, c.subs);
+    const alertSource = showHidden ? allHiddenCards : allActiveCards;
+    const blockedByMachine = new Set(alertSource.filter((c) => c.a.status === "blocked").map((c) => machineKey(machineOf(c.a))));
+    const draw = (c) => this.card(t, c.a, c.info, now, c.subs, false);
+    const drawHidden = (c) => this.card(t, c.a, c.info, now, c.subs, true);
     // "Needs you first": the blocked cards at the top, a space that grows, a line,
     // and the other cards at the bottom of the panel.
     const body = !first ? cards.map(draw) : (() => {
@@ -984,6 +1096,56 @@ export default class AgentCards extends View {
       })
       .child("Show all machines");
 
+    const showHiddenButton = h_flex()
+      .id("ac-open-hidden")
+      .flex_none()
+      .self_start()
+      .h(24)
+      .px(8)
+      .gap(5)
+      .rounded(6)
+      .items_center()
+      .bg(t.surface)
+      .border(1)
+      .border_color(t.border)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .text_size(11.5)
+      .text_color(t.foreground)
+      .on_click((_e, cx) => {
+        this.view = "hidden";
+        cx.notify();
+      })
+      .child(svg("mods/agent-cards/eye.svg").size(12).flex_none().text_color(t.accent))
+      .child("Show hidden");
+
+    const restoreAllButton = h_flex()
+      .id("ac-restore-all")
+      .flex_none()
+      .h(24)
+      .px(8)
+      .gap(5)
+      .rounded(6)
+      .items_center()
+      .bg(t.surface)
+      .border(1)
+      .border_color(t.border)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .text_size(11.5)
+      .text_color(t.foreground)
+      .tooltip("Restore all visible hidden agents")
+      .on_click((_e, cx) => {
+        this.restoreAgents(hiddenCards.map((c) => c.a.address));
+        cx.notify();
+      })
+      .child(svg("mods/agent-cards/eye.svg").size(12).flex_none().text_color(t.accent))
+      .child("Restore all");
+
+    const hiddenTabTip = hiddenBlocked > 0
+      ? `Hidden agents · ${hiddenBlocked} need you`
+      : "Temporarily hidden agents";
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -991,23 +1153,40 @@ export default class AgentCards extends View {
       .border_t(1)
       .border_color(t.border)
       .text_size(13)
+      .on_size_change((size, cx) => {
+        const w = Math.round(size.width);
+        if (w !== this.panelW) { this.panelW = w; cx.notify(); }
+      })
       .child(h_flex().px(8).h(collapsed ? 37 : 41).pt(collapsed ? 0 : 10).pb(collapsed ? 0 : 5).flex_none().items_center().justify_between().gap(4)
-        .child(h_flex().gap(2).items_center()
+        .child(h_flex().gap(2).items_center().min_w(0)
           .child(this.collapseButton(t, collapsed))
           .child(this.tabButton(t, "agents", "Agents", cards.length, collapsed))
-          .child(this.tabButton(t, "terminals", "Terminals", terms.length, collapsed)))
-        .child(h_flex().gap(4).items_center()
+          .child(this.tabButton(t, "terminals", "Terminals", terms.length, collapsed))
+          .child(this.tabButton(t, "hidden", "Hidden", hiddenCards.length, collapsed, { alert: hiddenBlocked > 0, tooltip: hiddenTabTip })))
+        .child(h_flex().flex_none().gap(4).items_center()
           .when(this.demo, (el) => el.child(div().text_size(11).text_color(t.accent).child("Demo")))
-          .when(!this.demo && !showTerms && busy > 0 && !collapsed, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${busy} active`)))
-          .when(!showTerms && !collapsed, (el) => el.child(this.needsYouButton(t, first)))))
+          .when(!this.demo && showAgents && busy > 0 && !collapsed && (this.panelW === null || this.panelW >= 320),
+            (el) => el.child(div().text_size(11).text_color(t.dim).child(`${busy} active`)))
+          .when(showAgents && !collapsed, (el) => el.child(this.needsYouButton(t, first)))))
       .when(!collapsed && avail.length > 1, (el) => el.child(this.machineFilterBar(t, avail, selected, counts, blockedByMachine, offlineSet)))
-      .when(!collapsed && !showTerms && allCards.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
+      .when(!collapsed && showAgents && allCards.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
         .child("No agents yet. Agents show up here when they report their status.")))
-      .when(!collapsed && !showTerms && allCards.length > 0 && cards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
+      .when(!collapsed && showAgents && allCards.length > 0 && allActiveCards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
+        .child(div().text_size(12).text_color(t.dim).child("All agents are hidden."))
+        .child(showHiddenButton)))
+      .when(!collapsed && showAgents && allActiveCards.length > 0 && cards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
         .child(div().text_size(12).text_color(t.dim).child("No agents on the selected machines."))
         .child(resetButton("ac-mf-reset"))))
-      .when(!collapsed && !showTerms && cards.length > 0, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+      .when(!collapsed && showAgents && cards.length > 0, (el) => el.child(v_flex().id("ac-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
         .children(body)))
+      .when(!collapsed && showHidden && allHiddenCards.length === 0, (el) => el.child(div().px(16).py(6).text_size(12).text_color(t.dim)
+        .child("No hidden agents. Hover an agent card and click the eye icon to hide it.")))
+      .when(!collapsed && showHidden && allHiddenCards.length > 0 && hiddenCards.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
+        .child(div().text_size(12).text_color(t.dim).child("No hidden agents on the selected machines."))
+        .child(resetButton("ac-hidden-mf-reset"))))
+      .when(!collapsed && showHidden && hiddenCards.length > 0, (el) => el.child(v_flex().id("ac-hidden-list").flex_1().min_h(0).px(10).pb(10).gap(8).overflow_y_scrollbar()
+        .when(hiddenCards.length >= 2, (list) => list.child(h_flex().justify_end().child(restoreAllButton)))
+        .children(hiddenCards.map(drawHidden))))
       .when(!collapsed && showTerms && allTerms.length === 0, (el) => el.child(div().px(16).text_size(12).text_color(t.dim)
         .child("No open terminals.")))
       .when(!collapsed && showTerms && allTerms.length > 0 && terms.length === 0, (el) => el.child(v_flex().px(16).py(6).gap(6)
