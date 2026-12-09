@@ -27,8 +27,9 @@ import * as fs from "fs/promises";
 // The side panel has a title row too (props.part "panel-head"): the name of the shown panel and a button that opens
 // it in a dialog. The bar adds this block to its layout by itself (see ensureHead).
 // This mod has more parts: props.part "panel-title" (the title row of a panel dialog), props.part "group-menu"
-// (the menu of a group button, a popup), props.part "gear-menu" (the menu of the gear button, a popup) and
-// props.part "buttons-menu" (the editor of the order and the visibility of the panel buttons, a popup).
+// (the menu of a group button, a popup), props.part "gear-menu" (the menu of the gear button, a popup),
+// props.part "buttons-menu" (the editor of the order and the visibility of the panel buttons, a popup), and
+// props.part "tab-menu" (the right-click menu of a tab pill, a popup).
 
 const LABELS_WIDE = 1280; // the same as in mods/kanban: from this bar width the buttons show their names
 const BAR_RIGHT = 10; // padding after the window buttons, the same as in mods/kanban
@@ -177,7 +178,7 @@ const STR = {
     dynamicTip: "{name} (open — click to close, right-click to pin)",
     toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", closeDialog: "Close",
     gearButtons: "Bar buttons", buttonsTitle: "Bar buttons (top of the list = left)", moveUp: "Move up", moveDown: "Move down",
-    resetButtons: "Reset" },
+    resetButtons: "Reset", tabRename: "Rename", tabClose: "Close" },
   pt: { gearTip: "Configurações", gearTitle: "Configurações", gearHerdr: "Configurações do Herdr", gearMods: "PowerMods", gearDensity: "Densidade",
     newTab: "Nova aba", panelTip: "Mostrar ou ocultar {name}", switchTip: "Trocar para o layout {name}", layoutHere: "Layout atual: {name}",
     density_auto: "Auto", density_compact: "Compacta", density_normal: "Normal",
@@ -195,7 +196,8 @@ const STR = {
     dynamicTip: "{name} (aberto — clique para fechar, clique direito para fixar)",
     toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", closeDialog: "Fechar",
     gearButtons: "Botões da barra", buttonsTitle: "Botões da barra (topo da lista = esquerda)", moveUp: "Mover para cima",
-    moveDown: "Mover para baixo", resetButtons: "Restaurar" },
+    moveDown: "Mover para baixo", resetButtons: "Restaurar",
+    tabRename: "Renomear", tabClose: "Fechar" },
 };
 
 // A translucent version of a theme color. Non-hex colors pass through. (The same as in mods/kanban/ui.js.)
@@ -383,7 +385,7 @@ export default class Tabs extends View {
     // Read props once: props() in a later callback can answer for another copy.
     const p = (given && Object.keys(given).length ? given : props()) || {};
     this.props = p;
-    this.part = ["panel-title", "git-tabs", "panel-head", "group-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(p.part) ? p.part : "bar";
+    this.part = ["panel-title", "git-tabs", "panel-head", "group-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu", "tab-menu"].includes(p.part) ? p.part : "bar";
     if (this.part === "panel-head") {
       // The names and the icons of the panels, from dock/panels.json. A save of the file shows at once.
       this.info = new Map(BUILTIN.map(b => [b.id, b]));
@@ -423,6 +425,14 @@ export default class Tabs extends View {
     this.version = 0;
     this.lastTry = null;
     this.groups = new Map(); // group id -> its entries, from the last render: the menu of a group button lists them
+    this.hasNamer = false;
+    const checkNamer = (cx) => cx.spawn(async (cx) => {
+      let has = false;
+      try { has = Boolean(await readTextFile(`${appHome()}/mods/tab-namer/mod.json`)); } catch {}
+      if (has !== this.hasNamer) { this.hasNamer = has; cx.notify(); }
+    });
+    checkNamer(cx);
+    cx.timer.every(60000, (cx) => { if (window()?.visible !== false) checkNamer(cx); });
     const dir = `${appHome()}/dock`;
     cx.spawn(async (cx) => {
       try { await fs.mkdir(dir, { recursive: true }); } catch {}
@@ -869,6 +879,42 @@ export default class Tabs extends View {
     return v_flex().id("pin-menu-root").w_full().p(MENU_PAD).child(row);
   }
 
+  useNamer() {
+    return this.hasNamer && !offMods().has("tab-namer");
+  }
+
+  renameTab(tabId) {
+    if (this.useNamer()) openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: tabId } });
+    else run("tab.rename", { id: tabId });
+  }
+
+  openTabMenu(tabId, spaceId) {
+    openOverlay({
+      mod: "tabs-dock", kind: "popup", width: 170, height: MENU_PAD * 2 + MENU_ROW * 3,
+      props: { part: "tab-menu", lang: this.lang, tabId, spaceId, useNamer: this.useNamer() },
+    });
+  }
+
+  tabMenu(t) {
+    const { tabId, spaceId, useNamer } = this.props;
+    const go = (fn) => (_e, cx) => {
+      cx.stop_propagation();
+      if (this.overlay) closeOverlay(this.overlay);
+      fn();
+    };
+    const row = (id, label, fn) => h_flex().id(id).w_full().h(MENU_ROW).px(10).flex_none().items_center().rounded(6)
+      .cursor_pointer().text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+      .on_click(go(fn))
+      .child(div().flex_1().min_w(0).truncate().child(label));
+    return v_flex().id("tab-menu-root").w_full().p(MENU_PAD)
+      .child(row("tab-menu-rename", this.s("tabRename"), () => {
+        if (useNamer && !offMods().has("tab-namer")) openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: tabId } });
+        else run("tab.rename", { id: tabId });
+      }))
+      .child(row("tab-menu-new", this.s("newTab"), () => run("tab.new", { space: spaceId })))
+      .child(row("tab-menu-close", this.s("tabClose"), () => run("tab.close", { id: tabId })));
+  }
+
   // Opens the editor of the bar panels: Pinned in bar (reorder + unpin) and In Apps menu (pin).
   openButtons() {
     const items = this.buttonItems ?? [];
@@ -1172,6 +1218,7 @@ export default class Tabs extends View {
     if (this.part === "buttons-menu") return this.buttonsMenu(t);
     if (this.part === "apps-menu") return this.appsMenu(t);
     if (this.part === "pin-menu") return this.pinMenu(t);
+    if (this.part === "tab-menu") return this.tabMenu(t);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
@@ -1195,13 +1242,18 @@ export default class Tabs extends View {
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(activeItem); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressGen = (this.pressGen ?? 0) + 1; this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          this.pressGen = (this.pressGen ?? 0) + 1;
+          if (e.click_count === 2) { this.pressed = null; this.renameTab(c.id); return; }
+          this.pressed = i;
+        })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openTabMenu(c.id, space.id); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))

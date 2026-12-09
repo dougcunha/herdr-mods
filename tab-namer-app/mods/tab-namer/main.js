@@ -1,11 +1,10 @@
-// Tab Namer: a dialog that renames the tab of an agent. F2 (mod.open:tab-namer)
-// opens it for the focused tab; the pencil of the kanban and agent-cards cards
-// opens it with props { tab, terminal }.
+// Tab Namer: a dialog that renames any tab (local or remote). F2
+// (mod.open:tab-namer), double-clicking or right-clicking a tab in tabs-dock,
+// and the pencil of the kanban and agent-cards cards open it.
 //
-// The "Generate with AI" button reads the agent's session (it needs the
-// resume.session label of the agent-resume mod) and asks a small model for a
-// short name. Without a session, the dialog has only the text field, like
-// Herdr's own F2.
+// The "Generate with AI" button reads the local Claude/Codex session (when
+// agent-resume recorded resume.session) or falls back to the terminal screen
+// via `hc read` for remote tabs, other agents, and terminals without a session.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -29,7 +28,7 @@ const TEXT = {
     noTab: "No tab to rename.",
     cancel: "Cancel",
     save: "Save",
-    aiTip: "Reads the agent's session and asks a small model for a name.",
+    aiTip: "Reads the session or terminal screen and asks a small model for a name.",
   },
   pt: {
     title: "Renomear tab",
@@ -40,7 +39,7 @@ const TEXT = {
     noTab: "Não há tab para renomear.",
     cancel: "Cancelar",
     save: "Salvar",
-    aiTip: "Lê a sessão do agente e pede um nome a um modelo pequeno.",
+    aiTip: "Lê a sessão ou a tela do terminal e pede um nome a um modelo pequeno.",
   },
 };
 
@@ -78,9 +77,9 @@ export default class TabNamer extends View {
     });
   }
 
-  /** The AI needs a session of this machine. */
+  /** The AI needs a live terminal in the tab (local or remote). */
   canGenerate() {
-    return Boolean(this.t?.session && this.t?.terminal);
+    return Boolean(this.t?.terminal);
   }
 
   close() {
