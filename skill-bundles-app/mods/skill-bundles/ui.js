@@ -77,7 +77,7 @@ export function checkBox(t, on) {
     .text_size(11).text_color(t.accent_foreground).child(on ? "✓" : "");
 }
 
-export function field(t, state, icon, onEnter = null) {
+export function field(t, state, icon, onEnter = null, onEscape = null) {
   return h_flex().flex_1().min_w(0).h(26).px(8).gap(6).items_center().rounded(6).bg(t.background).border_1().border_color(t.input)
     .on_mouse_down("left", stop)
     .child(svg(ICON(icon)).size(13).flex_none().text_color(t.dim))
@@ -86,6 +86,7 @@ export function field(t, state, icon, onEnter = null) {
         if (e.key === "enter" && onEnter) { onEnter(cx); cx.stop_propagation(); return; }
         if (e.key !== "escape") return;
         if (state.value()) { state.set_value(""); cx.stop_propagation(); cx.notify(); }
+        else if (onEscape) { onEscape(cx); cx.stop_propagation(); }
         else { const id = dialogId(); if (id) closeOverlay(id); else state.blur(); cx.stop_propagation(); }
       }));
 }

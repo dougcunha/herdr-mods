@@ -54,6 +54,7 @@ const KEY = {
   offerNow: "skill-bundles.offerNow", // the last offer: { root, machine, name, link, remove, at }
   // The clones of the repositories that are not the Catalog: { "<machine>|<repo in lower case>": { at, dir, behind, error } }
   sources: "skill-bundles.sources",
+  listWidth: "skill-bundles.listWidth",
 };
 const DEFAULT_MINUTES = 15;
 const CHECK_MS = 60 * 1000; // the timer: read the project again, and fetch when due
@@ -113,11 +114,13 @@ export default class SkillBundles extends View {
     this.proj = { state: "loading" }; // see loadProject
 
     // Navigation & responsive master-detail layout
-    this.panelW = 960;
+    this.panelW = 1160;
+    this.splitId = `sb-split-${Math.random().toString(36).slice(2)}`;
     this.tab = "project"; // "project" | "catalog"
     this.userChoseTab = false;
     this.subMode = null; // null | "bundles" | "manageBundles"
     this.channelOpen = false;
+    this.bundleFilterOpen = null; // null | "project" | "catalog"
     this.showOtherBranches = false;
     this.fetchingChannels = false;
 
@@ -166,6 +169,8 @@ export default class SkillBundles extends View {
       this.bundleDesc = InputState.new({ placeholder: this.str.newBundleDesc });
       this.branchQuery = InputState.new({ placeholder: this.str.searchBranches });
       this.branchQuery.on("change", (_e, cx) => cx.notify());
+      this.bundleQuery = InputState.new({ placeholder: this.str.searchBundles });
+      this.bundleQuery.on("change", (_e, cx) => cx.notify());
       cx.spawn(async (cx) => {
         try { this.agents = (await knownAgents()).filter((a) => a.installed && a.run?.length); } catch {}
         cx.notify();
@@ -206,6 +211,18 @@ export default class SkillBundles extends View {
 
   get str() {
     return STR[this.lang];
+  }
+
+  listWidth() {
+    const w = Number(shared(KEY.listWidth));
+    if (Number.isFinite(w) && w >= 340) return Math.min(720, Math.round(w));
+    return Math.round(Math.max(380, Math.min(540, this.panelW * 0.44)));
+  }
+
+  saveListWidth(px) {
+    if (!Number.isFinite(px) || px < 340) return;
+    const next = Math.min(720, Math.round(px));
+    if (next !== shared(KEY.listWidth)) setShared(KEY.listWidth, next);
   }
 
   /** True when the mod can make links: a project on this computer. Bundles also need the Catalog. */
@@ -393,7 +410,7 @@ export default class SkillBundles extends View {
   async loadCatalog(cx, force) {
     const on = location().machine ?? null;
     // Another machine: the Catalog that a project of the old machine named does not apply there.
-    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; this.channelOpen = false; this.showOtherBranches = false; this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null }; }
+    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; this.channelOpen = false; this.bundleFilterOpen = null; this.showOtherBranches = false; this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null }; }
     this.on = on;
     this.place = null;
     // The refresh button reads the settings of the other machine again.
@@ -405,8 +422,8 @@ export default class SkillBundles extends View {
     const def = C.repoSlug(setting(KEY.catalog));
     this.defaultSlug = def;
     const slug = this.want ?? def;
-    if (!slug) { this.cat = { state: "unset" }; this.channelOpen = false; return; }
-    if (!sameSlug(this.cat.slug, slug)) { this.cat = { state: "loading" }; this.channelOpen = false; this.showOtherBranches = false; }
+    if (!slug) { this.cat = { state: "unset" }; this.channelOpen = false; this.bundleFilterOpen = null; return; }
+    if (!sameSlug(this.cat.slug, slug)) { this.cat = { state: "loading" }; this.channelOpen = false; this.bundleFilterOpen = null; this.showOtherBranches = false; }
     // The person's own clone: the row of the table for this Catalog, else the old setting (the default Catalog only).
     const isDefault = sameSlug(slug, def);
     const table = on ? there[KEY.clones] : shared(KEY.clones);
@@ -1268,7 +1285,7 @@ export default class SkillBundles extends View {
   // ---- views & navigation -----------------------------------------------------------------
 
   openDialog() {
-    openOverlay({ mod: MOD, kind: "dialog", width: 960, height: 720, props: { part: "dialog", lang: this.lang } });
+    openOverlay({ mod: MOD, kind: "dialog", width: 0.82, height: 0.85, props: { part: "dialog", lang: this.lang } });
   }
 
   openSettings() {
@@ -1280,6 +1297,8 @@ export default class SkillBundles extends View {
     this.tab = tab;
     this.userChoseTab = true;
     this.subMode = null;
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
     this.error = null;
     if (tab === "catalog") {
       cx.spawn(async (cx) => { await this.loadCatalogIndex(cx, false); cx.notify(); });
@@ -1289,6 +1308,8 @@ export default class SkillBundles extends View {
 
   setSubMode(sub, cx) {
     this.subMode = sub;
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
     this.error = null;
     if (sub === "bundles") {
       this.pick = new Set((this.proj.manifest?.bundles ?? ["core"]).filter((b) => b === "core" || this.cat.catalog?.bundles.has(b)));
@@ -1313,6 +1334,8 @@ export default class SkillBundles extends View {
   }
 
   clearFilters(which, cx) {
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
     if (which === "project") {
       this.projQuery?.set_value?.("");
       this.pf = { state: "all", bundle: "all", attrs: new Set(), sort: "grouped" };
@@ -1377,6 +1400,8 @@ export default class SkillBundles extends View {
       part: this.part,
       wide: this.panelW >= 760,
       panelW: this.panelW,
+      splitId: this.splitId,
+      listWidth: this.listWidth(),
       cat: this.cat,
       proj: p,
       job: this.job(),
@@ -1427,6 +1452,9 @@ export default class SkillBundles extends View {
       curatingSkill: this.curatingSkill,
       curPick: this.curPick,
       channelOpen: this.channelOpen,
+      bundleFilterOpen: this.bundleFilterOpen,
+      bundleQuery: this.bundleQuery,
+      bundleQueryText: String(this.bundleQuery?.value?.() ?? "").trim(),
       showOtherBranches: this.showOtherBranches,
       fetchingChannels: this.fetchingChannels,
       canOpenGit: !gitClientOff(),
@@ -1434,6 +1462,7 @@ export default class SkillBundles extends View {
       branchQueryText: String(this.branchQuery?.value?.() ?? "").trim(),
       a: {
         resize: (w, cx) => { if (Math.abs(this.panelW - w) > 4) { this.panelW = w; cx.notify(); } },
+        saveListWidth: (px) => this.saveListWidth(px),
         reload: (cx) => this.reload(cx, true),
         settings: () => this.openSettings(),
         tab: (t, cx) => this.setTab(t, cx),
@@ -1460,12 +1489,23 @@ export default class SkillBundles extends View {
         cloneRepo: (cx) => this.cloneAndSelectRepo(cx),
         updateSource: (repo, cx) => this.updateSource(cx, repo),
         pfState: (v, cx) => { this.pf.state = v; cx.notify(); },
-        pfBundle: (v, cx) => { this.pf.bundle = v; cx.notify(); },
+        pfBundle: (v, cx) => { this.pf.bundle = v; this.bundleFilterOpen = null; this.bundleQuery?.set_value?.(""); cx.notify(); },
         pfAttr: (v, cx) => this.toggleAttr(this.pf, v, cx),
         pfSort: (v, cx) => { this.pf.sort = v; cx.notify(); },
         cfSource: (v, cx) => { this.cf.source = v; cx.notify(); },
         cfProj: (v, cx) => { this.cf.proj = v; cx.notify(); },
-        cfBundle: (v, cx) => { this.cf.bundle = v; cx.notify(); },
+        cfBundle: (v, cx) => { this.cf.bundle = v; this.bundleFilterOpen = null; this.bundleQuery?.set_value?.(""); cx.notify(); },
+        toggleBundleFilter: (which, cx) => {
+          this.bundleFilterOpen = this.bundleFilterOpen === which ? null : which;
+          this.bundleQuery?.set_value?.("");
+          cx.notify();
+        },
+        closeBundleFilter: (cx) => {
+          if (!this.bundleFilterOpen) return;
+          this.bundleFilterOpen = null;
+          this.bundleQuery?.set_value?.("");
+          cx.notify();
+        },
         cfAttr: (v, cx) => this.toggleAttr(this.cf, v, cx),
         cfSort: (v, cx) => { this.cf.sort = v; cx.notify(); },
         clearFilters: (w, cx) => this.clearFilters(w, cx),
