@@ -14,7 +14,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, InputState, Input } from "gpui-base";
-import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, playSound } from "herdr";
+import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, playSound, openOverlay } from "herdr";
 import { toggle, segmented, stepper, textButton, kbd } from "./ui.js";
 import { boundKeys, actionOf, prettyKeys, chordOf, bindKey } from "./keys.js";
 import { readField, writeField, sameFolder, normFolder } from "./fields.js";
@@ -956,7 +956,10 @@ export default class ModsUpdate extends View {
       }
       case "action":
         return textButton(t, id, f.button ?? "Open", () => {
-          try { run(f.command, f.args ?? {}); } catch (e) { notify({ title: "The command failed", body: errorText(e), level: "error" }); }
+          try {
+            if (f.overlay) openOverlay({ kind: "dialog", ...f.overlay });
+            else run(f.command, f.args ?? {});
+          } catch (e) { notify({ title: "The command failed", body: errorText(e), level: "error" }); }
         });
       default:
         return div();

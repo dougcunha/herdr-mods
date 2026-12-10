@@ -22,7 +22,7 @@ const stopPress = (e) => e.on_mouse_down("left", (_ev, cx) => cx.stop_propagatio
 export class ActionsConfigDialog extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.mod = p.mod ?? "issues";
+    this.mod = p.from === "hub" ? null : p.mod ?? "issues"; // the list that gets the keyboard back
     this.space = spaces().find((s) => s.id === p.space) ?? spaces().find((s) => s.active) ?? null;
     this.tab = ["actions", "sequences", "defaults"].includes(p.tab) ? p.tab : "actions";
     this.loading = true;

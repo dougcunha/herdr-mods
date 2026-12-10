@@ -12,6 +12,8 @@
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field
 //   key         action: the keys.json action ("mod.open:mods-hub")
 //   action      command, args?, button: the text of the button
+//               overlay?: openOverlay options ({ mod, width, height, props }). The button then opens that
+//               dialog and does not run the command: a command of a mod fails when no copy of it is on screen.
 
 import { shared, setShared } from "herdr";
 

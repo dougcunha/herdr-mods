@@ -98,17 +98,19 @@
       "id": "components",
       "type": "action",
       "command": "issues.components",
+      "overlay": { "mod": "issues", "width": 560, "height": 600, "props": { "dialog": "components", "from": "hub" } },
       "label": "Repository components",
       "button": "Edit…",
-      "hint": "The Jira components of the repository of the shown space. The Repo chip of the Jira list shows only the issues of these components. Saved in the components line of .herdr/jira.toml. Needs the Issues panel on screen."
+      "hint": "The Jira components of the repository of the shown space. The Repo chip of the Jira list shows only the issues of these components. Saved in the components line of .herdr/jira.toml."
     },
     {
       "id": "actions",
       "type": "action",
       "command": "issues.actions",
+      "overlay": { "mod": "issues", "width": 720, "height": 660, "props": { "dialog": "actions-config", "tab": "actions", "from": "hub" } },
       "label": "Issue actions",
       "button": "Edit…",
-      "hint": "Custom background or interactive agent skills (for example filling Refinement or Release Notes) with Jira field and skill guards. Needs the Issues panel on screen."
+      "hint": "Custom background or interactive agent skills (for example filling Refinement or Release Notes) with Jira field and skill guards."
     },
     {
       "id": "key",

@@ -874,7 +874,8 @@ export default class SpaceIssues extends View {
   // Herdr calls this when the copy goes (only on this root view, never on the dialogs made with
   // cx.new). A page dialog or a Link space / Start agent / Prompts dialog (closed with Esc, × or a
   // click beside it) hands the keyboard back to the list, else keys would go to a terminal.
-  async close() { if (this.only || this.dialog) run("issues.focus"); }
+  // A dialog that PowerMods opened has no list to go back to ("issues.focus" would fail).
+  async close() { if ((this.only || this.dialog) && props()?.from !== "hub") run("issues.focus"); }
 
   // Goes to an agent's space; a page dialog closes first, so it doesn't cover that space.
   go(id) {
