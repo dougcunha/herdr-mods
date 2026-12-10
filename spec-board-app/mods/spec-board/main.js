@@ -41,6 +41,7 @@ const STR = {
     onMachine: "{repo} · on {machine}",
     noTasks: "No SDD specs here. A spec is a folder tasks/prd-<name>/ of the repository.",
     noMatch: "No spec matches.", loading: "Reading specs…", demo: "Example specs",
+    slowRead: "No answer after {n} s. Click Refresh to try again.",
     sortGroup: "Urgency, grouped", sortUrgency: "Urgency", sortName: "Name",
     st_waiting: "Needs you", st_blocked: "Blocked", st_active: "Active", st_paused: "Paused",
     st_new: "Not started", st_done: "Done", st_invalid: "Bad checkpoint",
@@ -82,6 +83,7 @@ const STR = {
     onMachine: "{repo} · em {machine}",
     noTasks: "Não há specs SDD aqui. Uma spec é uma pasta tasks/prd-<nome>/ do repositório.",
     noMatch: "Nenhuma spec corresponde.", loading: "Lendo as specs…", demo: "Specs de exemplo",
+    slowRead: "Sem resposta depois de {n} s. Clique em Atualizar para tentar de novo.",
     sortGroup: "Urgência, em grupos", sortUrgency: "Urgência", sortName: "Nome",
     st_waiting: "Aguardando você", st_blocked: "Bloqueado", st_active: "Ativo", st_paused: "Pausado",
     st_new: "Não iniciado", st_done: "Concluído", st_invalid: "Checkpoint inválido",
@@ -143,6 +145,8 @@ function location() {
 
 /** How often the board reads a space on another machine again: watchFolder works only here. */
 const REMOTE_POLL_MS = 15000;
+/** The longest time that one read of the specs may take. */
+const READ_LIMIT_MS = 60000;
 
 export default class SpecBoard extends View {
   init(given, cx) {
@@ -153,6 +157,7 @@ export default class SpecBoard extends View {
     this.specs = [];
     this.loading = false;
     this.again = false;
+    this.reads = 0; // the number of the newest read: an older one is dropped
     this.error = "";
     this.loc = "";
     this.sel = null; // slug (lower case) of the open spec
@@ -231,8 +236,8 @@ export default class SpecBoard extends View {
 
   // ---- data ----------------------------------------------------------------
 
-  /** Rescans when the shown space moves to another folder. */
-  follow(cx) {
+  /** Rescans when the shown space moves to another folder. `drawing`: render() calls it. */
+  follow(cx, drawing = false) {
     const loc = location();
     const key = `${loc.machine ?? ""}|${loc.cwd ?? ""}`;
     if (key === this.loc) return;
@@ -248,7 +253,11 @@ export default class SpecBoard extends View {
     this.doc = null;
     this.edit = null;
     this.sheet = null;
-    this.refresh(cx);
+    // A read of the old folder that still runs is of no use now: do not wait for it.
+    this.reads++;
+    this.loading = false;
+    this.again = false;
+    this.refresh(cx, false, drawing);
   }
 
   /**
@@ -272,32 +281,48 @@ export default class SpecBoard extends View {
     show();
     const cwd = this.cwd;
     const on = this.machine;
+    const read = ++this.reads;
     cx.spawn(async (cx) => {
       try {
-        // Every read and program of the board runs on the machine of the shown space.
-        useMachine(on, on ? await machineInfo(on) : null);
-        const repo = await findRepo(cwd);
-        const { specs, tasksDirs } = await scan(repo);
-        if (cwd !== this.cwd || on !== this.machine) return;
+        // readTextFile has no time limit: without this one, a read that never answers keeps `loading` set.
+        const got = await Promise.race([this.readSpecs(cwd, on, read), cx.sleep(READ_LIMIT_MS).then(() => "slow")]);
+        if (read !== this.reads) return;
+        if (got === "slow") throw new Error(this.s("slowRead", { n: READ_LIMIT_MS / 1000 }));
+        const { repo, specs, tasksDirs, texts } = got;
         this.repo = repo;
         this.specs = specs;
         this.error = "";
         if (on) {
-          // No watch on another machine: a poll reads the files of the cache again.
-          await Promise.all([...this.texts.keys()].filter((k) => this.edit?.path !== k && this.texts.get(k) !== undefined)
-            .map(async (k) => { this.texts.set(k, await readText(k).catch(() => null)); }));
+          for (const [path, text] of texts) if (this.edit?.path !== path) this.texts.set(path, text);
         } else {
           this.forgetChanged(specs);
           this.watch(tasksDirs, cx);
         }
       } catch (e) {
-        this.error = errText(e);
+        if (read === this.reads) this.error = errText(e);
       } finally {
-        this.loading = false;
-        cx.notify();
-        if (this.again) { this.again = false; this.refresh(cx); }
+        // A newer read owns `loading`.
+        if (read === this.reads) {
+          this.loading = false;
+          cx.notify();
+          if (this.again) { this.again = false; this.refresh(cx); }
+        }
       }
     });
+  }
+
+  /** The reads of refresh(), on the machine of the shown space. It does not change the board. */
+  async readSpecs(cwd, on, read) {
+    const info = on ? await machineInfo(on) : null;
+    // A newer read may be for another machine: an old one must not set it back.
+    if (read !== this.reads) return null;
+    useMachine(on, info);
+    const repo = await findRepo(cwd);
+    const { specs, tasksDirs } = await scan(repo);
+    // No watch on another machine: a poll reads the files of the cache again.
+    const cached = on ? [...this.texts.keys()].filter((k) => this.texts.get(k) !== undefined) : [];
+    const texts = await Promise.all(cached.map(async (k) => [k, await readText(k).catch(() => null)]));
+    return { repo, specs, tasksDirs, texts };
   }
 
   /** Drops the texts of files that changed since they were read, and reads the shown one again. */
@@ -1165,7 +1190,7 @@ export default class SpecBoard extends View {
   render(cx) {
     if (kitOff()) return offView();
     this.cx = cx;
-    if (this.followDue && window()?.visible !== false) { this.followDue = false; this.follow(cx); }
+    if (this.followDue && window()?.visible !== false) { this.followDue = false; this.follow(cx, true); }
     if (this.due && window()?.visible !== false) { const { poll } = this.due; this.due = null; this.refresh(cx, poll, true); }
     const t = theme();
     const wide = this.width >= WIDE;
