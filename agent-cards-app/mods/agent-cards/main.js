@@ -1023,7 +1023,7 @@ export default class AgentCards extends View {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
       const title = /^\d+$/.test(tab) ? a.program?.name || tab : tab;
       const name = title || a.space_name || a.address;
-      return { name, detail: a.space_name && a.space_name !== name ? a.space_name : null };
+      return { name, detail: a.space_name || null };
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
