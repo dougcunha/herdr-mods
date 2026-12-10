@@ -5,10 +5,11 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
-  openOverlay, readTextFile, appHome, hc, home, exec, window } from "herdr";
+  openOverlay, readTextFile, appHome, hc, home, exec, window, checking } from "herdr";
 import { stage, STYLES } from "./robot.js";
 // A copy of kanban/waiting.js: it finds the Claude Code agents that wait for background work.
 import { WaitingTracker } from "./waiting.js";
+import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
 import { syncStyleSounds } from "./sounds.js";
 
 // The mods-hub setting "Animation": the style of the scene on each card.
@@ -19,6 +20,14 @@ const animStyle = () => { const v = shared(KEY_STYLE); return STYLES.includes(v)
 // and the other cards go to the bottom of the panel, under a line.
 const KEY_NEEDS_YOU = "agent-cards.needsYouFirst";
 const needsYouFirst = () => shared(KEY_NEEDS_YOU) === true;
+// Context window usage meter settings (read on every render / timer tick for instant hub updates).
+const KEY_CONTEXT = "agent-cards.contextUsage";
+const KEY_CONTEXT_REMOTE = "agent-cards.contextRemote";
+const KEY_CONTEXT_WARN = "agent-cards.contextWarnAt";
+const KEY_CONTEXT_CRIT = "agent-cards.contextCritAt";
+const contextUsageOn = () => shared(KEY_CONTEXT) !== false;
+const contextRemoteOn = () => shared(KEY_CONTEXT_REMOTE) !== false;
+const contextThresholds = () => normalizeThresholds(shared(KEY_CONTEXT_WARN), shared(KEY_CONTEXT_CRIT));
 // Synchronized with kanban: addresses of agents hidden manually by the person.
 const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents";
 const hiddenAgentList = () => {
@@ -235,11 +244,27 @@ export default class AgentCards extends View {
     };
     syncSounds(cx);
     cx.timer.every(1500, (cx) => syncSounds(cx));
-    cx.timer.every(30000, (cx) => { if (window()?.visible !== false) cx.notify(); });
+    cx.timer.every(30000, (cx) => {
+      if (window()?.visible === false) return;
+      if (!checking() && contextUsageOn() && this.hasMissingContextAgent()) this.syncContext(cx, true);
+      cx.notify();
+    });
     // Which Claude Code agents wait for background work.
     this.tracker = new WaitingTracker({ hc, home, exec });
     this.waitSig = null;
     this.waitBusy = false;
+    // Context window usage collector for Claude Code, Codex and Antigravity.
+    this.contextTracker = new ContextTracker({ hc, exec });
+    this.ctxSig = null;
+    this.ctxBusy = false;
+    this.ctxDue = false;
+    if (!checking()) {
+      cx.timer.every(4000, (cx) => {
+        if (!contextUsageOn()) return;
+        if (window()?.visible === false) { this.ctxDue = true; return; }
+        if (this.hasWorkingContextAgent()) this.syncContext(cx, true);
+      });
+    }
     // The jobs run on their own: look again now and then at the agents known to wait, so a
     // limit of time or a lost session cannot keep a card in Waiting for good.
     cx.timer.every(30000, (cx) => {
@@ -308,8 +333,55 @@ export default class AgentCards extends View {
     });
   }
 
+  supportedContextAgents() {
+    const includeRemote = contextRemoteOn();
+    return agents().filter((a) => agentKind(a.app) && (includeRemote || !machineOf(a)));
+  }
+
+  hasWorkingContextAgent() {
+    return this.supportedContextAgents().some((a) => a.status === "working");
+  }
+
+  hasMissingContextAgent() {
+    return this.supportedContextAgents().some((a) => !this.contextTracker.metrics.has(a.address));
+  }
+
+  /** Refreshes context usage metrics off-render when supported agents, turns, or settings change. */
+  syncContext(cx, force = false) {
+    if (checking() || this.demo || !contextUsageOn()) { this.ctxSig = null; return; }
+    const includeRemote = contextRemoteOn();
+    const termMap = new Map(terminals().map((x) => [x.address, x]));
+    const paneMap = new Map(panes().map((p) => [p.pane, p]));
+    const candidates = agents()
+      .filter((a) => agentKind(a.app) && (includeRemote || !machineOf(a)))
+      .map((a) => {
+        const term = termMap.get(a.address);
+        const cwd = term?.cwd ?? paneMap.get(a.pane)?.cwd ?? null;
+        return { address: a.address, app: a.app, status: a.status, turn: term?.turn ?? 0, cwd };
+      });
+    const sig = `${includeRemote ? 1 : 0}|${candidates.map((c) => `${c.address}:${c.status}:${c.turn}:${c.cwd ?? ""}`).join("|")}`;
+    if (sig === this.ctxSig && !force) return;
+    if (this.ctxBusy) { this.ctxSig = null; return; }
+    this.ctxSig = sig;
+    this.ctxBusy = true;
+    cx.spawn(async (cx) => {
+      let changed = false;
+      try { changed = await this.contextTracker.refresh(candidates, { includeRemote }); } catch {}
+      this.ctxBusy = false;
+      if (changed) cx.notify();
+      if (this.ctxSig === null) this.syncContext(cx);
+    });
+  }
+
   demoCards(now) {
     const ago = (m) => now - m * 60000;
+    const demoCtx = [
+      { address: "demo-0", agent: "claude", model: "claude-sonnet-4-6", modelLabel: "claude-sonnet-4-6", usedTokens: 188400, maxTokens: 200000, percentage: 94.2, updatedAt: now },
+      { address: "demo-1", agent: "codex", model: "gpt-6.2-sol", modelLabel: "gpt-6.2-sol", usedTokens: 362900, maxTokens: 475000, percentage: 76.4, updatedAt: now },
+      { address: "demo-2", agent: "agy", model: "gemini-4-neon", modelLabel: "Gemini 4 Neon (High)", usedTokens: 285000, maxTokens: 1000000, percentage: 28.5, updatedAt: now },
+      { address: "demo-3", agent: "claude", model: "claude-opus-5-5", modelLabel: "claude-opus-5-5", usedTokens: 510000, maxTokens: 1000000, percentage: 51.0, updatedAt: now },
+      null,
+    ];
     return [
       ["blocked", "api-server", "Approve: run migrations?", 3],
       ["done", "web-app", "Fix the login redirect", 12],
@@ -319,7 +391,7 @@ export default class AgentCards extends View {
     ].map(([status, space, tab, m], i) => {
       const address = `demo-${i}`;
       const wait = status === WAITING ? { turn: 0, count: 2, items: [{ kind: "agent", description: "review: check the diff" }, { kind: "shell", description: "npm test" }] } : undefined;
-      const a = { address, status, wait, space_name: space, focused: i === 2, program: null, demo: true, pinned: this.demoPins.has(address), machine: i === 0 ? "build-box" : null };
+      const a = { address, status, wait, ctx: demoCtx[i], space_name: space, focused: i === 2, program: null, demo: true, pinned: this.demoPins.has(address), machine: i === 0 ? "build-box" : null };
       this.changed[a.address] = { s: status, at: ago(m) };
       const kid = (n, name, st, depth, last) => ({ t: { address: `${address}-${n}`, name }, status: st, depth, last });
       const subs = i === 2
@@ -499,6 +571,31 @@ export default class AgentCards extends View {
       .child(status === "working"
         ? text.frames(["Working", "Working.", "Working..", "Working..."], 400).child("Working")
         : text.child(LABEL[status] ?? status));
+  }
+
+  /** Compact micro-bar + percentage badge for context window occupancy. */
+  contextBadge(t, ctx, key) {
+    const { warn, crit } = contextThresholds();
+    const sev = severityOf(ctx.percentage, warn, crit);
+    const pct = Math.max(0, Math.min(100, Number(ctx.percentage) || 0));
+    const color = sev === "critical" ? (t.blocked || t.ansi1) : sev === "warning" ? (t.ansi3 || t.working) : t.muted;
+    const barFill = sev === "normal" ? t.dim : color;
+    const barBg = sev === "normal" ? t.border : withAlpha(color, "26");
+    const pillBg = sev === "normal" ? t.hover : withAlpha(color, sev === "critical" ? "1f" : "1a");
+    const fillPx = pct > 0 ? Math.max(2, Math.round((pct / 100) * 24)) : 0;
+    return h_flex()
+      .id(`ac-ctx-${key}`)
+      .flex_none()
+      .h(18)
+      .px(6)
+      .gap(5)
+      .rounded(9)
+      .items_center()
+      .bg(pillBg)
+      .tooltip(formatContextTooltip(ctx))
+      .child(div().w(24).h(4).rounded(2).bg(barBg).overflow_hidden()
+        .when(fillPx > 0, (bar) => bar.child(div().h(4).w(fillPx).rounded(2).bg(barFill))))
+      .child(div().text_size(10.5).font_semibold().text_color(color).child(`${Math.round(pct)}%`));
   }
 
   // A small status mark for a sub-agent row.
@@ -934,6 +1031,8 @@ export default class AgentCards extends View {
   card(t, a, info, now, subs = [], isHidden = false) {
     const since = this.changed[a.address]?.at;
     const machine = machineOf(a);
+    const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
+    const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
     const border = a.status === "blocked" ? t.blocked + "99" : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
     const hovered = this.hovered === a.address;
     return v_flex()
@@ -966,19 +1065,23 @@ export default class AgentCards extends View {
             .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
             .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
             .when(isHidden, (el) => el.child(this.restoreButton(t, a))))
-          .when(Boolean(info.detail), (el) => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(info.detail)))
+          .when(Boolean(info.detail) || Boolean(machine), (el) => el.child(h_flex().gap(6).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(info.detail || ""))
+            .when(Boolean(machine), (row) => row.child(this.machineChip(t, machine, a.address)))))
           .child(h_flex().gap(6).items_center()
             .child(this.pill(t, a.status))
             // A waiting agent tells what it waits for, next to the pill.
             .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
-            // At the right end: the "Working..." animation changes the width of the pill.
-            .when(Boolean(machine), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.machineChip(t, machine, a.address))))))
+            .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address))))))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
   }
 
   // The rail: a number and a status dot for each agent.
   railRow(t, a, i) {
     const color = t[a.status] ?? t.dim;
+    const machine = machineOf(a);
+    const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
+    const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
     return h_flex()
       .id(`rail-${a.address}`)
       .h(26)
@@ -986,9 +1089,10 @@ export default class AgentCards extends View {
       .flex_none()
       .items_center()
       .gap(4)
+      .when(Boolean(ctx), (el) => el.tooltip(`${a.space_name || a.address} · ${Math.round(ctx.percentage)}% context`))
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .when(Boolean(machineOf(a)), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(remoteColor(t))))
+      .when(Boolean(machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(remoteColor(t))))
       .child(div().flex_1().text_right().text_color(t.muted).child(String(i + 1)))
       .child(div().size(8).flex_none().rounded(4).bg(color)
         .when(a.status === "working" || a.status === "blocked", (el) => el.loop("opacity", { from: 0.3, to: 1, period: 900 }))
@@ -1003,6 +1107,9 @@ export default class AgentCards extends View {
     const waitForce = Boolean(this.waitDue && window()?.visible !== false);
     if (waitForce) this.waitDue = false;
     this.syncWaiting(cx, waitForce);
+    const ctxForce = Boolean(this.ctxDue && window()?.visible !== false);
+    if (ctxForce) this.ctxDue = false;
+    this.syncContext(cx, ctxForce);
     const allAgents = this.withWaiting([...agents()]);
     this.track(allAgents, now);
     this.listed = new Map(allAgents.map((a) => [a.address, a.status]));

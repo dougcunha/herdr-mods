@@ -1,6 +1,6 @@
 {
   "app": "agent-cards-app",
-  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with sub-agents, a pin button, a duplicate button, temporary hide/restore via a dedicated Hidden tab synced with kanban, a machine filter for agents and terminals, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
+  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with a real-time context window usage meter for Claude Code, Codex and Antigravity, sub-agents, a pin button, a duplicate button, temporary hide/restore via a dedicated Hidden tab synced with kanban, a machine filter for agents and terminals, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-cards-app",
   "settings": [
     {
@@ -42,6 +42,46 @@
       "default": true,
       "label": "Waiting status",
       "hint": "Show the Claude Code agents that wait for their background subagents or commands as Waiting. The same switch as the Waiting column of kanban."
+    },
+    {
+      "id": "contextUsage",
+      "type": "bool",
+      "key": "agent-cards.contextUsage",
+      "default": true,
+      "label": "Context usage",
+      "hint": "Show a compact context window meter on each Claude Code, Codex and Antigravity card. Off: no session logs are read and no meter is shown."
+    },
+    {
+      "id": "contextRemote",
+      "type": "bool",
+      "key": "agent-cards.contextRemote",
+      "default": true,
+      "label": "Remote context usage",
+      "hint": "Read and show context usage for agents running on remote machines. Off: remote sessions are skipped and show no meter."
+    },
+    {
+      "id": "contextWarnAt",
+      "type": "number",
+      "key": "agent-cards.contextWarnAt",
+      "default": 70,
+      "min": 10,
+      "max": 95,
+      "step": 5,
+      "unit": "%",
+      "label": "Context warning threshold",
+      "hint": "Percentage at which the context meter turns amber."
+    },
+    {
+      "id": "contextCritAt",
+      "type": "number",
+      "key": "agent-cards.contextCritAt",
+      "default": 90,
+      "min": 20,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "label": "Context critical threshold",
+      "hint": "Percentage at which the context meter turns red."
     }
   ]
 }

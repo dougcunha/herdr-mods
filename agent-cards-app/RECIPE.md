@@ -6,7 +6,7 @@ A Herdr app mod (`agent-cards`) that draws the agents list of the sidebar as car
 
 ## What you see
 
-The head shows collapse, **Agents**, **Terminals**, and **Hidden** tabs (with counts, and a red dot on **Hidden** when a hidden agent is `blocked`), plus "N active" (when wide enough) and the bell button on the right, then one card for each agent, 8px apart, 10px from the sides. A card is 12px radius, 8px padding, `surface` (`selected` when focused), 1px `border` (`accent` when focused, `blocked` at 60% when blocked). On its left, a 64px stage (10px radius, the status color at 12%) with a small robot made of `div`s: antenna with a bulb, a 32 x 24px head (`muted`, 8px radius), a `background` face plate and eyes in the status color, and a body. On its right: the agent's program icon (14px), the space name (medium), the time since the last status change (11px, `dim`); the tab name or the agent's title (11.5px, `dim`); a status pill (18px, the status color at 13%): `Working...` (the dots animate), `Sleeping`, `Needs you`, `Done`. An agent on another machine shows the machine name after the pill.
+The head shows collapse, **Agents**, **Terminals**, and **Hidden** tabs (with counts, and a red dot on **Hidden** when a hidden agent is `blocked`), plus "N active" (when wide enough) and the bell button on the right, then one card for each agent, 8px apart, 10px from the sides. A card is 12px radius, 8px padding, `surface` (`selected` when focused), 1px `border` (`accent` when focused, `blocked` at 60% when blocked). On its left, a 64px stage (10px radius, the status color at 12%) with a small robot made of `div`s: antenna with a bulb, a 32 x 24px head (`muted`, 8px radius), a `background` face plate and eyes in the status color, and a body. On its right: the agent's program icon (14px), the tab name or agent title (medium), the time since the last status change (11px, `dim`); the space name (11.5px, `dim`) with the remote machine chip on the right when remote; a status pill (18px, the status color at 13%): `Working...` (the dots animate), `Sleeping`, `Needs you`, `Done`, followed on the right by a compact context window meter pill (18px high, 24x4px micro-bar + percentage) for Claude Code, Codex and Antigravity sessions with available usage data.
 
 ## How it behaves
 
@@ -25,8 +25,9 @@ The head shows collapse, **Agents**, **Terminals**, and **Hidden** tabs (with co
 ## Built from
 
 - `mods/agent-cards/`, `mod.json` `{ "place": "none", "title": "Agent Cards" }`. `main.js` builds the list (`agents()`, `terminals()`, `panes()`, `spaces()`, `layout()`, `setAgentOrder`, `nextCommand`, `run`); the name and detail of a card come from the same rules as Herdr's `agents` mod (the tab name, or the agent's title when nobody named the tab). `robot.js` draws the stage: every part is an `absolute()` box in a `relative()` 64px square, and a moving part is a box whose `top` or `left` is a `loop`. `gear.svg` is the gear (a dashed circle). `needs-you.svg` is the bell of the head ([Lucide](https://lucide.dev) bell-ring, ISC license). It uses `mods/workspace-chrome/spinner.svg`, `pin.svg`, `pin-off.svg`, `chevron-down.svg` and `chevron-right.svg`.
-- `kit.json` lists the **Agent cards** and **Needs you first** settings for the mods-hub.
-- Commands: `pane.focus`, `terminal.pin`, `terminal.peek`. No program, no file, no network.
+- **Context usage.** `context.js` resolves active sessions for `claude-code`, `codex`, and `antigravity` via `hc get` labels (`resume.session`, `namer.session`), `argv`, PIDs / open FDs, or unambiguous `cwd` + `created_ms`, then runs a batched read-only `node` probe (tailing JSONLs 32 KB → 128 KB → 512 KB; reading Antigravity `gen_metadata` protobuf blobs via `node:sqlite` read-only with `python3`/`python` fallback). Settings in `kit.json`: `agent-cards.contextUsage` (on/off), `agent-cards.contextRemote` (on/off), `agent-cards.contextWarnAt` (`70%`), and `agent-cards.contextCritAt` (`90%`).
+- `kit.json` lists the settings for `mods-hub`.
+- Commands: `pane.focus`, `terminal.pin`, `terminal.peek`, `hc`, `exec` (local and remote probes). No network.
 
 ## Watch out
 
