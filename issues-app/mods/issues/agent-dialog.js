@@ -8,6 +8,7 @@
 //   key, title, icon: what the header shows (icon: a kind from links.js, e.g. "bug", "pr")
 //   vars:     the placeholders the prompt templates read (prompts.js PLACEHOLDERS)
 //   branches: { mode: branch }, the new branch per mode, editable here
+//   branchId: the Jira key or "issue-12" (issues only): shows "Name with AI" (branch-name.js)
 //   tabs:     { mode: name }, the new space's first tab per mode
 // "prompts" props: { mod, kind, space }
 
@@ -19,6 +20,7 @@ import { fs, icon, kindColor, avatar, spaceRepo, button as kitButton, chip as ki
 import { MODES, ABOUT, PLACEHOLDERS, DEFAULTS, promptModes, placeholdersOf, fill, clean, repoPrompts, trustPrompts, userPrompts, saveUserPrompts, template, mainCheckout, placeholderOf } from "./prompts.js";
 import { worktrees, maybeWorktrees, agentStart } from "./core.js";
 import { JiraChecklist } from "./jira-checklist.js";
+import { issueBranches, namingAgent, aiName } from "./branch-name.js";
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -123,7 +125,8 @@ export class AgentDialog extends View {
     this.kind = p.kind ?? "issue";
     // "Fix failing checks" only when a check fails.
     // "Fix stack to merge" only with the gh stack extension.
-    this.modes = MODES[this.kind].filter(([id]) => (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
+    // "SDD flow" only for a Jira issue (/sdd-triar takes a Jira key).
+    this.modes = MODES[this.kind].filter(([id]) => (id !== "sdd" || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
     // The mode the list picked (a stack row's Review or Fix), else the first.
     this.mode = this.modes.some(([id]) => id === p.mode) ? p.mode : this.modes[0][0];
     this.agents = []; this.agent = null; this.busy = false; this.error = "";
@@ -133,12 +136,14 @@ export class AgentDialog extends View {
     // tab of an open space, on the branch that space has now). The shown space is the first choice there.
     this.target = "worktree"; this.targetSpace = spaces().find((s) => s.active)?.id ?? null;
     this.branchState = null; this.main = null; this.base = ""; this.home = "";
-    this.setBranch = p.branches?.[this.mode] ?? ""; this.typed = false;
+    this.branches = p.branches ?? {}; this.naming = false; this.nameError = ""; this.nameSeq = 0;
+    this.setBranch = this.branches[this.mode] ?? ""; this.typed = false;
     this.branch = InputState.new({ placeholder: "Branch", value: this.setBranch });
     // An unedited prompt follows the branch ({branch} in it).
     // Typing (anything not set by the dialog itself) is the person's: never rewritten under them.
     this.branch.on("change", (_e, cx) => {
-      if (this.branch.value() !== this.setBranch) { this.typed = true; this.renamed = null; }
+      // The person's text also wins over an AI name that is still on its way.
+      if (this.branch.value() !== this.setBranch) { this.typed = true; this.renamed = null; this.nameSeq++; this.naming = false; }
       if (!this.edited) this.fillPrompt();
       this.checkBranch(cx);
     });
@@ -327,10 +332,41 @@ export class AgentDialog extends View {
   // (Reset brings the mode's prompt back).
   pickMode(mode, cx) {
     this.mode = mode;
-    const b = props()?.branches?.[mode];
+    const b = this.branches[mode];
     if (b && !this.typed) { this.renamed = null; this.setBranch = b; this.branch.set_value(b); }
     if (!this.edited) this.fillPrompt();
     this.checkBranch(cx); cx.notify();
+  }
+
+  // Takes a new set of branch names (one per mode) and shows the one of the chosen mode.
+  useBranches(branches, cx) {
+    this.branches = branches;
+    this.typed = false; this.renamed = null; this.nameError = "";
+    this.setBranch = branches[this.mode] ?? "";
+    this.branch.set_value(this.setBranch);
+    if (!this.edited) this.fillPrompt();
+    this.checkBranch(cx); cx.notify();
+  }
+
+  // Asks a small model for a better name from the title of the issue.
+  nameWithAi(cx) {
+    const p = props() ?? {}, agent = namingAgent(this.agents);
+    if (this.naming || !agent) return;
+    const n = ++this.nameSeq;
+    this.naming = true; this.nameError = "";
+    cx.spawn(async (cx) => {
+      try {
+        const name = await aiName(agent, p.title, p.branchId, p.on ?? null);
+        if (n !== this.nameSeq) return;
+        this.naming = false;
+        this.useBranches(issueBranches(p.branchId, name), cx);
+      } catch (e) {
+        if (n !== this.nameSeq) return;
+        this.naming = false; this.nameError = `The AI could not name the branch: ${e?.message ?? e}`;
+        cx.notify();
+      }
+    });
+    cx.notify();
   }
 
   checkBranch(cx) {
@@ -351,7 +387,7 @@ export class AgentDialog extends View {
         // Typed by the person: say so instead of changing their text.
         if (this.typed) { this.branchState = "busy"; cx.notify(); return; }
         let k = 2, next;
-        do { next = `${branch.replace(/-\d+$/, "")}-${k++}`; } while (k < 50 && (used.includes(next) || (await git(this.main, ["show-ref", "--verify", "--quiet", `refs/heads/${next}`], on)).ok));
+        do { next = `${branch}-${k++}`; } while (k < 50 && (used.includes(next) || (await git(this.main, ["show-ref", "--verify", "--quiet", `refs/heads/${next}`], on)).ok));
         if (n !== this.branchSeq) return;
         this.renamed = branch; this.setBranch = next; this.branch.set_value(next); cx.notify(); return;
       }
@@ -444,6 +480,8 @@ export class AgentDialog extends View {
     else if (sp !== this.openSpace && !this.busy) { try { cx.timer.after(0, () => this.close()); } catch { /* next change */ } }
     const branch = this.branch.value().trim();
     const modes = this.modes;
+    const namer = p.branchId ? namingAgent(this.agents) : null;
+    const ownName = this.typed || this.branches.work !== p.branches?.work;
     const verb = this.mode === "review" || this.mode === "stack-review" ? "Start review" : "Start agent";
     const agentCard = (a) => {
       const on = this.agent?.name === a.name, ok = a.installed !== false;
@@ -529,11 +567,15 @@ export class AgentDialog extends View {
             .child(ui.hint(chosen ? `The agent works on ${chosen.branch ? `the branch ${chosen.branch}` : "the folder"} of ${chosen.name}.` : "Pick an open space.")));
         })
         .when(this.target === "worktree", (e) => e.child(v_flex().gap(4)
-          .child(ui.label("Branch"))
+          .child(h_flex().gap(8).items_center().child(div().flex_1().child(ui.label("Branch")))
+            .when(Boolean(p.branchId) && ownName, (e) => e.child(ui.button("branch-default", "Default name", "link", true, (cx) => { this.nameSeq++; this.naming = false; this.useBranches(p.branches, cx); })))
+            .when(Boolean(namer), (e) => e.child(ui.hint(`${namer.key} · ${namer.model}`))
+              .child(ui.button("branch-ai", this.naming ? "Naming…" : "Name with AI", "link", !this.naming, (cx) => this.nameWithAi(cx)))))
           .child(h_flex().gap(8).items_center().px(8).py(5).rounded(6).border_1().border_color(t.input)
             .child(div().flex_1().min_w(0).font_family("Menlo").text_size(fs.meta).child(Input.new(this.branch)))
             .when(Boolean(this.branchState), (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(this.branchState === "busy" || this.branchState === "invalid" ? t.ansi1 : this.branchState === "new" ? t.dim : t.ansi3)
               .child({ exists: "exists: reuses it", remote: "on origin: starts from it", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState] ?? (this.renamed ? `new (${this.renamed} is in use)` : "new")))))
+          .when(Boolean(this.nameError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(this.nameError)))
           .when(Boolean(this.main), (e) => e.child(ui.hint(`from ${this.base || "HEAD"} (the main checkout) · worktree ${path}`)))))
         .when(Boolean(p.fork), (e) => e.child(h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
           .child(icon("alert", t.ansi3, 13))

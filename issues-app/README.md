@@ -93,7 +93,17 @@ A space that needs another project gets a link of its own: **Link space…** →
 
 ## Start agent
 
-The **Start agent** dialog of an issue asks where the agent runs:
+The **Start agent** dialog of a Jira issue starts in the **SDD flow** mode. This mode sends only this prompt, with the key of the issue:
+
+```
+/sdd-triar --jira <KEY> --modo auto
+```
+
+The agent must have the `sdd-triar` skill. The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
+
+The name of the new branch is short: the key of the issue and the first words of the title, without accents (`agent/WIN-3523-pis-vendas-01-fundacao`). For a better name, click **Name with AI** above the **Branch** field. Claude Code (model `haiku`) writes it from the title of the issue; without Claude Code, Codex (model `gpt-6-luna`) writes it. This takes some seconds. **Default name** goes back. You can also type the name.
+
+The dialog also asks where the agent runs:
 
 - **New worktree** (the default): a new branch in a new git worktree of the repository of the shown space, in a new space. [PowerMods Core](../powermods-core-app/README.md) makes it: in its worktree folder (`~/.herdr/worktrees/<repo>/<branch>` by default), with its setup (files to copy, commands in a "setup" tab). The agent starts when the setup ends well. The core must run: its item is in the status row of the Main dock and Kanban layouts.
 - **Open space · new tab**: a new tab in an open space that you pick (the shown space first), on the branch that it has now. Nothing is created in git. Pull requests always use a new worktree: their prompts check out and reset the branch.

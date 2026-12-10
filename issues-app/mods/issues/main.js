@@ -17,7 +17,8 @@ import { search, issue, myself, watched, extraFields, addComment, mentionable, m
 import { extraFieldNames, placeholderOf } from "./prompts.js";
 import { TOKEN_PAGE, STORE, platform } from "./jira-client.js";
 import * as github from "./github.js";
-import { rows, haystack, words, matches, ago, hash, slug } from "./rows.js";
+import { rows, haystack, words, matches, ago, hash } from "./rows.js";
+import { shortSlug, issueBranches } from "./branch-name.js";
 import { adfToMarkdown } from "./adf.js";
 import { kit, pageLayout, PAGE_WIDE } from "./page-kit.js";
 import { LinkDialog } from "./link-dialog.js";
@@ -763,8 +764,9 @@ export default class SpaceIssues extends View {
       const title = f.summary ?? "";
       // From a page dialog: the agent's dialog takes its place.
       if (this.only) closeOverlay(props().overlay);
-      const branch = isGithub(i) ? `agent/issue-${i.number}-${slug(title)}-${hash(`github-${i.repo}-${i.number}`)}`
-        : `agent/${i.key}-${slug(title)}-${hash(`jira-${i.site}-${i.key}`)}`;
+      const branchId = isGithub(i) ? `issue-${i.number}` : i.key;
+      // A title without Latin letters or digits gives no slug: a hash takes its place.
+      const branches = issueBranches(branchId, shortSlug(title) || hash(`${i.site ?? i.repo}-${branchId}`));
       const tab = `${i.key} ${title}`.slice(0, 60);
       const descMd = text(f.description) || "(no description)";
       const sp = this.fileSpace();
@@ -806,7 +808,8 @@ export default class SpaceIssues extends View {
           fields: (page?.extra ?? []).filter((x) => x.text).map((x) => `## ${x.name}\n\n${x.text}`).join("\n\n"),
         },
         // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
-        branches: { work: branch, plan: branch.replace(/^agent\//, "agent/plan-"), investigate: branch.replace(/^agent\//, "agent/investigate-") }, tabs: { work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
+        // The SDD flow does the work, so it takes the branch of the work.
+        branches, branchId, tabs: { sdd: tab, work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
       });
     } catch (e) {
       notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
