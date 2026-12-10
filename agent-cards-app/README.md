@@ -22,7 +22,7 @@ The [Dock](../dock-app) layout (`main-dock`) shows it in its `agents` block. Ins
 | Done | Jumps with happy eyes and confetti. | `Done` |
 | Waiting | Looks from side to side next to an hourglass. | `Waiting` |
 
-- Each card shows the program icon, the space, the tab (or the agent's title) and the time since the last status change. Click a card to go to the agent.
+- Each card shows the program icon, the tab (or the agent's title) on the first line, the space on the second line and the time since the last status change. A tab with only a number shows the name of the agent's program. Click a card to go to the agent.
 - The order is the order of Herdr's own list: pinned agents first, then the ones that need you, done, working and idle. `agent.next` and `agent.prev` follow it.
 - Put the pointer on a card for the **pin** button. A pinned card stays at the top and shows the pin.
 - Put the pointer on a card for the **hide** button (eye-off icon). Hiding an agent moves it out of the **Agents** tab (and out of `agent.next` / `agent.prev` and the narrow rail) into the **Hidden** tab in the panel header without closing its terminal or clearing its pin. Click a hidden card to focus its terminal without restoring it, click the always-visible **eye** button on a hidden card to restore it, or click **Restore all** when 2 or more hidden cards are shown. Restoration is manual: a red dot on the **Hidden** tab alerts you if any hidden agent needs you. Hidden agents persist in `shared("herdr-mods.hiddenAgents")` and stay in sync with `kanban`.

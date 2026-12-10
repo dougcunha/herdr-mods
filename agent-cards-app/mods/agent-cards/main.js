@@ -325,7 +325,7 @@ export default class AgentCards extends View {
       const subs = i === 2
         ? [kid(1, "explore: find the panel", "working", 0, false), kid(2, "review: check the diff", "blocked", 0, false), kid(3, "test: run the check", "idle", 1, true), kid(4, "docs: notes", "working", 0, true)]
         : [];
-      return { a, info: { name: space, detail: tab }, subs };
+      return { a, info: { name: tab, detail: space }, subs };
     }).sort((x, y) => (y.a.pinned ? 1 : 0) - (x.a.pinned ? 1 : 0));
   }
 
@@ -1015,12 +1015,15 @@ export default class AgentCards extends View {
     const top = (a) => (first && a.status === "blocked" ? 1 : 0);
     allAgents.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
 
-    // Each card reads its space as the name and its tab (or the agent's title) as the detail.
+    // Each card reads its tab (or the agent's title) as the name and its space as the detail.
+    // A tab with only a number reads the agent's program name.
     const leads = leadPanes(panes());
     const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tab) => [tab.id, tabTitle(tab, leads.get(tab.id))]));
     const infoOf = (a) => {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
-      return { name: a.space_name || tab || a.address, detail: /^\d+$/.test(tab) ? a.program?.name ?? null : tab };
+      const title = /^\d+$/.test(tab) ? a.program?.name || tab : tab;
+      const name = title || a.space_name || a.address;
+      return { name, detail: a.space_name && a.space_name !== name ? a.space_name : null };
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
