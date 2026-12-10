@@ -20,7 +20,7 @@
 
 import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
-import { theme, props, shared, setShared, focused, spaces, panes, readTextFile, notify, run, openOverlay, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
+import { theme, props, shared, setShared, focused, spaces, panes, notify, run,openOverlay, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
 import * as C from "./catalog.js";
 import { writeFileOn } from "./remote.js";
 import { formatManifest, sameRepo, withSource, withSkills, withoutSource, orderBundles } from "./manifest.js";
@@ -434,7 +434,8 @@ export default class SkillBundles extends View {
     const previous = this.cat.dir === dir ? this.cat : null;
     let freshlyCloned = false;
     if (!own) {
-      const here = (await (on ? readTextFile(`${dir}/bundles.yaml`, { on }) : readTextFile(`${dir}/bundles.yaml`)).catch(() => null)) !== null;
+      // A failed read is not "no file": it goes to the catch of the caller, which shows it.
+      const here = (await C.readOn(`${dir}/bundles.yaml`, on)) !== null;
       if (!here) { this.cat = { state: "cloning", slug }; cx.notify(); freshlyCloned = true; }
       // "Clone URL" is the URL of the default Catalog.
       const error = await cloneOnce(slug, dir, isDefault ? setting(KEY.gitUrl) : "", on);
@@ -513,7 +514,7 @@ export default class SkillBundles extends View {
     const on = loc.machine ?? null;
     // The Catalog of another machine is in this.cat: the next read brings the one of this project.
     if (on !== this.on) { this.proj = { state: "loading" }; return; }
-    const manifestText = await (on ? readTextFile(`${root}/skills.yaml`, { on }) : readTextFile(`${root}/skills.yaml`)).catch(() => null);
+    const manifestText = await C.readOn(`${root}/skills.yaml`, on);
     let clones = this.cloneInput();
     let info = await C.linkScript({ op: "read", project: root, ...clones }, on);
     if (info.error) { this.proj = { state: "error", error: info.error }; return; }

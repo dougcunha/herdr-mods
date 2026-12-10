@@ -347,7 +347,8 @@ export default class Files extends View {
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
   }
 
-  refresh(cx) {
+  // `drawing`: render() calls it. Herdr does not allow cx.notify() there.
+  refresh(cx, drawing = false) {
     const { cwd, on } = location(), next = key();
     if (next !== this.context?.key) {
       if (this.context) this.saved.set(this.context.key, { folders: this.folders, file: this.file });
@@ -357,10 +358,10 @@ export default class Files extends View {
       this.loading = false;
       this.index = null; this.indexStale = true; this.indexError = null;
       if (saved?.file) this.show(saved.file, cx);
-      if (this.query) this.search(cx);
+      if (this.query) this.search(cx, drawing);
     }
     // A folder on another machine has no folder watch: build its index again on the timer.
-    else if (on && this.query) { this.indexStale = true; this.search(cx); }
+    else if (on && this.query) { this.indexStale = true; this.search(cx, drawing); }
     if (on) this.ensureRemoteEditors(on, cx);
     if (!cwd || this.loading) return;
     const context = this.context;
@@ -401,10 +402,11 @@ export default class Files extends View {
   }
 
   // Runs the filter on the index. Builds the index first when there is none or the files changed.
-  search(cx) {
+  search(cx, drawing = false) {
+    const show = () => { if (!drawing) cx.notify(); };
     this.query = this.filter.value();
     const words = tokens(this.query);
-    if (!words.length) { this.results = null; cx.notify(); return; }
+    if (!words.length) { this.results = null; show(); return; }
     if ((!this.index || this.indexStale) && this.root && !this.indexing) {
       const context = this.context;
       this.indexing = true; this.indexStale = false;
@@ -427,7 +429,7 @@ export default class Files extends View {
     this.total = found.length;
     this.results = found.slice(0, RESULTS_MAX);
     this.pick = Math.min(this.pick, Math.max(0, this.results.length - 1));
-    cx.notify();
+    show();
   }
 
   // Enter or a click on a result: a file opens in the preview (the filter stays, ← goes back to
@@ -899,7 +901,7 @@ export default class Files extends View {
 
   render(cx) {
     if (kitOff()) return offView();
-    if (!this.direct && (key() !== this.context?.key || (this.resumeDue && window()?.visible !== false))) { this.resumeDue = false; this.refresh(cx); }
+    if (!this.direct && (key() !== this.context?.key || (this.resumeDue && window()?.visible !== false))) { this.resumeDue = false; this.refresh(cx, true); }
     const t = theme();
     const remoteEditor = this.file && this.on && !this.picture && !String(this.fileError ?? "").startsWith("Binary file")
       ? this.preferredRemoteEditor() : null;

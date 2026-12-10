@@ -41,7 +41,24 @@ const at = (on, opts = {}) => (on ? { ...opts, on } : opts);
 /** The folder of this mod (the link script is in it). */
 export const modDir = () => `${slash(appHome())}/mods/skill-bundles`;
 
-const readOn = (path, on) => (on ? readTextFile(path, { on }) : readTextFile(path));
+/** The longest time that a read of a file on another machine may take. */
+const READ_LIMIT_MS = 30000;
+// Prints the file. Exit code 44: there is no file.
+const READ = "try{process.stdout.write(require('fs').readFileSync(process.argv[1]))}"
+  + "catch(e){if(e.code!=='ENOENT')throw e;process.exitCode=44}";
+
+/**
+ * readTextFile on the machine `on` (null: this computer): the text, or null when there is no file.
+ * readTextFile has no time limit there, and a read that never answers stops every later read of
+ * the mod. exec has one, so node reads the file on the other machine.
+ */
+export async function readOn(path, on) {
+  if (!on) return readTextFile(path);
+  const r = await exec("node", ["-e", READ, path], { on, timeout: READ_LIMIT_MS });
+  if (r.code === 44) return null;
+  if (r.code !== 0) throw new Error(String(r.stderr || r.stdout || `node exit ${r.code}`).trim());
+  return String(r.stdout ?? "");
+}
 
 const places = new Map(); // machine → a promise of its place
 
