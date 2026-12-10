@@ -261,6 +261,10 @@ export const STR = {
     openInGit: "Open in Git",
     openInGitTip: "Open this Catalog repository in the Git mod dialog.",
     fetchingBranches: "Fetching remote branches…",
+    searchBundles: "Filter bundles…",
+    noBundlesMatch: "No bundles match.",
+    bundleFilterTip: "Filter skills by Bundle.",
+    clearBundleTip: "Clear Bundle filter",
   },
   pt: {
     title: "Skill Bundles",
@@ -522,6 +526,10 @@ export const STR = {
     openInGit: "Abrir no Git",
     openInGitTip: "Abre o repositório deste Catálogo no mod do Git em diálogo.",
     fetchingBranches: "Buscando branches remotas…",
+    searchBundles: "Filtrar bundles…",
+    noBundlesMatch: "Nenhum bundle encontrado.",
+    bundleFilterTip: "Filtrar skills por Bundle.",
+    clearBundleTip: "Limpar filtro de Bundle",
   },
 };
 

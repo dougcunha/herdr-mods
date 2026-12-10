@@ -1,18 +1,21 @@
 // The views of the mod: the master-detail panel (Dock panel, pane or dialog) and the status bar item.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, h_resizable, resizable_panel } from "gpui-base";
 import { closeOverlay } from "herdr";
 import { fill } from "./text.js";
 import { STATES, toLink, formatTokens, formatBytes } from "./status.js";
 import { ICON, MONO, tint, stop, stateColor, dialogId, ownDialog, button, iconButton, pill, badge, chip, checkBox, field } from "./ui.js";
 import { detailView } from "./detail.js";
 
-function dialogKeys(el, handle) {
+function dialogKeys(el, handle, m) {
   return el.track_focus(handle)
     .on_mouse_down("left", () => { if (dialogId()) handle.focus(); })
     .on_key_down((e, cx) => {
-      const id = e.key === "escape" ? dialogId() : null;
+      if (e.key !== "escape") return;
+      if (m?.bundleFilterOpen) { m.a.closeBundleFilter(cx); cx.stop_propagation(); return; }
+      if (m?.channelOpen) { m.a.toggleChannel(cx); cx.stop_propagation(); return; }
+      const id = dialogId();
       if (id) { closeOverlay(id); cx.stop_propagation(); }
     });
 }
@@ -122,7 +125,7 @@ function channelPicker(t, m, s) {
         .child(svg(ICON(expanded ? "chevron-down" : "chevron-right")).size(12))
         .child(fill(m.str.channelOtherBranches, { n: branchesList.length }))))
       .when(expanded, (x) => x.child(v_flex().gap(4)
-        .when(branchesList.length > 6, (f) => f.child(field(t, m.branchQuery, "search")))
+        .when(branchesList.length > 6, (f) => f.child(field(t, m.branchQuery, "search", null, (cx) => m.a.toggleChannel(cx))))
         .child(v_flex().id("sb-br-list").w_full().max_h(200).overflow_y_scrollbar().gap(2)
           .when(filteredBranches.length === 0, (n) => n.child(div().px(10).py(6).text_size(11).text_color(t.dim).child(m.str.noBranchesMatch)))
           .children(filteredBranches.map((b, i) => channelRow(t, m, {
@@ -196,10 +199,9 @@ function projectSummary(t, m) {
   const budgetText = fill(m.str.contextSummary, { tokens: formatTokens(b.alwaysTokens), auto: b.autoCount, manual: b.manualCount });
   const pendingText = b.pendingAlwaysTokens > 0 ? ` ${fill(m.str.contextPending, { tokens: formatTokens(b.pendingAlwaysTokens) })}` : "";
 
-  return v_flex().flex_none().px(10).py(8).gap(7).border_b(1).border_color(t.border)
+  return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border)
     .child(h_flex().gap(6).items_center().flex_wrap()
-      .child(div().text_size(11.5).font_semibold().text_color(budgetColor).child(budgetText + pendingText)))
-    .child(h_flex().gap(5).flex_wrap().items_center()
+      .child(div().text_size(11.5).font_semibold().text_color(budgetColor).child(budgetText + pendingText))
       .children(STATES.filter((st) => c[st] > 0).map((st) => pill(t, `${c[st]} ${m.str[`state_${st}`]}`, stateColor(t, st)))))
     .child(h_flex().gap(6).items_center().flex_wrap()
       .child(button(t, "sb-sync", m.str.syncAll, (cx) => m.a.syncAll(cx), { kind: m.work > 0 ? "primary" : "plain", disabled: !can || m.work === 0, tip: m.str.syncAllTip, icon: "refresh" }))
@@ -209,28 +211,135 @@ function projectSummary(t, m) {
     .when(m.plain, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.plainHint)));
 }
 
+function bundleFilterButton(t, m, { which, idPrefix, value, count, orphansCount = 0, onClear }) {
+  const str = m.str;
+  const open = m.bundleFilterOpen === which;
+  const active = value !== "all";
+  const isOrphans = value === "orphans";
+  const accent = isOrphans ? t.ansi3 : t.accent;
+  const label = isOrphans
+    ? fill(str.orphans, { n: orphansCount })
+    : active
+      ? value
+      : str.allBundles;
+  const desc = active && !isOrphans ? (m.cat.catalog?.descriptions.get(value) ?? "") : "";
+  const tip = desc ? `${value} — ${desc}` : str.bundleFilterTip;
+
+  return h_flex().id(`${idPrefix}-trigger`).h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).cursor_pointer()
+    .border_1().border_color(open || active ? accent : t.border)
+    .bg(open || active ? tint(accent, "22") : t.raised)
+    .text_color(open || active ? accent : t.muted)
+    .hover((x) => x.bg(open || active ? tint(accent, "30") : t.hover).text_color(open || active ? accent : t.foreground))
+    .tooltip(tip)
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); m.a.toggleBundleFilter(which, cx); })
+    .child(svg(ICON("bundles")).size(12).flex_none())
+    .child(div().max_w(150).truncate().child(label))
+    .when(!active && count > 0, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(String(count))))
+    .when(!active && orphansCount > 0, (e) => e.child(div().size(5).flex_none().rounded(3).bg(t.ansi3)))
+    .when(active, (e) => e.child(div().id(`${idPrefix}-clear-btn`).size(15).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
+      .text_color(accent).hover((h) => h.bg(tint(accent, "30")))
+      .tooltip(str.clearBundleTip)
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); onClear(cx); })
+      .child(svg(ICON("close")).size(9))))
+    .child(svg(ICON("chevron-down")).size(11).flex_none());
+}
+
+function bundleFilterPicker(t, m, { which, idPrefix, value, items, totalCount, orphansCount = 0, onSelect }) {
+  if (m.bundleFilterOpen !== which) return null;
+  const str = m.str;
+  const q = (m.bundleQueryText ?? "").toLowerCase();
+  const filtered = q
+    ? items.filter((b) => b.name.toLowerCase().includes(q) || (b.desc ?? "").toLowerCase().includes(q))
+    : items;
+
+  const row = ({ id, name, desc = "", count = null, active = false, color = null, tip = null, onClick }) => {
+    const fg = active ? (color ?? t.accent) : (color ?? t.foreground);
+    const fullTip = tip || (desc ? `${name} — ${desc}` : null);
+    return h_flex().id(id).h(28).flex_none().px(8).gap(6).items_center().rounded(5).cursor_pointer()
+      .when(active, (e) => e.bg(tint(color ?? t.accent, "1c")))
+      .hover((x) => x.bg(t.hover))
+      .when(Boolean(fullTip), (e) => e.tooltip(fullTip))
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+      .child(div().w(12).flex_none().text_size(11).font_semibold().text_color(active ? (color ?? t.accent) : t.dim).child(active ? "✓" : ""))
+      .when(Boolean(desc), (e) => e
+        .child(div().flex_none().max_w(165).truncate().text_size(12).font_semibold().text_color(fg).child(name))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(desc)))
+      .when(!desc, (e) => e
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(fg).child(name)))
+      .when(count !== null && count !== undefined, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(String(count))));
+  };
+
+  return v_flex().id(`${idPrefix}-picker`).flex_none().w_full().p(6).gap(5).rounded(7).bg(t.background).border_1().border_color(t.border)
+    .when(items.length > 6, (e) => e.child(h_flex().flex_none().w_full().child(field(t, m.bundleQuery, "search", null, (cx) => m.a.closeBundleFilter(cx)))))
+    .child(v_flex().id(`${idPrefix}-list`).flex_none().w_full().max_h(210).overflow_y_scrollbar().gap(2)
+      .when(!q, (e) => e.child(row({
+        id: `${idPrefix}-opt-all`,
+        name: str.allBundles,
+        count: totalCount,
+        active: value === "all",
+        onClick: (cx) => onSelect("all", cx),
+      })))
+      .when(!q && orphansCount > 0, (e) => e.child(row({
+        id: `${idPrefix}-opt-orphans`,
+        name: fill(str.orphans, { n: orphansCount }),
+        color: t.ansi3,
+        active: value === "orphans",
+        tip: str.orphansTip,
+        onClick: (cx) => onSelect(value === "orphans" ? "all" : "orphans", cx),
+      })))
+      .children(filtered.map((b) => row({
+        id: `${idPrefix}-opt-${b.name}`,
+        name: b.name,
+        desc: b.desc,
+        count: b.count,
+        active: value === b.name,
+        onClick: (cx) => onSelect(value === b.name ? "all" : b.name, cx),
+      })))
+      .when(filtered.length === 0 && Boolean(q), (e) => e.child(div().flex_none().px(8).py(6).text_size(11).text_color(t.dim).child(str.noBundlesMatch))));
+}
+
 function projectFilters(t, m) {
   const str = m.str;
   const pf = m.pf;
   const activeFilter = Boolean(m.projQueryText) || pf.state !== "all" || pf.bundle !== "all" || pf.attrs.size > 0;
   const bundles = m.proj.manifest?.bundles ?? [];
-  return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border).bg(t.surface)
-    .child(h_flex().gap(6).items_center().child(field(t, m.projQuery, "search")))
+  const showBundleFilter = bundles.length > 1 || pf.bundle !== "all";
+  const bundleItems = bundles.map((b) => ({
+    name: b,
+    desc: m.cat.catalog?.descriptions.get(b) ?? "",
+    count: m.proj.rows.filter((r) => (r.from ?? []).includes(b)).length,
+  }));
+  return v_flex().flex_none().px(10).py(6).gap(5).border_b(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(6).items_center()
+      .child(field(t, m.projQuery, "search"))
+      .when(showBundleFilter, (e) => e.child(bundleFilterButton(t, m, {
+        which: "project",
+        idPrefix: "sb-pb",
+        value: pf.bundle,
+        count: bundles.length,
+        onClear: (cx) => m.a.pfBundle("all", cx),
+      }))))
+    .when(showBundleFilter && m.bundleFilterOpen === "project", (e) => e.child(bundleFilterPicker(t, m, {
+      which: "project",
+      idPrefix: "sb-pb",
+      value: pf.bundle,
+      items: bundleItems,
+      totalCount: m.proj.rows.length,
+      onSelect: (v, cx) => m.a.pfBundle(v, cx),
+    })))
     .child(h_flex().gap(4).flex_wrap().items_center()
       .child(chip(t, "sb-pf-all", str.filterAll, pf.state === "all", (cx) => m.a.pfState("all", cx)))
       .child(chip(t, "sb-pf-linked", str.filterLinked, pf.state === "linked", (cx) => m.a.pfState("linked", cx), { accentColor: t.ansi2 }))
       .child(chip(t, "sb-pf-pending", str.filterPending, pf.state === "pending", (cx) => m.a.pfState("pending", cx), { accentColor: t.ansi3 }))
       .child(chip(t, "sb-pf-extra", str.filterExtra, pf.state === "extra", (cx) => m.a.pfState("extra", cx), { accentColor: t.ansi5 }))
-      .child(chip(t, "sb-pf-local", str.filterLocal, pf.state === "local", (cx) => m.a.pfState("local", cx))))
-    .child(h_flex().gap(4).flex_wrap().items_center()
+      .child(chip(t, "sb-pf-local", str.filterLocal, pf.state === "local", (cx) => m.a.pfState("local", cx)))
+      .child(div().w(1).h(12).mx(2).bg(t.border))
       .child(chip(t, "sb-pa-scripts", str.filterScripts, pf.attrs.has("scripts"), (cx) => m.a.pfAttr("scripts", cx), { accentColor: t.ansi4 }))
       .child(chip(t, "sb-pa-refs", str.filterRefs, pf.attrs.has("references"), (cx) => m.a.pfAttr("references", cx), { accentColor: t.ansi6 }))
-      .child(chip(t, "sb-pa-manual", str.filterManual, pf.attrs.has("manual"), (cx) => m.a.pfAttr("manual", cx), { accentColor: t.ansi3 }))
-      .when(bundles.length > 1, (e) => e.children([
-        div().w(1).h(12).bg(t.border),
-        chip(t, "sb-pb-all", str.allBundles, pf.bundle === "all", (cx) => m.a.pfBundle("all", cx)),
-        ...bundles.map((b) => chip(t, `sb-pb-${b}`, b, pf.bundle === b, (cx) => m.a.pfBundle(pf.bundle === b ? "all" : b, cx))),
-      ])))
+      .child(chip(t, "sb-pa-manual", str.filterManual, pf.attrs.has("manual"), (cx) => m.a.pfAttr("manual", cx), { accentColor: t.ansi3 })))
     .child(h_flex().gap(4).flex_wrap().items_center()
       .child(chip(t, "sb-ps-grouped", str.sortGrouped, pf.sort === "grouped", (cx) => m.a.pfSort("grouped", cx)))
       .child(chip(t, "sb-ps-name", str.sortName, pf.sort === "name", (cx) => m.a.pfSort("name", cx)))
@@ -287,9 +396,9 @@ function projectCard(t, m, row, s) {
       .when(Boolean(tokLabel), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${tokLabel} tok`)))
       .when(row.state !== "linked" && !actBtn, (e) => e.child(div().flex_none().text_size(10.5).text_color(color).child(m.str[`state_${row.state}`])))
       .when(Boolean(actBtn), (e) => e.child(actBtn)))
-    .child(h_flex().gap(6).items_center().min_w(0).pl(13)
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(subParts[0] || m.str[`tip_${row.state}`]))
-      .when((row.from ?? []).filter((f) => f !== "sources").length > 0, (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child(row.from.filter((f) => f !== "sources").join(", ")))));
+    .child(h_flex().gap(6).items_start().min_w(0).pl(13)
+      .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(subParts[0] || m.str[`tip_${row.state}`]))
+      .when((row.from ?? []).filter((f) => f !== "sources").length > 0, (e) => e.child(div().pt(1).flex_none().text_size(10).text_color(t.dim).child(row.from.filter((f) => f !== "sources").join(", ")))));
 }
 
 const groupKey = (g) => `${g.kind}:${g.key}`;
@@ -397,18 +506,39 @@ function catalogFilters(t, m) {
   const activeFilter = Boolean(m.catQueryText) || cf.source !== "all" || cf.proj !== "all" || cf.bundle !== "all" || cf.attrs.size > 0;
   const bundles = m.hasCatalog ? [...m.cat.catalog.bundles.keys()] : [];
   const orphansCount = m.catalogIndex.orphans?.length ?? 0;
+  const showBundleFilter = bundles.length > 0 || orphansCount > 0 || cf.bundle !== "all";
+  const bundleItems = bundles.map((b) => ({
+    name: b,
+    desc: m.cat.catalog.descriptions.get(b) ?? "",
+    count: m.cat.catalog.bundles.get(b)?.length ?? 0,
+  }));
 
-  return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border).bg(t.surface)
-    .child(h_flex().gap(6).items_center().child(field(t, m.catQuery, "search")))
-    .when(m.linkable, (e) => e.child(h_flex().gap(4).flex_wrap().items_center()
-      .child(chip(t, "sb-cp-all", str.filterAll, cf.proj === "all", (cx) => m.a.cfProj("all", cx)))
-      .child(chip(t, "sb-cp-in", str.filterInProject, cf.proj === "in", (cx) => m.a.cfProj("in", cx), { accentColor: t.ansi2 }))
-      .child(chip(t, "sb-cp-out", str.filterNotInProject, cf.proj === "out", (cx) => m.a.cfProj("out", cx)))))
-    .when(bundles.length > 0 || orphansCount > 0, (e) => e.child(h_flex().gap(4).flex_wrap().items_center()
-      .child(chip(t, "sb-cb-all", str.allBundles, cf.bundle === "all", (cx) => m.a.cfBundle("all", cx)))
-      .when(orphansCount > 0, (x) => x.child(chip(t, "sb-cb-orphans", fill(str.orphans, { n: orphansCount }), cf.bundle === "orphans", (cx) => m.a.cfBundle(cf.bundle === "orphans" ? "all" : "orphans", cx), { accentColor: t.ansi3 })))
-      .children(bundles.map((b) => chip(t, `sb-cb-${b}`, b, cf.bundle === b, (cx) => m.a.cfBundle(cf.bundle === b ? "all" : b, cx))))))
+  return v_flex().flex_none().px(10).py(6).gap(5).border_b(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(6).items_center()
+      .child(field(t, m.catQuery, "search"))
+      .when(showBundleFilter, (e) => e.child(bundleFilterButton(t, m, {
+        which: "catalog",
+        idPrefix: "sb-cb",
+        value: cf.bundle,
+        count: bundles.length,
+        orphansCount,
+        onClear: (cx) => m.a.cfBundle("all", cx),
+      }))))
+    .when(showBundleFilter && m.bundleFilterOpen === "catalog", (e) => e.child(bundleFilterPicker(t, m, {
+      which: "catalog",
+      idPrefix: "sb-cb",
+      value: cf.bundle,
+      items: bundleItems,
+      totalCount: m.catalogIndex.items.length,
+      orphansCount,
+      onSelect: (v, cx) => m.a.cfBundle(v, cx),
+    })))
     .child(h_flex().gap(4).flex_wrap().items_center()
+      .when(m.linkable, (e) => e
+        .child(chip(t, "sb-cp-all", str.filterAll, cf.proj === "all", (cx) => m.a.cfProj("all", cx)))
+        .child(chip(t, "sb-cp-in", str.filterInProject, cf.proj === "in", (cx) => m.a.cfProj("in", cx), { accentColor: t.ansi2 }))
+        .child(chip(t, "sb-cp-out", str.filterNotInProject, cf.proj === "out", (cx) => m.a.cfProj("out", cx)))
+        .child(div().w(1).h(12).mx(2).bg(t.border)))
       .child(chip(t, "sb-ca-scripts", str.filterScripts, cf.attrs.has("scripts"), (cx) => m.a.cfAttr("scripts", cx), { accentColor: t.ansi4 }))
       .child(chip(t, "sb-ca-refs", str.filterRefs, cf.attrs.has("references"), (cx) => m.a.cfAttr("references", cx), { accentColor: t.ansi6 }))
       .child(chip(t, "sb-ca-assets", str.filterAssets, cf.attrs.has("assets"), (cx) => m.a.cfAttr("assets", cx), { accentColor: t.ansi5 }))
@@ -451,9 +581,9 @@ function catalogCard(t, m, it, s) {
       .when(Boolean(it.manual), (e) => e.child(badge(t, m.str.manualBadge, t.ansi3)))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(metricText))
       .when(canLink, (e) => e.child(button(t, `sb-cat-link-${it.key}`, m.str.link, (cx) => m.a.linkFromCatalog(it, cx), { h: 21 }))))
-    .child(h_flex().gap(6).items_center().min_w(0).pl(13)
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(it.desc || m.str.noDescription))
-      .child(div().flex_none().text_size(10).text_color(it.bundles?.length || it.sourceKind === "source" ? t.dim : t.ansi3).child(tags)));
+    .child(h_flex().gap(6).items_start().min_w(0).pl(13)
+      .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(it.desc || m.str.noDescription))
+      .child(div().pt(1).flex_none().text_size(10).text_color(it.bundles?.length || it.sourceKind === "source" ? t.dim : t.ansi3).child(tags)));
 }
 
 function catalogListColumn(t, m, s) {
@@ -600,9 +730,13 @@ function body(t, m, s) {
 
   const listCol = m.tab === "catalog" ? catalogListColumn(t, m, s) : projectListColumn(t, m, s);
   if (m.wide) {
-    return h_flex().flex_1().min_h(0).min_w(0).overflow_hidden()
-      .child(v_flex().w(380).flex_none().h_full().min_h(0).overflow_hidden().border_r(1).border_color(t.border).child(listCol))
-      .child(detailView(t, m, s));
+    return div().id("sb-wide-body").flex_1().min_h(0).w_full().overflow_hidden().child(
+      h_resizable(m.splitId).size_full()
+        .on_resize((sizes) => m.a.saveListWidth(sizes?.[0]))
+        .child(resizable_panel().size(m.listWidth).size_range(340, 720)
+          .child(v_flex().size_full().min_h(0).overflow_hidden().border_r(1).border_color(t.border).child(listCol)))
+        .child(resizable_panel().size_range(320)
+          .child(v_flex().size_full().min_h(0).overflow_hidden().child(detailView(t, m, s)))));
   }
   return m.detailOpen && m.sel ? detailView(t, m, s) : listCol;
 }
@@ -611,12 +745,13 @@ export function panelView(t, m, keys, s) {
   const picker = channelPicker(t, m, s);
   const line = catalogLine(t, m);
   const foot = footer(t, m, s);
-  return dialogKeys(v_flex().id("skill-bundles").size_full().min_h(0).min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13), keys)
+  return dialogKeys(v_flex().id("skill-bundles").size_full().min_h(0).min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13), keys, m)
     .on_size_change((size, cx) => {
       const z = s?.zoom || 1;
       m.a.resize(Math.round(size.width / z), cx);
     })
     .on_mouse_down("back", (_e, cx) => {
+      if (m.bundleFilterOpen) { m.a.closeBundleFilter(cx); cx.stop_propagation(); return; }
       if (m.channelOpen) { m.a.toggleChannel(cx); cx.stop_propagation(); return; }
       if (m.subMode) { m.a.subMode(null, cx); cx.stop_propagation(); return; }
       if (!m.wide && m.detailOpen) { m.a.closeDetail(cx); cx.stop_propagation(); }
