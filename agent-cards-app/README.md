@@ -46,7 +46,7 @@ The [Dock](../dock-app) layout (`main-dock`) shows it in its `agents` block. Ins
     ![The five statuses in the Sheep style](preview-sheep.png)
 
   `herdr-app do agent-cards.style` shows the next style.
-- A style can bring its own alert sounds. When you pick a style, the cards write its sounds into Herdr's `settings.json` (`sounds.blocked`, `sounds.done`), so Herdr plays them. **Sheep** bleats "me-he-he" when an agent needs you (`sounds/sheep-blocked.mp3`). A style without a sound, or the mod turned off in PowerMods, gives the slot back to Herdr's own sound. A sound that you chose yourself (a file outside `mods/agent-cards/sounds/`) is never taken out: only a style with its own sound for that slot replaces it.
+- A style can bring its own alert sounds. When you pick a style, the cards write its sounds into Herdr's `settings.json` (`sounds.blocked`, `sounds.done`), so Herdr plays them. Every style has its own `blocked` alert sound when an agent needs you: **Robot** (`sounds/robot-blocked.mp3`), **Retro (8-bit)** (`sounds/retro-blocked.mp3`), **Modern** (`sounds/modern-blocked.mp3`), **Mainframe** (`sounds/mainframe-blocked.mp3`) and **Sheep** (`sounds/sheep-blocked.mp3`). Turning the mod off in PowerMods (or picking a style without a sound for a slot) gives the slot back to Herdr's own sound. A sound that you chose yourself (a file outside `mods/agent-cards/sounds/`) is never taken out: only a style with its own sound for that slot replaces it.
 - The animations run inside Herdr (no timer redraws the panel).
 
 To see all five robots at once, run `herdr-app do agent-cards.demo`. Run it again to show your agents.
@@ -73,4 +73,8 @@ To see all five robots at once, run `herdr-app do agent-cards.demo`. Run it agai
 
 ## Credits
 
+- `sounds/robot-blocked.mp3`: [Alien Notification Sound.wav](https://freesound.org/people/DeVern/sounds/586055/) by DeVern, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), on Freesound (trimmed, normalized and made mono).
+- `sounds/retro-blocked.mp3`: [8-Bit Coin Or Power Up FX For Retro Video Games](https://freesound.org/people/Cloud-10/sounds/647977/) by Cloud-10, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), on Freesound (trimmed, normalized and made mono).
+- `sounds/modern-blocked.mp3`: [Airplane Chime Sound Effect.ogg](https://commons.wikimedia.org/wiki/File:Airplane_Chime_Sound_Effect.ogg) by Sharelk, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), on Wikimedia Commons (trimmed, normalized and made mono).
+- `sounds/mainframe-blocked.mp3`: [typewriter_electric_return.wav](https://freesound.org/people/magedu/sounds/319945/) by magedu, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), on Freesound (trimmed, normalized and made mono).
 - `sounds/sheep-blocked.mp3`: one goat bleat from [Herd of goats bleating.ogg](https://commons.wikimedia.org/wiki/File:Herd_of_goats_bleating.ogg) by stephan, public domain, on Wikimedia Commons (cut, faded and made mono).

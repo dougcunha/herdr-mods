@@ -5,7 +5,7 @@
 //
 // Field: { id, type, label, hint?, key?, path?, default?, ... }
 //   bool        values?: [on, off] when the key holds other values than true/false
-//   enum        options: [{ value, label }]; a value of null or "" removes the key
+//   enum        options: [{ value, label, sound? }]; a value of null or "" removes the key; sound plays on pick
 //   number      min, max, step, scale? (shown = stored / scale), unit?
 //   text        placeholder?
 //   folder-list (an array of folders with forward slashes)

@@ -14,7 +14,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, InputState, Input } from "gpui-base";
-import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window } from "herdr";
+import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, playSound } from "herdr";
 import { toggle, segmented, stepper, textButton, kbd } from "./ui.js";
 import { boundKeys, actionOf, prettyKeys, chordOf, bindKey } from "./keys.js";
 import { readField, writeField, sameFolder, normFolder } from "./fields.js";
@@ -872,7 +872,12 @@ export default class ModsUpdate extends View {
         return toggle(t, id, on, (cx) => { writeField(f, !on); cx.notify(); });
       }
       case "enum":
-        return segmented(t, id, f.options ?? [], readField(f), (v, cx) => { writeField(f, v); cx.notify(); });
+        return segmented(t, id, f.options ?? [], readField(f), (v, cx) => {
+          writeField(f, v);
+          const sound = (f.options ?? []).find((o) => o.value === v)?.sound;
+          if (typeof sound === "string" && sound) { try { playSound(sound); } catch {} }
+          cx.notify();
+        });
       case "number": {
         const v = readField(f), step = f.step ?? 1, scale = f.scale ?? 1;
         const label = `${Math.round((v / scale) * 100) / 100}${f.unit ? ` ${f.unit}` : ""}`;
