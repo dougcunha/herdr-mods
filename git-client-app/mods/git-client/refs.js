@@ -57,10 +57,18 @@ export function defaultBranchTarget(local = [], remote = []) {
   return null;
 }
 
+// Long-lived branches (the same names that git-dash protects, and the usual environment branches).
+// They are often "in" another branch, but that does not make them finished: no "merged" badge for them.
+const FIXED_BRANCHES = new Set([
+  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "prod", "release",
+  "stable", "qa", "homolog",
+]);
+export const isFixedBranch = (name) => FIXED_BRANCHES.has(String(name ?? "").toLowerCase());
+
 export function computeMergedMap(localBranches = [], currentBranch = null, mergedTargets = []) {
   const out = new Map();
   for (const b of localBranches) {
-    if (b.current) continue;
+    if (b.current || isFixedBranch(b.name)) continue;
     const holders = [];
     for (const { target, merged } of mergedTargets) {
       if (!target || !merged?.has(b.name)) continue;

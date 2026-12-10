@@ -26,8 +26,10 @@ export const MAX_REPOS = 400;
 
 // Long-lived branches. The panel never offers to delete them, here or on a remote.
 const PROTECTED = new Set([
-  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "release",
+  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "prod", "release",
+  "stable", "qa", "homolog",
 ]);
+export const isProtected = (name) => PROTECTED.has(String(name ?? "").toLowerCase());
 const MAX_MERGED = 20; // merged-branch candidates checked per repository
 
 const isWin = () => /^[A-Za-z]:[\\/]/.test(home());
@@ -217,7 +219,7 @@ async function findMerged(repo, base, worktrees) {
     if (!ref.startsWith(HEADS)) continue;
     const name = ref.slice(HEADS.length);
     const b = refs.get(ref);
-    if (!b || PROTECTED.has(name) || name === base.local || ref === base.ref) continue;
+    if (!b || isProtected(name) || name === base.local || ref === base.ref) continue;
     // Checked out in a linked worktree (this one or another): its delete removes the worktree.
     // Checked out in the main worktree, seen from a linked one: the main worktree stays.
     const wt = b.worktree ? linked.get(samePath(b.worktree)) : null;
@@ -227,7 +229,7 @@ async function findMerged(repo, base, worktrees) {
     let remote = null, hasUpstream = false;
     if (b.upstream.startsWith("refs/remotes/") && b.remoteRef.startsWith(HEADS)) {
       const branch = b.remoteRef.slice(HEADS.length);
-      if (b.upstream === base.ref || PROTECTED.has(branch)) {
+      if (b.upstream === base.ref || isProtected(branch)) {
         // Started from the base (git switch -c x origin/main): no evidence, and never touch the base.
       } else {
         hasUpstream = true;
