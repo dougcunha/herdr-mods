@@ -414,7 +414,8 @@ export function menuFor(target, ctx) {
   } else if (target.kind === "worktree") {
     const w = target.worktree, here = Boolean(target.current);
     sections = [
-      section(!here && item("Open in a space", "folder", { type: "openWorktree", path: w.path })),
+      section(!here && !w.bare && !w.prunable && item("Open in the client", "folder", { type: "showWorktree", path: w.path }),
+        !here && item("Open in a space", "folder", { type: "openWorktree", path: w.path })),
       section(!w.main && item(w.locked ? "Unlock" : "Lock", "check", { type: w.locked ? "unlockWorktree" : "lockWorktree", path: w.path }),
         !w.main && !here && item("Remove worktree…", "trash", { type: "removeWorktree", path: w.path, branch: w.branch })),
       section(item("Copy path", "copy", { type: "copy", text: w.path }),

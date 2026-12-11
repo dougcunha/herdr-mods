@@ -13,6 +13,7 @@ import { Stash } from "./stash.js";
 import { FileView } from "./fileview.js";
 import { Submodules } from "./submodules.js";
 import { Sidebar } from "./sidebar.js";
+import { samePath } from "./refs.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -42,17 +43,23 @@ const repoOf = (root, commonDir) => {
   const worktree = Boolean(top) && dir.toLowerCase() !== `${top}/.git`.toLowerCase() && !/\/\.git\/modules\//i.test(dir);
   if (!worktree) return { name: own, worktree: false };
   const name = /\/\.(git|bare)$/i.test(dir) ? lastPart(dir.replace(/\/[^/]+$/, "")) : lastPart(dir).replace(/\.git$/i, "");
-  return { name: name || own, worktree: Boolean(name) && name !== own, folder: own };
+  // The main checkout: the folder that holds ".git". A bare repository has none.
+  const mainRoot = /\/\.git$/i.test(dir) ? dir.replace(/\/\.git$/i, "") : null;
+  return { name: name || own, worktree: Boolean(name) && name !== own, folder: own, mainRoot };
 };
 // The repository chip: a folder icon and the name in large bold text, so the person sees at once which repository
 // shows. In a linked worktree, a small "worktree" tag follows the name of the main repository.
-const repoChip = (t, id, repo, tip, maxW) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
+const repoChip = (t, id, repo, tip, maxW, onClick = null) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
   .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground).tooltip(tip)
+  .when(Boolean(onClick), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => onClick(cx)))
   .child(svg(icon("folder")).size(14).flex_none().text_color(t.accent))
   .child(div().min_w(0).truncate().text_size(14).font_bold().child(repo.name))
   .when(Boolean(repo.worktree), (e) => e.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border)
     .text_size(10.5).text_color(t.muted).child("worktree")));
-const repoTip = (root, repo) => (repo.worktree ? `Worktree ${root} of ${repo.name}` : root);
+const repoTip = (root, repo) => (repo.worktree
+  ? `Worktree ${root} of ${repo.name}${repo.mainRoot ? `. Click: open the main repository ${repo.mainRoot} here` : ""}`
+  : root);
 // The dialog that shows this panel: its own overlay, or the dock's panel dialog; null in the side panel.
 const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? null;
 // A dialog of this mod's own (not a panel dialog of the dock, whose title row has its own ×): the tab bar shows an ×.
@@ -97,6 +104,9 @@ export class Client {
     this.submodules = new Submodules(this); this.sidebar = new Sidebar(this);
     // Submodules opened in the client, the last one shown; Back goes to the one before.
     this.subs = [];
+    // Another checkout of the repository shown in place of the terminal's folder ({ cwd, on, base }): the main
+    // repository or a worktree. It ends with Back, or when the terminal focus moves (base is the location then).
+    this.jump = null;
     this.changes.init(cx); this.branches.init(cx); this.stash.init(cx); this.submodules.init(cx); this.sidebar.init(cx); this.history.init(cx);
     if (this.isModal) {
       cx.timer.after(50, () => { if (!this.isTyping()) this.handle.focus(); });
@@ -163,6 +173,12 @@ export class Client {
   location() {
     const sub = this.subs[this.subs.length - 1];
     if (sub) return { cwd: sub.cwd, on: sub.on };
+    if (this.jump) return { cwd: this.jump.cwd, on: this.jump.on };
+    return this.baseLocation();
+  }
+
+  // The folder that the panel shows without a jump: props.folder, else the focused terminal's.
+  baseLocation() {
     if (this.folder) return { cwd: this.folder, on: this.folderOn };
     const space = spaces().find((s) => s.active), f = focused();
     const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
@@ -228,6 +244,28 @@ export class Client {
     cx.notify();
   }
 
+  // Shows another checkout of the repository (the main one or a worktree) in this panel.
+  // load: false when the caller is render(): sync() then sees the new location and loads it.
+  jumpTo(cwd, on, cx, { load = true } = {}) {
+    const base = this.baseLocation();
+    const home = samePath(cwd, base.cwd ?? "") && (on ?? null) === (base.on ?? null);
+    this.jump = home ? null : { cwd, on: on ?? null, base: JSON.stringify(base) };
+    this.leaveRepo(cx, load);
+  }
+
+  // Back from a jump to the folder of the terminal.
+  followTerminal(cx, load = true) {
+    if (!this.jump) return;
+    this.jump = null;
+    this.leaveRepo(cx, load);
+  }
+
+  leaveRepo(cx, load) {
+    this.subs = [];
+    this.inspector = null; this.inspectorAutoSet = false; this.fileView.close();
+    if (load) { this.history.refresh(cx, true, { target: "full" }); cx.notify(); }
+  }
+
   // Back from a submodule to the repository that holds it.
   back(cx) { this.backTo(this.subs.length - 2, cx); }
 
@@ -267,6 +305,9 @@ export class Client {
     else if (c === "pull") this.pull(cx);
     else if (c === "push") this.push(cx);
     else if (c === "refresh") this.refreshAll(cx);
+    else if (c === "main-repo") { const r = repoOf(this.history.root, this.history.commonDir); if (r.worktree && r.mainRoot) this.jumpTo(r.mainRoot, this.history.on, cx); }
+    else if (c === "follow-terminal") this.followTerminal(cx);
+    else if (c.startsWith("worktree:")) this.jumpTo(c.slice(9), this.history.on, cx);
     else if (c === "commit") { this.setTab("changes", cx); this.changes.command(c, cx); }
     else this.changes.command(c, cx);
   }
@@ -389,7 +430,11 @@ export class Client {
           .on_click((_e, cx) => this.back(cx)).child(svg(icon("back")).size(13)).child(div().text_size(11.5).child("Back")))
         .child(h_flex().h(22).px(7).gap(5).flex_none().max_w(160).items_center().rounded(6).bg(t.raised).text_color(t.foreground)
           .child(svg(icon("package")).size(12).flex_none()).child(div().min_w(0).truncate().text_size(11.5).child(sub.name))))
-      .when(!sub, (e) => { const repo = repoOf(h.root, h.commonDir); return e.child(repoChip(t, "gc-repo", repo, repoTip(h.root, repo), 200)); })
+      .when(!sub && Boolean(this.jump), (e) => e.child(this.iconButton("gc-jump-back", "back", null, "Back to the folder of the terminal", true, (cx) => this.followTerminal(cx), t)))
+      .when(!sub, (e) => {
+        const repo = repoOf(h.root, h.commonDir);
+        return e.child(repoChip(t, "gc-repo", repo, repoTip(h.root, repo), 200, repo.worktree && repo.mainRoot ? (cx) => this.jumpTo(repo.mainRoot, h.on, cx) : null));
+      })
       .when(Boolean(h.on), (e) => e.child(machineChip(t, h.on)))
       .child(h_flex().h(22).px(7).gap(5).min_w(0).items_center().rounded(6).bg(t.accent + "26").text_color(t.accent)
         .tooltip(info.upstream ? `${where} → ${info.upstream}${info.gone ? " (gone)" : ""}` : `${where} (no upstream)`)
@@ -423,8 +468,9 @@ export class Client {
 
     return h_flex().id("gc-wide-bar").h(40).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .when(this.subs.length > 0, (e) => e.child(this.iconButton("gc-sub-back", "back", "Back", "Back to parent repository", true, (cx) => this.back(cx), t)))
-      .child(repoChip(t, "gc-bc-root", rootRepo, inSub ? `Back to ${rootPath}` : rootPath ? repoTip(rootPath, rootRepo) : "No repository", 300)
-        .when(inSub, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.backTo(-1, cx))))
+      .when(!inSub && Boolean(this.jump), (e) => e.child(this.iconButton("gc-jump-back", "back", "Back", "Back to the folder of the terminal", true, (cx) => this.followTerminal(cx), t)))
+      .child(repoChip(t, "gc-bc-root", rootRepo, inSub ? `Back to ${rootPath}` : rootPath ? repoTip(rootPath, rootRepo) : "No repository", 300,
+        inSub ? (cx) => this.backTo(-1, cx) : rootRepo.worktree && rootRepo.mainRoot ? (cx) => this.jumpTo(rootRepo.mainRoot, h.on, cx) : null))
       .children(this.subs.flatMap((s, i) => [
         div().flex_none().text_size(11).text_color(t.dim).child("›"),
         crumb(`gc-bc-${i}`, s.name, (_e, cx) => this.backTo(i, cx), i === this.subs.length - 1),
@@ -505,6 +551,13 @@ export class Client {
         this.subs.push({ ...show.sub, parentLabel, parentWorktree: top?.worktree ?? false });
         this.inspector = null; this.inspectorAutoSet = false; this.tab = "changes"; this.fileView.close();
       }
+      else if (show.worktree?.cwd) {
+        const w = show.worktree;
+        if (this.history.root && samePath(this.history.root, w.root ?? "") && (this.history.on ?? null) === (w.on ?? null)) {
+          this.jumpTo(w.cwd, w.on, cx, { load: false });
+          this.tab = "changes";
+        }
+      }
       else if (show.file && this.history.root) { this.fileView.open(show.file, show.mode, cx); this.fileView.context = this.history.context; }
       else if (show.compare?.a && show.compare?.b) {
         const sameRepo = !show.compare.root || (this.history.root === show.compare.root && (this.history.on ?? null) === (show.compare.on ?? null));
@@ -527,6 +580,8 @@ export class Client {
         else { this.tab = show.tab; this.fileView.close(); }
       }
     }
+    // The terminal focus moved: the jump ends and the panel follows the terminal again.
+    if (this.jump && JSON.stringify(this.baseLocation()) !== this.jump.base) this.followTerminal(cx, false);
     this.history.sync(cx);
     // Another repository: the file of the view is not there.
     if (this.fileView.path && this.fileView.context !== this.history.context) this.fileView.close();

@@ -109,6 +109,11 @@ export function showSubmodule(root, path, on, meta = {}) {
   setShared("git-client.show", { sub: { cwd: `${root}/${path}`, on: on ?? null, name: path, parentRoot: root, ...meta }, at: Date.now() });
 }
 
+// Asks the copies that show the repository `root` to show another checkout of it (a worktree) in its place.
+export function showWorktree(path, root, on) {
+  setShared("git-client.show", { worktree: { cwd: path, root, on: on ?? null }, at: Date.now() });
+}
+
 // Asks every copy to show the history or the blame of a file (a path from the repository's top folder).
 export function showFile(path, mode) {
   setShared("git-client.show", { file: path, mode, at: Date.now() });

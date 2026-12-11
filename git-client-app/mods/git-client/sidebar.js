@@ -383,6 +383,8 @@ export class Sidebar {
             return h_flex().id(`gsb-w-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
               .hover((s) => s.bg(t.hover))
               .tooltip(w.path)
+              // Left or right click: the menu (Open in the client, Open in a space, …). It opens at the spot of the press.
+              .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "worktree", worktree: w, current: here }, e); })
               .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "worktree", worktree: w, current: here }, e); })
               .child(svg(icon("folder")).size(12).flex_none().text_color(here ? t.accent : t.muted))
               .child(div().flex_1().min_w(0).truncate().child(w.branch ?? (w.bare ? "bare" : "detached")))

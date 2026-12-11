@@ -358,7 +358,10 @@ export class Branches {
             .when(here, (e) => e.child(div().px(4).rounded(4).bg(t.accent + "26").text_color(t.accent).child("here")))
             .when(w.locked, (e) => e.child(div().px(4).rounded(4).border_1().border_color(t.border).text_color(t.muted).child("locked")))
             .when(w.prunable, (e) => e.child(div().px(4).rounded(4).text_color(t.ansi1).child("gone")));
-          return this.row(`gb-w-${i}`, "folder", here ? t.accent : t.muted, w.branch ?? (w.bare ? "bare" : "detached"), w.path, "", { kind: "worktree", worktree: w, current: here }, t, badges);
+          const target = { kind: "worktree", worktree: w, current: here };
+          // Left click opens the menu too (Open in the client, Open in a space, …), at the spot of the press.
+          return this.row(`gb-w-${i}`, "folder", here ? t.accent : t.muted, w.branch ?? (w.bare ? "bare" : "detached"), w.path, "", target, t, badges)
+            .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.menu(target, e); });
         })))));
   }
 }
