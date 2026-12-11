@@ -1,6 +1,6 @@
 {
   "app": "powermods-core-app",
-  "description": "Shared services for the mods of the kit. It makes the git worktrees of Issues, PRs, Spec Board and the Git panel: 1 folder for all of them, and 1 setup (files to copy, commands to run) for each new one.",
+  "description": "Shared services for the mods of the kit: git worktrees (one folder and setup across Issues, PRs, Spec Board and Git), background Issue Action tracking, and timed Agent Reminders.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/powermods-core-app",
   "required": true,
   "settings": [
@@ -28,6 +28,14 @@
       "args": { "name": "powermods-core" },
       "button": "Edit…",
       "hint": "Commands that run in every new worktree (for example npx to install plugins), before the commands of the repository."
+    },
+    {
+      "id": "reminderSound",
+      "type": "bool",
+      "key": "powermods-core.reminderSound",
+      "default": true,
+      "label": "Reminder alert sound",
+      "hint": "Play Herdr's blocked alert sound once when an agent reminder becomes due."
     }
   ]
 }

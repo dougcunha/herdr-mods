@@ -6,6 +6,7 @@
 
 import { create, remove, list, locate, pathFor, preview, alive, MISSING } from "./worktree.js";
 import { issueActionsAlive } from "./issue-actions.js";
+import { remindersAlive, openReminderDialog, completeReminder } from "./reminders.js";
 
 export const VERSION = 1;
 
@@ -16,5 +17,6 @@ export function register() {
     missing: MISSING,
     worktree: { create, remove, list, locate, pathFor, preview },
     issueActions: { alive: issueActionsAlive },
+    reminders: { alive: remindersAlive, open: openReminderDialog, complete: completeReminder },
   };
 }

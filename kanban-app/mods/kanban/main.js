@@ -13,9 +13,13 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
-  setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys } from "herdr";
+  setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys, checking } from "herdr";
 import * as fs from "fs/promises";
 import { icon, tint, mono, iconButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
+import {
+  reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
+  formatRemaining, formatOverdue, fallbackTickReminders,
+} from "./reminders.js";
 
 /** The machine of an agent on another computer: its address is "<machine>/<terminal>". */
 const machineOf = (a) => (String(a?.address ?? "").includes("/") ? a.address.split("/")[0] : null);
@@ -295,6 +299,8 @@ const STR = {
     hiddenAgents: "Hidden", hideAgent: "Hide agent", restoreAgent: "Restore agent", restoreAll: "Restore all",
     showHiddenAgents: "Show hidden agents ({n})", hideHiddenAgents: "Hide the Hidden column",
     allAgentsHidden: "All agents are hidden", allAgentsHiddenHint: "Open the Hidden column to view or restore them.", openHiddenCol: "Show hidden",
+    remind: "Set reminder", editRemind: "Edit reminder", snooze: "Snooze", reminderDue: "Reminder",
+    markDone: "Mark reminder done", doneShort: "Done", remindIn: "in {t}", dueAgo: "{t}",
   },
   pt: {
     title: "Agentes", search: "Buscar agentes…",
@@ -348,6 +354,8 @@ const STR = {
     hiddenAgents: "Ocultos", hideAgent: "Ocultar agente", restoreAgent: "Restaurar agente", restoreAll: "Restaurar todos",
     showHiddenAgents: "Mostrar agentes ocultos ({n})", hideHiddenAgents: "Ocultar a coluna Ocultos",
     allAgentsHidden: "Todos os agentes estão ocultos", allAgentsHiddenHint: "Abra a coluna Ocultos para vê-los ou restaurá-los.", openHiddenCol: "Mostrar ocultos",
+    remind: "Definir lembrete", editRemind: "Editar lembrete", snooze: "Adiar", reminderDue: "Lembrete",
+    markDone: "Concluir lembrete", doneShort: "Concluir", remindIn: "em {t}", dueAgo: "{t}",
   },
 };
 
@@ -500,6 +508,10 @@ export default class Kanban extends View {
       });
     } else {
       cx.timer.every(30000, (cx) => { if (window()?.visible !== false) cx.notify(); }); // keeps "3 min ago" fresh
+      if (!checking()) {
+        cx.timer.every(2000, () => fallbackTickReminders());
+        cx.timer.every(15000, (cx) => { if (window()?.visible !== false && hasActiveReminders()) cx.notify(); });
+      }
     }
     // The subagents run on their own: look again now and then at the agents known to wait, so a
     // limit of time or a lost session cannot keep a card here for good.
@@ -1573,6 +1585,9 @@ export default class Kanban extends View {
     const pane = panes().find((p) => p.pane === a.pane);
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
+    const rem = isHidden ? null : reminderOf(a.address);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
     const name = a.program?.name || a.app || "Agent";
     const { text: title } = this.cardTitle(a, name);
     const head = a.space_name || name;
@@ -1586,8 +1601,8 @@ export default class Kanban extends View {
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().px(9).py(7).gap(4).rounded(9).cursor_pointer()
       .bg(selected ? t.raised : t.background)
-      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : machine ? tint(remoteColor(t), "88") : t.border)
-      .when(selected || hot, (e) => e.shadow_md())
+      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : due ? tint(alertColor, "aa") : machine ? tint(remoteColor(t), "88") : t.border)
+      .when(selected || hot || due, (e) => e.shadow_md())
       .hover((s) => s.bg(t.raised))
       .on_hover((hovered, cx) => {
         const next = hovered ? a.address : this.hoverCard === a.address ? null : this.hoverCard;
@@ -1604,12 +1619,15 @@ export default class Kanban extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(line))
         .when(over, (e) => e
           .when(Boolean(a.wait), (e) => e.child(small("notwait", "check", () => this.dismissWaiting(a), this.s("notWaiting"))))
+          .when(!isHidden, (e) => e.child(small("remind", "clock", () => this.openReminder(a),
+            rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), Boolean(rem), due ? alertColor : rem ? t.accent : undefined)))
           .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(small("rename", "pencil", () => this.openNamer(a), this.s("rename"))))
           .child(small("clone", "copy", () => this.openClone(a), this.s("duplicate")))
           .when(!isHidden, (e) => e.child(small("hide-agent", "eye-off", () => this.hideAgent(a.address), this.s("hideAgent"))))
           .child(small("pin", "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), this.s(a.pinned ? "unpin" : "pin"), a.pinned))
           .child(small("open", "open", () => this.openInTab(a), this.s("open"))))
-        .when(isHidden, (e) => e.child(small("restore-agent", "eye", () => this.restoreAgent(a.address), this.s("restoreAgent"), false, t.accent))));
+        .when(isHidden, (e) => e.child(small("restore-agent", "eye", () => this.restoreAgent(a.address), this.s("restoreAgent"), false, t.accent))))
+      .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, true)));
   }
 
   /** The title of a card: the name of its tab when a person named the tab (not a number, not the
@@ -1618,6 +1636,122 @@ export default class Kanban extends View {
     const tabName = String(a.tab_name ?? "").trim();
     const named = Boolean(tabName) && !/^\d+$/.test(tabName) && tabName !== programName;
     return named ? { text: tabName, named, agentTitle: (a.title || "").trim() } : { text: (a.title || "").trim(), named };
+  }
+
+  /** Opens the Agent Reminder dialog for this card. */
+  openReminder(a) {
+    const name = a.program?.name || a.app || "Agent";
+    const { text: title } = this.cardTitle(a, name);
+    openReminderDialog(a, title || a.space_name || name);
+  }
+
+  reminderStrip(a, t, rem, compact = false) {
+    const due = rem.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    const now = Date.now();
+    if (!due) {
+      return h_flex()
+        .id(`kb-rem-${a.address}`)
+        .w_full()
+        .px(7)
+        .py(compact ? 3 : 4)
+        .gap(5)
+        .rounded(7)
+        .items_center()
+        .bg(tint(t.accent, "16"))
+        .border_1()
+        .border_color(tint(t.accent, "44"))
+        .cursor_pointer()
+        .hover((s) => s.bg(tint(t.accent, "24")))
+        .tooltip(rem.note ? `${rem.note} · ${this.s("editRemind")}` : this.s("editRemind"))
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.openReminder(a);
+        })
+        .child(svg(icon("clock")).size(11).flex_none().text_color(t.accent))
+        .child(div().flex_none().text_size(11).font_semibold().text_color(t.accent)
+          .child(this.s("remindIn", { t: formatRemaining(rem.dueAt, now) })))
+        .when(Boolean(rem.note), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(rem.note)))
+        .when(!rem.note, (e) => e.child(div().flex_1()))
+        .child(div()
+          .id(`kb-rem-done-${a.address}`)
+          .flex_none()
+          .p(2)
+          .rounded(4)
+          .text_color(t.muted)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(this.s("markDone"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            completeReminder(a.address);
+            cx.notify();
+          })
+          .child(svg(icon("check")).size(11.5)));
+    }
+    return h_flex()
+      .id(`kb-rem-${a.address}`)
+      .w_full()
+      .px(7)
+      .py(compact ? 4 : 5)
+      .gap(5)
+      .rounded(7)
+      .items_center()
+      .bg(tint(alertColor, "22"))
+      .border_1()
+      .border_color(tint(alertColor, "77"))
+      .tooltip(rem.note ? `${rem.note} (${formatOverdue(rem.dueAt, now)})` : `${this.s("reminderDue")} (${formatOverdue(rem.dueAt, now)})`)
+      .child(svg(icon("clock")).size(11.5).flex_none().text_color(alertColor).loop("opacity", { from: 0.4, to: 1, period: 1000 }))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(h_flex().gap(4).items_center()
+          .child(div().flex_none().text_size(11).font_semibold().text_color(alertColor).child(this.s("reminderDue")))
+          .child(div().flex_none().text_size(10).text_color(t.muted).child(formatOverdue(rem.dueAt, now))))
+        .when(Boolean(rem.note), (e) => e.child(div().truncate().text_size(11).text_color(t.foreground).child(rem.note))))
+      .child(h_flex().flex_none().gap(4).items_center()
+        .child(div()
+          .id(`kb-rem-snooze-${a.address}`)
+          .flex_none()
+          .px(5)
+          .py(2)
+          .rounded(5)
+          .bg(tint(t.foreground, "12"))
+          .text_size(10.5)
+          .font_medium()
+          .text_color(t.foreground)
+          .cursor_pointer()
+          .hover((s) => s.bg(tint(t.foreground, "20")))
+          .tooltip(this.s("snooze"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.openReminder(a);
+          })
+          .child(this.s("snooze")))
+        .child(h_flex()
+          .id(`kb-rem-done-${a.address}`)
+          .flex_none()
+          .px(5)
+          .py(2)
+          .gap(3)
+          .rounded(5)
+          .items_center()
+          .bg(tint(alertColor, "2e"))
+          .text_size(10.5)
+          .font_semibold()
+          .text_color(alertColor)
+          .cursor_pointer()
+          .hover((s) => s.bg(tint(alertColor, "48")))
+          .tooltip(this.s("markDone"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            completeReminder(a.address);
+            cx.notify();
+          })
+          .child(svg(icon("check")).size(10.5))
+          .child(this.s("doneShort"))));
   }
 
   /** The tab-namer dialog for the tab of this agent. */
@@ -1644,6 +1778,9 @@ export default class Kanban extends View {
     const since = a.status === "working" ? tab?.working_since ?? tab?.changed_at : tab?.changed_at;
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
+    const rem = isHidden ? null : reminderOf(a.address);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
     const name = a.program?.name || a.app || "Agent";
     // A tab that a person named gives the card its title (the agent's own title goes to the tooltip).
     const { text: title, named, agentTitle } = this.cardTitle(a, name);
@@ -1653,8 +1790,8 @@ export default class Kanban extends View {
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().p(compact ? 9 : 12).gap(compact ? 7 : 9).rounded(compact ? 10 : 12).cursor_pointer()
       .bg(selected ? t.raised : t.background)
-      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : machine ? tint(remoteColor(t), "88") : t.border)
-      .when(selected || hot, (e) => e.shadow_md())
+      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : due ? tint(alertColor, "aa") : machine ? tint(remoteColor(t), "88") : t.border)
+      .when(selected || hot || due, (e) => e.shadow_md())
       .hover((s) => s.bg(t.raised))
       .on_click(() => this.select(a))
       .when(a.status === "working", (e) => e.child(
@@ -1677,10 +1814,13 @@ export default class Kanban extends View {
         .when(Boolean(branch), (e) => e.child(pill(t, { label: branch, symbol: "branch", code: true })))
         // No pill that repeats the head of the card (the space, the program) or the branch.
         .when(Boolean(folder) && folder !== branch && folder !== a.space_name, (e) => e.child(pill(t, { label: folder, symbol: "folder" }))))
+      .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, compact)))
       .child(h_flex().h(22).gap(2).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.age(since)))
         .when(Boolean(a.wait), (e) => e.child(iconButton(t, `notwait-${a.address}`, "check", () => this.dismissWaiting(a),
           { tooltip: this.s("notWaiting"), size: 22, glyph: 12, color: t.dim })))
+        .when(!isHidden, (e) => e.child(iconButton(t, `remind-${a.address}`, "clock", () => this.openReminder(a),
+          { active: Boolean(rem), tooltip: rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), size: 22, glyph: 12, color: due ? alertColor : rem ? t.accent : t.dim })))
         .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(iconButton(t, `rename-${a.address}`, "pencil", () => this.openNamer(a),
           { tooltip: this.s("rename"), size: 22, glyph: 12, color: t.dim })))
         .child(iconButton(t, `clone-${a.address}`, "copy", () => this.openClone(a),
@@ -1811,8 +1951,9 @@ export default class Kanban extends View {
     const totalHidden = all.filter((a) => hiddenSet.has(a.address)).length;
     const showHidden = this.showHiddenCol() && totalHidden > 0;
     const shown = this.visible();
+    const isDue = (a) => reminderOf(a.address)?.status === "due";
     const byStatus = (id) => shown.filter((a) => a.status === id)
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
+      .sort((a, b) => (isDue(b) ? 1 : 0) - (isDue(a) ? 1 : 0) || Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
     const cols = this.columns().filter((c) => !hidden.has(c.id));
     // agent.next and agent.prev walk the active cards in the order they show.
     setAgentOrder(cols.flatMap((c) => byStatus(c.id)).map((a) => a.address));

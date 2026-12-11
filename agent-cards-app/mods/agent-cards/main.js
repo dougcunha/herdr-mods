@@ -11,6 +11,10 @@ import { stage, STYLES } from "./robot.js";
 import { WaitingTracker } from "./waiting.js";
 import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
 import { syncStyleSounds } from "./sounds.js";
+import {
+  reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
+  formatRemaining, formatOverdue, fallbackTickReminders,
+} from "./reminders.js";
 
 // The mods-hub setting "Animation": the style of the scene on each card.
 const KEY_STYLE = "agent-cards.animation";
@@ -215,6 +219,7 @@ export default class AgentCards extends View {
     this.demo = false;
     this.demoPins = new Set(["demo-3"]);
     this.demoHidden = new Set();
+    this.demoReminders = new Map();
     this.panelW = null;
     this.pruneSig = null;
     // Cards whose sub-agents are folded.
@@ -259,6 +264,10 @@ export default class AgentCards extends View {
     this.ctxBusy = false;
     this.ctxDue = false;
     if (!checking()) {
+      cx.timer.every(2000, () => fallbackTickReminders());
+      cx.timer.every(15000, (cx) => {
+        if (window()?.visible !== false && (hasActiveReminders() || this.demoReminders.size > 0)) cx.notify();
+      });
       cx.timer.every(4000, (cx) => {
         if (!contextUsageOn()) return;
         if (window()?.visible === false) { this.ctxDue = true; return; }
@@ -280,6 +289,16 @@ export default class AgentCards extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "demo") this.demo = !this.demo;
+        if (c === "demo-reminder") {
+          this.demo = true;
+          if (this.demoReminders.size > 0) {
+            this.demoReminders.clear();
+          } else {
+            const now = Date.now();
+            this.demoReminders.set("demo-1", { address: "demo-1", status: "due", dueAt: now - 3 * 60000, note: "Review PR #42 feedback" });
+            this.demoReminders.set("demo-4", { address: "demo-4", status: "scheduled", dueAt: now + 12 * 60000, note: "Run full test suite" });
+          }
+        }
         if (c === "needs-you") setShared(KEY_NEEDS_YOU, !needsYouFirst());
         if (c === "style") setShared(KEY_STYLE, STYLES[(STYLES.indexOf(animStyle()) + 1) % STYLES.length]);
         if (c === "tab") {
@@ -647,6 +666,139 @@ export default class AgentCards extends View {
         cx.notify();
       })
       .child(svg("mods/workspace-chrome/check.svg").size(13));
+  }
+
+  activeReminder(a) {
+    return a.demo ? (this.demoReminders.get(a.address) ?? null) : reminderOf(a.address);
+  }
+
+  doneReminder(a) {
+    if (a.demo) this.demoReminders.delete(a.address);
+    else completeReminder(a.address);
+  }
+
+  remindButton(t, a, info, rem) {
+    const due = rem?.status === "due";
+    const sched = rem?.status === "scheduled";
+    const color = due ? (t.ansi3 || t.blocked) : sched ? t.accent : t.dim;
+    const tip = due ? "Snooze or complete reminder" : sched ? "Edit reminder" : "Set reminder";
+    return div()
+      .id(`remind-${a.address}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .text_color(color)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(due || sched ? color : t.foreground))
+      .tooltip(tip)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        openReminderDialog(a, info.name);
+      })
+      .child(svg("mods/agent-cards/clock.svg").size(13));
+  }
+
+  reminderStrip(t, a, info, rem, now) {
+    const due = rem.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    if (!due) {
+      return h_flex()
+        .id(`rem-${a.address}`)
+        .mt(6)
+        .px(8)
+        .py(4)
+        .gap(6)
+        .rounded(7)
+        .items_center()
+        .bg(withAlpha(t.accent, "16"))
+        .border(1)
+        .border_color(withAlpha(t.accent, "44"))
+        .cursor_pointer()
+        .hover((s) => s.bg(withAlpha(t.accent, "24")))
+        .tooltip(rem.note ? `${rem.note} · Click to edit` : "Scheduled reminder · Click to edit")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          openReminderDialog(a, info.name);
+        })
+        .child(svg("mods/agent-cards/clock.svg").size(11.5).flex_none().text_color(t.accent))
+        .child(div().flex_none().text_size(11).font_semibold().text_color(t.accent).child(`in ${formatRemaining(rem.dueAt, now)}`))
+        .when(Boolean(rem.note), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(rem.note)))
+        .when(!rem.note, (el) => el.child(div().flex_1()))
+        .child(div()
+          .id(`rem-done-${a.address}`)
+          .flex_none()
+          .p(2)
+          .rounded(4)
+          .text_color(t.muted)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Mark reminder done")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.doneReminder(a);
+            cx.notify();
+          })
+          .child(svg("mods/workspace-chrome/check.svg").size(12)));
+    }
+    return h_flex()
+      .id(`rem-${a.address}`)
+      .mt(6)
+      .px(8)
+      .py(5)
+      .gap(6)
+      .rounded(7)
+      .items_center()
+      .bg(withAlpha(alertColor, "22"))
+      .border(1)
+      .border_color(withAlpha(alertColor, "77"))
+      .tooltip(rem.note ? `${rem.note} (due ${formatOverdue(rem.dueAt, now)})` : `Reminder due ${formatOverdue(rem.dueAt, now)}`)
+      .child(svg("mods/agent-cards/clock.svg").size(12).flex_none().text_color(alertColor).loop("opacity", { from: 0.4, to: 1, period: 1000 }))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(h_flex().gap(5).items_center()
+          .child(div().flex_none().text_size(11).font_semibold().text_color(alertColor).child("Reminder"))
+          .child(div().flex_none().text_size(10.5).text_color(t.muted).child(formatOverdue(rem.dueAt, now))))
+        .when(Boolean(rem.note), (el) => el.child(div().truncate().text_size(11.5).text_color(t.foreground).child(rem.note))))
+      .child(h_flex().flex_none().gap(4).items_center()
+        .child(div()
+          .id(`rem-snooze-${a.address}`)
+          .flex_none()
+          .px(6)
+          .py(2)
+          .rounded(5)
+          .bg(withAlpha(t.foreground, "12"))
+          .text_size(10.5)
+          .font_medium()
+          .text_color(t.foreground)
+          .cursor_pointer()
+          .hover((s) => s.bg(withAlpha(t.foreground, "20")))
+          .tooltip("Snooze reminder")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            openReminderDialog(a, info.name);
+          })
+          .child("Snooze"))
+        .child(h_flex()
+          .id(`rem-done-${a.address}`)
+          .flex_none()
+          .px(6)
+          .py(2)
+          .gap(3)
+          .rounded(5)
+          .items_center()
+          .bg(withAlpha(alertColor, "2e"))
+          .text_size(10.5)
+          .font_semibold()
+          .text_color(alertColor)
+          .cursor_pointer()
+          .hover((s) => s.bg(withAlpha(alertColor, "48")))
+          .tooltip("Mark reminder done")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.doneReminder(a);
+            cx.notify();
+          })
+          .child(svg("mods/workspace-chrome/check.svg").size(11))
+          .child("Done")));
   }
 
   // The pencil button: shown while the pointer is on the card. It opens the tab-namer dialog for the agent's tab.
@@ -1033,7 +1185,10 @@ export default class AgentCards extends View {
     const machine = machineOf(a);
     const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
     const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
-    const border = a.status === "blocked" ? t.blocked + "99" : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
+    const rem = this.activeReminder(a);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    const border = a.status === "blocked" ? t.blocked + "99" : due ? withAlpha(alertColor, "cc") : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
     const hovered = this.hovered === a.address;
     return v_flex()
       .id(`card-${a.address}`)
@@ -1059,6 +1214,7 @@ export default class AgentCards extends View {
             .child(div().flex_1().min_w(0).truncate().font_medium().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
             .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
             .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
+            .when(hovered && !isHidden, (el) => el.child(this.remindButton(t, a, info, rem)))
             .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
             .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
             .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
@@ -1073,15 +1229,22 @@ export default class AgentCards extends View {
             // A waiting agent tells what it waits for, next to the pill.
             .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
             .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address))))))
+      .when(Boolean(rem) && !isHidden, (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
   }
 
   // The rail: a number and a status dot for each agent.
   railRow(t, a, i) {
-    const color = t[a.status] ?? t.dim;
+    const rem = this.activeReminder(a);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    const color = due ? alertColor : (t[a.status] ?? t.dim);
     const machine = machineOf(a);
     const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
     const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
+    const tipParts = [];
+    if (ctx) tipParts.push(`${a.space_name || a.address} · ${Math.round(ctx.percentage)}% context`);
+    if (due) tipParts.push(rem.note ? `Reminder due: ${rem.note}` : "Reminder due");
     return h_flex()
       .id(`rail-${a.address}`)
       .h(26)
@@ -1089,14 +1252,14 @@ export default class AgentCards extends View {
       .flex_none()
       .items_center()
       .gap(4)
-      .when(Boolean(ctx), (el) => el.tooltip(`${a.space_name || a.address} · ${Math.round(ctx.percentage)}% context`))
+      .when(tipParts.length > 0, (el) => el.tooltip(tipParts.join(" · ")))
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(remoteColor(t))))
       .child(div().flex_1().text_right().text_color(t.muted).child(String(i + 1)))
       .child(div().size(8).flex_none().rounded(4).bg(color)
-        .when(a.status === "working" || a.status === "blocked", (el) => el.loop("opacity", { from: 0.3, to: 1, period: 900 }))
-        .when(a.status === WAITING, (el) => el.loop("opacity", { from: 0.4, to: 1, period: 1800 })));
+        .when(a.status === "working" || a.status === "blocked" || due, (el) => el.loop("opacity", { from: 0.3, to: 1, period: 900 }))
+        .when(a.status === WAITING && !due, (el) => el.loop("opacity", { from: 0.4, to: 1, period: 1800 })));
   }
 
   render(cx) {
@@ -1115,11 +1278,12 @@ export default class AgentCards extends View {
     this.listed = new Map(allAgents.map((a) => [a.address, a.status]));
     const all = terminals();
     const subsOf = new Map(allAgents.map((a) => [a.address, this.tree(all, a.address)]));
-    // A card ranks by its most urgent status, its sub-agents included.
-    const urgency = new Map(allAgents.map((a) => [a.address, Math.max(RANK[a.status] ?? 0, ...subsOf.get(a.address).map((s) => RANK[s.status] ?? 0))]));
+    // A card ranks by its most urgent status, its sub-agents and due reminders included.
+    const isDue = (a) => this.activeReminder(a)?.status === "due";
+    const urgency = new Map(allAgents.map((a) => [a.address, Math.max(RANK[a.status] ?? 0, isDue(a) ? RANK.blocked : 0, ...subsOf.get(a.address).map((s) => RANK[s.status] ?? 0))]));
     const since = (a) => this.changed[a.address]?.at ?? 0;
     const first = needsYouFirst();
-    const top = (a) => (first && a.status === "blocked" ? 1 : 0);
+    const top = (a) => (first && (a.status === "blocked" || isDue(a)) ? 1 : 0);
     allAgents.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
 
     // Each card reads its tab (or the agent's title) as the name and its space as the detail.
@@ -1170,11 +1334,11 @@ export default class AgentCards extends View {
     const blockedByMachine = new Set(alertSource.filter((c) => c.a.status === "blocked").map((c) => machineKey(machineOf(c.a))));
     const draw = (c) => this.card(t, c.a, c.info, now, c.subs, false);
     const drawHidden = (c) => this.card(t, c.a, c.info, now, c.subs, true);
-    // "Needs you first": the blocked cards at the top, a space that grows, a line,
+    // "Needs you first": the blocked and due-reminder cards at the top, a space that grows, a line,
     // and the other cards at the bottom of the panel.
     const body = !first ? cards.map(draw) : (() => {
-      const needs = cards.filter((c) => c.a.status === "blocked");
-      const rest = cards.filter((c) => c.a.status !== "blocked");
+      const needs = cards.filter((c) => c.a.status === "blocked" || isDue(c.a));
+      const rest = cards.filter((c) => c.a.status !== "blocked" && !isDue(c.a));
       return [
         ...needs.map(draw),
         div().id("ac-spacer").flex_1(),

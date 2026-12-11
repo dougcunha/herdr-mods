@@ -3,22 +3,29 @@
 // See DESIGN.md in the herdr-mods repository.
 //
 // Roles (props.part):
-//   "status"  the status bar item ("ModsCore"). It keeps the core loaded, puts the API on globalThis and runs the queue.
-//   "trust"   the dialog that asks before the commands of a repository's .herdr/worktree.json run.
-//   (none)    the dialog (mod.open:powermods-core): the setup commands of the Settings.
+//   "status"   the status bar item ("ModsCore"). It keeps the core loaded, puts the API on globalThis and runs the queue.
+//   "trust"    the dialog that asks before the commands of a repository's .herdr/worktree.json run.
+//   "reminder" the dialog for setting, editing, snoozing, or completing an agent reminder.
+//   (none)     the dialog (mod.open:powermods-core): the setup commands of the Settings.
 // The last worktrees show in the Worktrees tab of the PowerMods dialog (mods-hub); a click on the status
 // item opens that tab.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { theme, props, shared, setShared, closeOverlay, run, nextCommand } from "herdr";
+import { theme, props, shared, setShared, closeOverlay, run, nextCommand, notify } from "herdr";
 import { register } from "./api.js";
 import { STATE, pump, leave, jobs } from "./worktree.js";
 import { pumpIssueActions, activeIssueActionCount } from "./issue-actions.js";
+import {
+  pumpReminders, dueReminders, scheduledReminders, openReminderDialog,
+  completeReminder, resolveFocusedAgent, focusNextDue, agentLabel,
+} from "./reminders.js";
+import { initReminderDialog, renderReminderDialog } from "./reminder-dialog.js";
 import { KEY, rootSetting, filesSetting, globalCommands, migrateSettings } from "./paths.js";
 
 const MOD = "powermods-core";
 const ICON = "mods/powermods-core/core.svg";
+const CLOCK_ICON = "mods/powermods-core/clock.svg";
 const RUNNING = new Set(["git", "copy", "trust", "setup"]);
 const STATE_TEXT = { git: "git worktree add", copy: "copying files", trust: "waiting for your answer", setup: "setup running", done: "done", failed: "failed" };
 
@@ -41,7 +48,7 @@ export default class PowerModsCore extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["status", "trust"].includes(this.props.part) ? this.props.part : "dialog";
+    this.part = ["status", "trust", "reminder"].includes(this.props.part) ? this.props.part : "dialog";
     register();
     this.handle = cx.focus_handle();
 
@@ -50,16 +57,34 @@ export default class PowerModsCore extends View {
       migrateSettings();
       pump(cx, this.copy);
       pumpIssueActions(cx, this.copy);
-      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); });
+      pumpReminders(cx);
+      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); });
       // `herdr-app do powermods-core.open` opens the dialog of the setup commands, `.worktrees` the
-      // Worktrees tab of PowerMods (for tests from the shell).
+      // Worktrees tab of PowerMods, `.remind` / `.remind-done` act on the focused agent.
       cx.spawn(async () => {
         for (;;) {
           const c = await nextCommand();
           if (c === "open") run("mod.open", { name: MOD });
           if (c === "worktrees") openWorktrees();
+          if (c === "remind") {
+            const target = resolveFocusedAgent();
+            if (target) openReminderDialog(target);
+            else notify({ title: "No focused agent", body: "Focus an agent pane first to set a reminder.", level: "info", timeout: 4000 });
+          }
+          if (c === "remind-done") {
+            const target = resolveFocusedAgent();
+            if (target && completeReminder(target.address)) {
+              notify({ title: "Reminder completed", body: agentLabel(target), level: "success", timeout: 3000 });
+            } else {
+              notify({ title: "No active reminder", body: "The focused agent has no active reminder.", level: "info", timeout: 3000 });
+            }
+          }
         }
       });
+      return;
+    }
+    if (this.part === "reminder") {
+      initReminderDialog(this, cx);
       return;
     }
     if (this.part === "trust") {
@@ -99,6 +124,7 @@ export default class PowerModsCore extends View {
     const t = theme();
     if (this.part === "status") return this.statusView(t);
     if (this.part === "trust") return this.trustView(t);
+    if (this.part === "reminder") return renderReminderDialog(this, t);
     return this.dialogView(t);
   }
 
@@ -107,18 +133,33 @@ export default class PowerModsCore extends View {
   statusView(t) {
     const running = jobs().filter((j) => RUNNING.has(j.state));
     const actRunning = activeIssueActionCount();
+    const due = dueReminders();
+    const sched = scheduledReminders();
     const totalRunning = running.length + actRunning;
     const failed = jobs().find((j) => j.state === "failed" && Date.now() - (j.ended ?? j.at) < 10 * 60000);
     const color = totalRunning ? t.working : failed ? t.blocked : t.dim;
+    const alertColor = t.ansi3 || t.blocked;
     // "ModsCore", with the number of running setups / issue actions after it.
     const parts = [];
     if (running.length) parts.push(`${running.map((j) => `${j.branch ?? "?"} (${STATE_TEXT[j.state]})`).join(", ")}`);
     if (actRunning) parts.push(`${actRunning} issue ${actRunning === 1 ? "action" : "actions"} running`);
-    const tip = totalRunning ? `PowerMods Core: ${parts.join(" · ")}. Click to see the worktrees.`
+    if (due.length) parts.push(`${due.length} reminder${due.length === 1 ? "" : "s"} due`);
+    if (sched.length) parts.push(`Scheduled reminders: ${sched.map((r) => r.note ? `${r.label} (${r.note})` : r.label).join(", ")}`);
+    const baseTip = totalRunning ? `PowerMods Core: ${parts.join(" · ")}. Click to see the worktrees.`
       : failed ? `PowerMods Core: the setup of ${failed.branch ?? "a worktree"} failed. Click to see the worktrees.`
-      : "PowerMods Core: the worktrees and background issue actions of the kit. Click to see worktrees.";
-    return h_flex().id("pmc-status").size_full().pr(8).items_center().justify_end()
+      : "PowerMods Core: worktrees, background issue actions, and agent reminders. Click to see worktrees.";
+    const tip = !totalRunning && parts.length ? `${baseTip} (${parts.join(" · ")})` : baseTip;
+    const dueTip = `Reminders due: ${due.map((r) => (r.note ? `${r.label} — ${r.note}` : r.label)).join(", ")}. Click to focus.`;
+    return h_flex().id("pmc-status").size_full().pr(8).gap(4).items_center().justify_end()
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8)
+      .when(due.length > 0, (row) => row.child(h_flex().id("pmc-reminders-due").h(20).px(6).gap(4).items_center().rounded(5).cursor_pointer()
+        .bg(`${alertColor}24`)
+        .text_color(alertColor)
+        .hover((s) => s.bg(`${alertColor}3a`))
+        .tooltip(dueTip)
+        .on_click(() => focusNextDue())
+        .child(svg(CLOCK_ICON).size(11.5).loop("opacity", { from: 0.45, to: 1, period: 1000 }))
+        .child(div().font_semibold().child(String(due.length)))))
       .child(h_flex().id("pmc-open").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
         .text_color(color)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
