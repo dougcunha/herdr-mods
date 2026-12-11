@@ -347,14 +347,6 @@ const currentName = (ctx) => ctx.current ?? "HEAD";
 const section = (...items) => items.filter(Boolean);
 const item = (label, icon, action) => ({ label, icon, action });
 
-// "Resolve in merge tool": git mergetool in a new terminal tab of the repository. Git starts the merge tool of the
-// person's config (merge.tool), asks "Was the merge successful?" when the tool's exit code is not trusted, and
-// stages each file that the person resolved. A merge tool is a desktop program: not for a folder on another machine.
-export function mergeToolAction(paths, ctx) {
-  const name = paths.length === 1 ? `Merge ${String(paths[0]).split("/").pop()}` : `Merge ${paths.length} files`;
-  return { type: "newTab", folder: ctx.root, name, argv: ["git", "mergetool", "--no-prompt", "--", ...paths] };
-}
-
 // The right-click menu for a commit, a label part or the uncommitted row:
 // Git Graph's menus, minus what needs VS Code. Sections are separated.
 export function menuFor(target, ctx) {
@@ -369,7 +361,7 @@ export function menuFor(target, ctx) {
         target.side === "staged" && item("Unstage", "minus", { type: "unstage", paths, unborn: !ctx.head }),
         target.side === "conflict" && item(oursRef ? `Keep ours (${oursRef})` : "Keep ours (current)", "check", { type: "resolveConflict", side: "ours", paths, label: oursRef }),
         target.side === "conflict" && item(theirsRef ? `Accept theirs (${theirsRef})` : "Accept theirs (incoming)", "check", { type: "resolveConflict", side: "theirs", paths, label: theirsRef }),
-        target.side === "conflict" && !ctx.on && item("Resolve in merge tool", "merge", mergeToolAction(paths, ctx)),
+        target.side === "conflict" && !ctx.on && item("Resolve in merge tool", "merge", { type: "mergeTool", paths }),
         target.side === "conflict" && item("Mark resolved (stage)", "plus", { type: "stage", paths }),
         target.side !== "conflict" && item("Stash file…", "stash", { type: "stashFiles", paths }),
         target.side === "unstaged" && item(f.untracked ? "Delete file…" : "Discard changes…", "trash", { type: "discard", paths: f.untracked ? [] : paths, untracked: f.untracked ? paths : [] })),
@@ -393,7 +385,7 @@ export function menuFor(target, ctx) {
         target.side === "staged" && n > 0 && item(`Unstage ${n} files`, "minus", { type: "unstage", paths, unborn: !ctx.head }),
         target.side === "conflict" && n > 0 && item(oursRef ? `Keep ours (${oursRef}) for ${n} files` : `Keep ours for ${n} files`, "check", { type: "resolveConflict", side: "ours", paths, label: oursRef }),
         target.side === "conflict" && n > 0 && item(theirsRef ? `Accept theirs (${theirsRef}) for ${n} files` : `Accept theirs for ${n} files`, "check", { type: "resolveConflict", side: "theirs", paths, label: theirsRef }),
-        target.side === "conflict" && n > 0 && !ctx.on && item(`Resolve ${n} files in merge tool`, "merge", mergeToolAction(paths, ctx)),
+        target.side === "conflict" && n > 0 && !ctx.on && item(`Resolve ${n} files in merge tool`, "merge", { type: "mergeTool", paths }),
         target.side === "conflict" && n > 0 && item(`Mark ${n} files resolved (stage)`, "plus", { type: "stage", paths }),
         target.side !== "conflict" && n > 0 && item(`Stash ${n} files…`, "stash", { type: "stashFiles", paths }),
         target.side === "unstaged" && n > 0 && item(`${untracked.length === n ? "Delete" : "Discard"} ${n} files…`, "trash", { type: "discard", paths: tracked, untracked })),

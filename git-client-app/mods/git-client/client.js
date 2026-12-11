@@ -307,6 +307,7 @@ export class Client {
     else if (c === "refresh") this.refreshAll(cx);
     else if (c === "main-repo") { const r = repoOf(this.history.root, this.history.commonDir); if (r.worktree && r.mainRoot) this.jumpTo(r.mainRoot, this.history.on, cx); }
     else if (c === "follow-terminal") this.followTerminal(cx);
+    else if (c === "merge-tool") this.changes.resolveInMergeTool(cx);
     else if (c.startsWith("worktree:")) this.jumpTo(c.slice(9), this.history.on, cx);
     else if (c === "commit") { this.setTab("changes", cx); this.changes.command(c, cx); }
     else this.changes.command(c, cx);

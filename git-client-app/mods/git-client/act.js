@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces } from "herdr";
+import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces, window } from "herdr";
 import { dialogFor, dialogHeight, doneText } from "./git.js";
 import { describeError, errorDialogHeight } from "./errors.js";
 import { samePath } from "./refs.js";
@@ -90,6 +90,61 @@ export function openWorktree(path, on, name = null) {
   const space = pane ? spaces().find((s) => s.tabs.some((t) => t.id === pane.tab) && (s.machine ?? null) === (on ?? null)) : null;
   if (space) { run("space.select", { id: space.id }); return; }
   run("space.new", { folder: path, machine: on ?? "", ...(name ? { name } : {}) });
+}
+
+// A PowerShell script for -EncodedCommand: base64 of its UTF-16LE text, so no quote of a path can break it.
+function encodePs(script) {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes = [];
+  for (let i = 0; i < script.length; i++) { const c = script.charCodeAt(i); bytes.push(c & 255, c >> 8); }
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0);
+    out += abc[(n >> 18) & 63] + abc[(n >> 12) & 63] + (b === undefined ? "=" : abc[(n >> 6) & 63]) + (c === undefined ? "=" : abc[n & 63]);
+  }
+  return out;
+}
+
+// Opens files in conflict in the merge tool of the person's git config (merge.tool), with no terminal: git mergetool
+// runs hidden and on its own, and this returns at once. When the tool closes, git stages each file that it saved.
+// A file left as it was stays in conflict: git's question "Was the merge successful?" reads an empty input.
+// A merge tool is a desktop program: not for a folder on another machine.
+export async function openMergeTool(paths, ctx) {
+  if (!ctx?.root || ctx.on || !paths?.length) return;
+  const set = await exec("git", ["config", "--get", "merge.tool"], { cwd: ctx.root }).catch(() => null);
+  const tool = set?.code === 0 ? set.stdout.trim() : "";
+  if (!tool) {
+    notify({ title: "No merge tool", body: "Set one in your git config, for example: git config --global merge.tool vscode", level: "warning" });
+    return;
+  }
+  const args = ["mergetool", "--no-prompt", "--", ...paths];
+  let r;
+  if (window()?.platform === "windows") {
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    // Start-Process joins the arguments with spaces: each one goes in double quotes ([char]34).
+    const list = args.map((a) => `([char]34 + ${q(a)} + [char]34)`).join(", ");
+    const script = [
+      "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+      "$in = [IO.Path]::GetTempFileName(); $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()",
+      `Start-Process -FilePath 'git' -ArgumentList @(${list}) -WorkingDirectory ${q(ctx.root)} -WindowStyle Hidden -RedirectStandardInput $in -RedirectStandardOutput $out -RedirectStandardError $err`,
+    ].join("\n");
+    r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePs(script)], { cwd: ctx.root })
+      .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  } else {
+    r = await exec("sh", ["-c", 'nohup git mergetool --no-prompt -- "$@" </dev/null >/dev/null 2>&1 &', "sh", ...paths], { cwd: ctx.root })
+      .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  }
+  if (r.code !== 0) {
+    notify({ title: "The merge tool did not open", body: String(r.stderr || r.stdout || "").trim().slice(0, 300) || `git mergetool failed (${tool})`, level: "error" });
+    return;
+  }
+  notify({
+    title: `Opening ${tool}`,
+    body: paths.length === 1 ? `${paths[0]}: save and close the tool. Git then stages the file.`
+      : `${paths.length} files, one after the other: save and close the tool for each. Git then stages the file.`,
+    level: "info", timeout: 5000,
+  });
 }
 
 // Where a popup menu opens: the spot of the click. "pointer" is the last spot that the layout saw,
