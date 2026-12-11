@@ -1,0 +1,30 @@
+{
+  "app": "daily-log-app",
+  "description": "Your day for the team's Daily: the agent sessions of Claude Code and Codex, your commits and the uncommitted changes, grouped by repository. Go back day by day with the arrows. Reads the session files and runs git and pwsh.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/daily-log-app",
+  "settings": [
+    {
+      "id": "key",
+      "type": "key",
+      "action": "mod.open:daily-log",
+      "label": "Shortcut",
+      "hint": "Opens the Daily Log dialog. Saved in keys.json."
+    },
+    {
+      "id": "ignored",
+      "type": "text",
+      "key": "daily-log.ignored",
+      "label": "Ignored repositories",
+      "placeholder": "dotfiles, D:/tests/sandbox",
+      "hint": "Names, folders or remotes (github.com/owner/name), separated by commas. The Hide button of a card adds its repository here."
+    },
+    {
+      "id": "headless",
+      "type": "bool",
+      "key": "daily-log.headless",
+      "default": false,
+      "label": "Show headless sessions",
+      "hint": "Also show the sessions that a mod or an automation started (claude -p, codex exec) and Codex subagents."
+    }
+  ]
+}

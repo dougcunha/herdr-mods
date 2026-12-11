@@ -1,0 +1,55 @@
+# Daily Log for the Herdr app
+
+![Daily Log](preview.png)
+
+A Herdr app mod that shows your day for the team's Daily. With many agent sessions open at the same time, it is easy to lose track of what you started and what you changed. Click **Daily** in the Dock bar: the dialog shows the day by repository.
+
+- **1 card for each repository.** A repository is in the day when it has a commit of yours, an agent session in its folder, or (today) an uncommitted file changed today. Worktrees go into the card of their main repository. The same remote cloned in 2 folders is 1 card.
+- **Agent sessions.** The sessions of Claude Code and Codex of the day, also the ones that ran outside Herdr: the start and end time, the title (the AI title of Claude Code, the thread name of Codex, else the last prompt), the branch and the pull requests that the session opened. Click a session to see its last prompt, its pull requests, its folder and its session file.
+- **Your commits.** The commits of the day with the `user.email` of each repository, on every branch and worktree: time, hash, subject, branch and lines added and removed.
+- **Uncommitted changes (today).** For each checkout of the day: the number of uncommitted files and how many of them changed today. Git does not keep the working tree of a past day, so a past day shows only sessions and commits.
+- **Other.** Sessions in folders that are not in a Git repository (your home folder, Downloads).
+- **Day by day.** ← and → (the buttons or the keys) go to the previous and the next day; **Today** comes back. The day starts at midnight.
+- **Hide.** The eye button of a card leaves the repository out of every day (Settings → Daily Log → Ignored repositories). The **Hidden** chips at the end show it again.
+
+The mod only reads. It runs no agent, writes no file and uses no network.
+
+[`RECIPE.md`](RECIPE.md) describes the mod in full.
+
+## What it needs
+
+- Windows with PowerShell 7 (`pwsh`) and Git. The collector is a PowerShell script.
+- Claude Code (`~/.claude/projects/`) and/or Codex (`~/.codex/sessions/`) for the sessions.
+- [Repo Launcher](../repo-launcher-app) (optional): its repositories are checked for commits too, so a commit made outside an agent session shows. Without it, the mod checks the folders of the sessions and of your open terminals.
+
+## Install
+
+With an agent (Claude Code or any agent that can read files), paste this prompt:
+
+`Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/dougcunha/herdr-mods/tree/main/daily-log-app`
+
+Or copy the folder yourself. The Herdr app must be running. Copy `mod.json` first: without it, Herdr docks a stray copy of the mod in your layout.
+
+```sh
+cp -r daily-log-app/mods/daily-log ~/.config/herdr-app/mods/daily-log
+herdr-app check ~/.config/herdr-app/mods/daily-log
+```
+
+For a button in the Dock and Kanban bars, add this entry to `~/.config/herdr-app/dock/panels.json`:
+
+```json
+{ "id": "daily-log", "label": "Daily", "icon": "mods/daily-log/calendar.svg", "mod": "daily-log" }
+```
+
+Without the button, open it with `herdr-app do mod.open --name daily-log`, or from the command palette (**Daily Log**). A key can open it too: set one in the **Settings** tab of PowerMods.
+
+## Settings
+
+In the **Settings** tab of PowerMods (`mods-hub`):
+
+- **Ignored repositories:** names, folders or remotes (`github.com/owner/name`), separated by commas.
+- **Show headless sessions:** also show the sessions that a mod or an automation started (`claude -p`, `codex exec`) and Codex subagents. Off by default.
+
+## Next
+
+The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): a summary written by an agent with **Summarize** and a markdown file for each day, the tab titles of Herdr for each session, and the other machines of Herdr.

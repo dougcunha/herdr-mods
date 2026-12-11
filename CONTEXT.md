@@ -22,3 +22,27 @@ Rescheduling an active Agent Reminder to a new future time while preserving its 
 **Complete**:
 Explicitly clearing a Scheduled or Due Reminder to record that the follow-up is no longer needed.
 _Avoid_: Dismiss, cancel
+
+**Day** (Daily Log):
+The span from local midnight to the next midnight that the Daily Log shows; a session belongs to every day that its start-to-end span touches.
+_Avoid_: Period, workday, shift
+
+**Agent Session** (Daily Log):
+One interactive conversation of Claude Code or Codex, read from its session file on a machine, whether or not it ran inside Herdr.
+_Avoid_: Chat, run, terminal
+
+**Headless Session**:
+An Agent Session that a mod, an automation or a parent agent started without a person (`claude -p`, `codex exec`, a subagent); the Daily Log leaves it out by default.
+_Avoid_: Background agent, bot session
+
+**Repository Group**:
+The unit of the Daily Log: one repository, keyed by its origin URL, with the sessions, commits and uncommitted changes of the day from all of its worktrees.
+_Avoid_: Project, folder, workspace
+
+**Signal**:
+A fact that puts a repository into a Day: a commit by the person, an Agent Session in its folder, or (today only) an uncommitted file changed that day.
+_Avoid_: Activity, event
+
+**Other**:
+The group of Agent Sessions whose folder is not in a Git repository.
+_Avoid_: Misc, ungrouped

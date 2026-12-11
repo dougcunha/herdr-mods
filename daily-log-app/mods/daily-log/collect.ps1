@@ -28,6 +28,75 @@ function Get-Str([string]$text, [string]$name, [switch]$Last) {
   try { return [string](ConvertFrom-Json ('"' + $raw + '"')) } catch { return $raw }
 }
 
+$clock = [Diagnostics.Stopwatch]::StartNew()
+function Step([string]$name) {
+  if ($env:DAILY_LOG_DEBUG) { [Console]::Error.WriteLine("$name $($clock.ElapsedMilliseconds) ms") }
+}
+
+# A part of a file as text: the first $bytes (-Head) or the last $bytes. A session file of many MB
+# then costs little. The cut line at the edge of the part does not match the patterns below.
+function Read-Part([string]$path, [int]$bytes, [switch]$Head) {
+  $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite,Delete')
+  try {
+    $len = $fs.Length
+    $from = if ($Head) { 0 } else { [Math]::Max(0, $len - $bytes) }
+    [void]$fs.Seek($from, 'Begin')
+    $buf = [byte[]]::new([Math]::Min($bytes, $len - $from))
+    $read = 0
+    while ($read -lt $buf.Length) { $n = $fs.Read($buf, $read, $buf.Length - $read); if ($n -le 0) { break }; $read += $n }
+    return [Text.Encoding]::UTF8.GetString($buf, 0, $read)
+  } finally { $fs.Dispose() }
+}
+
+function Decode([string]$raw) {
+  if ($null -eq $raw) { return $null }
+  try { return [string](ConvertFrom-Json ('"' + $raw + '"')) } catch { return $raw }
+}
+
+# The keys of a session line itself. Inside a message every quote is escaped (\"), so a plain search
+# for '","sessionId":"' finds only the keys of a line. String searches, not regex: the text is MBs.
+$O = [StringComparison]::Ordinal
+$rxPlace = [regex]::new('"cwd":"((?:[^"\\]|\\.)*)","sessionId":"[^"]*","version":"[^"]*","gitBranch":"((?:[^"\\]|\\.)*)"')
+$rxTime = [regex]::new('"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)"')
+
+# The line that starts at $i (up to $max characters).
+function Line-At([string]$t, [int]$i, [int]$max = 200000) {
+  $nl = $t.IndexOf("`n", $i, $O)
+  $e = if ($nl -lt 0) { $t.Length } else { $nl }
+  return $t.Substring($i, [Math]::Min($e - $i, $max))
+}
+# The text around $i: the keys of a line are near each other.
+function Near([string]$t, [int]$i) {
+  $a = [Math]::Max(0, $i - 1500)
+  return $t.Substring($a, [Math]::Min($t.Length, $i + 600) - $a)
+}
+# The value of a key in the last line that starts with $start, or null.
+function Last-Line-Value([string]$t, [string]$start, [string]$key) {
+  $i = $t.LastIndexOf($start, $O)
+  if ($i -lt 0) { return $null }
+  return Get-Str (Line-At $t $i) $key
+}
+# The first (or the last) timestamp of a line of the session.
+function Find-Time([string]$t, [switch]$Last) {
+  $i = if ($Last) { $t.LastIndexOf('","timestamp":"', $O) } else { $t.IndexOf('","timestamp":"', $O) }
+  while ($i -ge 0) {
+    $m = $rxTime.Match((Near $t $i))
+    if ($m.Success) { return $m.Groups[1].Value }
+    $i = if ($Last) { if ($i -eq 0) { -1 } else { $t.LastIndexOf('","timestamp":"', $i - 1, $O) } } else { $t.IndexOf('","timestamp":"', $i + 1, $O) }
+  }
+  return $null
+}
+# The folder and the branch of the last line of the session that has them.
+function Find-Place([string]$t) {
+  $i = $t.LastIndexOf('","sessionId":"', $O)
+  while ($i -ge 0) {
+    $ms = $rxPlace.Matches((Near $t $i))
+    if ($ms.Count) { return $ms[$ms.Count - 1] }
+    $i = if ($i -eq 0) { -1 } else { $t.LastIndexOf('","sessionId":"', $i - 1, $O) }
+  }
+  return $null
+}
+
 function To-Ms([string]$iso, [datetime]$fallback) {
   if ($iso) { try { return [DateTimeOffset]::Parse($iso).ToUnixTimeMilliseconds() } catch {} }
   return ([DateTimeOffset]$fallback).ToUnixTimeMilliseconds()
@@ -41,29 +110,32 @@ if (Test-Path -LiteralPath $claudeRoot) {
   foreach ($dir in Get-ChildItem -LiteralPath $claudeRoot -Directory) {
     foreach ($f in Get-ChildItem -LiteralPath $dir.FullName -File -Filter '*.jsonl') {
       if ($f.LastWriteTime -lt $startDt) { continue }
-      $head = (Get-Content -LiteralPath $f.FullName -TotalCount 16 -Encoding utf8) -join "`n"
-      $tail = @(Get-Content -LiteralPath $f.FullName -Tail 80 -Encoding utf8)
-      $title = $null; $prompt = $null; $prs = @(); $lastTs = $null; $cwd = $null; $branch = $null
-      foreach ($line in $tail) {
-        if ($line.StartsWith('{"type":"ai-title"')) { $v = Get-Str $line 'aiTitle'; if ($v) { $title = $v }; continue }
-        if ($line.StartsWith('{"type":"last-prompt"')) { $v = Get-Str $line 'lastPrompt'; if ($v) { $prompt = $v }; continue }
-        if ($line.StartsWith('{"type":"pr-link"')) { $v = Get-Str $line 'prUrl'; if ($v -and $prs -notcontains $v) { $prs += $v }; continue }
-        # The keys of the line itself come after "message", so the last match is the line's own key.
-        $m = [regex]::Matches($line, '"timestamp":"(\d{4}-\d\d-\d\dT[^"]*)"')
-        if ($m.Count) { $lastTs = $m[$m.Count - 1].Groups[1].Value }
-        $v = Get-Str $line 'cwd' -Last; if ($v) { $cwd = $v }
-        $v = Get-Str $line 'gitBranch' -Last; if ($v) { $branch = $v }
+      $head = Read-Part $f.FullName 512KB -Head
+      # Claude Code writes its ai-title and last-prompt lines again every few turns, near the end.
+      $tail = Read-Part $f.FullName 4MB
+      $title = Last-Line-Value $tail '{"type":"ai-title"' 'aiTitle'
+      $prompt = Last-Line-Value $tail '{"type":"last-prompt"' 'lastPrompt'
+      $prs = @()
+      $i = $tail.IndexOf('{"type":"pr-link"', $O)
+      while ($i -ge 0) {
+        $v = Get-Str (Line-At $tail $i) 'prUrl'
+        if ($v -and $prs -notcontains $v) { $prs += $v }
+        $i = $tail.IndexOf('{"type":"pr-link"', $i + 1, $O)
       }
-      if (-not $cwd) { $cwd = Get-Str $head 'cwd' }
-      if (-not $branch) { $branch = Get-Str $head 'gitBranch' }
-      $entry = Get-Str $head 'entrypoint'
+      $lastTs = Find-Time $tail -Last
+      $m = Find-Place $tail
+      if (-not $m) { $m = Find-Place $head }
+      $cwd = if ($m) { Decode $m.Groups[1].Value } else { $null }
+      $branch = if ($m) { Decode $m.Groups[2].Value } else { $null }
+      $firstTs = Find-Time $head
+      $entry = if ($head -match '"entrypoint":"([^"]*)","cwd"') { $Matches[1] } else { $null }
       $sessions.Add([pscustomobject]@{
           agent    = 'claude'
           id       = $f.BaseName
           file     = $f.FullName
           cwd      = $cwd
           branch   = $branch
-          start    = To-Ms (Get-Str $head 'timestamp') $f.CreationTime
+          start    = To-Ms $firstTs $f.CreationTime
           end      = To-Ms $lastTs $f.LastWriteTime
           title    = $title
           prompt   = $prompt
@@ -73,6 +145,8 @@ if (Test-Path -LiteralPath $claudeRoot) {
     }
   }
 }
+
+Step 'claude'
 
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl; names in session_index.jsonl ---
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $userHome '.codex' }
@@ -114,6 +188,8 @@ if (Test-Path -LiteralPath $codexRoot) {
   }
 }
 
+Step 'codex'
+
 # --- Git: the folders to check are the session folders and the given folders ---
 $extra = @()
 if ($Folders) {
@@ -124,11 +200,13 @@ $folderList = @(@($extra) + @($sessions | ForEach-Object { $_.cwd }) | Where-Obj
 # Stage 1: the checkout (top), the shared .git folder (common) and the checkout's own .git folder.
 $resolved = @($folderList | ForEach-Object -ThrottleLimit 8 -Parallel {
     $f = $_
-    if (-not (Test-Path -LiteralPath $f)) { return [pscustomobject]@{ folder = $f; top = $null } }
+    if (-not (Test-Path -LiteralPath $f)) { return [pscustomobject]@{ folder = $f; top = $null; missing = $true } }
     $o = @(git -C $f rev-parse --path-format=absolute --show-toplevel --git-common-dir --absolute-git-dir 2>$null)
     if ($LASTEXITCODE -eq 0 -and $o.Count -ge 3) { [pscustomobject]@{ folder = $f; top = $o[0]; common = $o[1]; gitdir = $o[2] } }
     else { [pscustomobject]@{ folder = $f; top = $null } }
   })
+
+Step 'resolve'
 
 # Stage 2: 1 item for each repository (common), with each of its checkouts.
 $since = ([DateTimeOffset]$startDt).ToString('yyyy-MM-ddTHH:mm:sszzz')
@@ -150,7 +228,7 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     if ($active) {
       $email = (git -C $main config user.email 2>$null | Select-Object -First 1)
       if ($email) {
-        $log = (git -c core.quotepath=false -C $main log --exclude=refs/stash --all --no-merges -F "--author=$email" $sinceArg $untilArg '--format=%x1e%h%x1f%at%x1f%S%x1f%s' --shortstat 2>$null) -join "`n"
+        $log = (git -c core.quotepath=false -C $main log --exclude=refs/stash --exclude=refs/remotes/*/HEAD --all --no-merges -F "--author=$email" $sinceArg $untilArg '--format=%x1e%h%x1f%at%x1f%S%x1f%s' --shortstat 2>$null) -join "`n"
       }
     }
     $items = foreach ($c in $checkouts) {
@@ -181,8 +259,10 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     }
   })
 
+Step 'git'
+
 [pscustomobject]@{
   sessions = @($sessions)
-  folders  = @($resolved | ForEach-Object { [pscustomobject]@{ folder = $_.folder; top = $_.top } })
+  folders  = @($resolved | ForEach-Object { [pscustomobject]@{ folder = $_.folder; top = $_.top; missing = [bool]$_.missing } })
   repos    = $repos
 } | ConvertTo-Json -Depth 8 -Compress
