@@ -1214,7 +1214,7 @@ export default class AgentCards extends View {
             .child(div().flex_1().min_w(0).truncate().font_medium().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
             .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
             .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
-            .when(hovered && !isHidden, (el) => el.child(this.remindButton(t, a, info, rem)))
+            .when(hovered, (el) => el.child(this.remindButton(t, a, info, rem)))
             .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
             .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
             .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
