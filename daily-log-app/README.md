@@ -4,6 +4,7 @@
 
 A Herdr app mod that shows your day for the team's Daily. With many agent sessions open at the same time, it is easy to lose track of what you started and what you changed. Click **Daily** in the Dock bar: the dialog shows the day by repository.
 
+- **Every machine.** The panel reads this computer and every machine of Herdr (`hc machine ls`) at the same time. A repository with the same remote on 2 machines is 1 card; a session, a commit or a checkout of another machine shows its name. A machine that does not answer shows 1 line, and the rest of the day still shows.
 - **1 card for each repository.** A repository is in the day when it has a commit of yours or an agent session in its folder. Uncommitted changes alone do not put it there: a tool can change a file (a `.gitignore`) in many repositories at once. Worktrees go into the card of their main repository. The same remote cloned in 2 folders is 1 card.
 - **Agent sessions.** The sessions of Claude Code and Codex of the day, also the ones that ran outside Herdr: the start and end time, the name of its Herdr tab (when you named it) and the title (the AI title of Claude Code, the thread name of Codex, else the last prompt), the branch and the pull requests that the session opened. Click a session to see its tab and space, its last prompt, its pull requests, its folder and its session file. **Go to tab** focuses its terminal while it still runs.
 - **Your commits.** The commits of the day with the `user.email` of each repository, on every branch and worktree: time, hash, subject, branch and lines added and removed.
@@ -21,7 +22,7 @@ The mod runs an agent only when you click **Summarize**. It writes only the day 
 
 ## What it needs
 
-- Windows with PowerShell 7 (`pwsh`) and Git. The collector is a PowerShell script.
+- Git on each machine, and PowerShell 7 (`pwsh`, `collect.ps1`) or `python3` (`collect.py`) to read it. Windows has `pwsh` with Herdr; Ubuntu and Pop!_OS have `python3`. The mod copies the script to `~/.herdr/daily-log/` on another machine.
 - Claude Code (`~/.claude/projects/`) and/or Codex (`~/.codex/sessions/`) for the sessions, and one of them logged in for **Summarize**.
 - [PowerMods Core](../powermods-core-app) and [Agent Resume](../agent-resume-app) (optional): the core records the Herdr tab of each session from the labels of Agent Resume. Without them, a session shows its title only.
 - [Repo Launcher](../repo-launcher-app) (optional): its repositories are checked for commits too, so a commit made outside an agent session shows. Without it, the mod checks the folders of the sessions and of your open terminals.
@@ -59,4 +60,4 @@ In the **Settings** tab of PowerMods (`mods-hub`):
 
 ## Next
 
-The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): the other machines of Herdr.
+The decisions are in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md).

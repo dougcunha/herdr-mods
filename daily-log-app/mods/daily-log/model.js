@@ -112,39 +112,47 @@ export function sessionLabel(s) {
 
 /**
  * The day: `{ groups, other, totals }`.
- * - data: the JSON of collect.ps1 (`sessions`, `folders`, `repos`).
+ * - data: `[{ machine, json }]`, 1 part for each machine (null: this computer), or 1 JSON of
+ *   collect.ps1 / collect.py (`sessions`, `folders`, `repos`) for this computer.
  * - opts: `{ start, end, today, ignored (text), headless (bool) }`.
  * A group is 1 repository: its sessions, its commits and (today) its uncommitted changes.
  */
 export function buildDay(data, opts) {
   const { start, end, today = false, headless = false } = opts;
   const ignore = ignoreList(opts.ignored);
+  // The data of each machine: [{ machine, json }]. A plain JSON of collect.ps1 is this computer.
+  const parts = Array.isArray(data) ? data : [{ machine: null, json: data }];
+  // Folders and checkouts are keyed by machine too: the same path on 2 machines is 2 folders.
+  const at = (m, p) => `${m ?? ""}|${normPath(p)}`;
   const topOf = new Map();
   const missing = new Set();
-  for (const f of data?.folders ?? []) {
-    if (!f?.folder) continue;
-    topOf.set(normPath(f.folder), f.top ? normPath(f.top) : null);
-    if (f.missing) missing.add(normPath(f.folder));
-  }
-
   const groups = new Map();
   const byTop = new Map();
-  for (const r of data?.repos ?? []) {
-    const { key, name } = repoKey(r.remote, r.main);
-    let g = groups.get(key);
-    if (!g) {
-      g = { key, name, remote: r.remote || null, main: r.main, checkouts: [], sessions: [], commits: [], seen: new Set() };
-      groups.set(key, g);
+  const seen = new Set();
+  for (const { machine: m, json } of parts) {
+    for (const f of json?.folders ?? []) {
+      if (!f?.folder) continue;
+      topOf.set(at(m, f.folder), f.top ? at(m, f.top) : null);
+      if (f.missing) missing.add(at(m, f.folder));
     }
-    for (const c of r.checkouts ?? []) {
-      const co = { top: c.top, branch: c.branch || null, dirty: c.dirty ?? null, main: normPath(c.top) === normPath(r.main) };
-      g.checkouts.push(co);
-      byTop.set(normPath(c.top), g);
-    }
-    for (const c of parseLog(r.log)) {
-      if (g.seen.has(c.hash) || c.at < start || c.at >= end) continue;
-      g.seen.add(c.hash);
-      g.commits.push(c);
+    for (const r of json?.repos ?? []) {
+      const rk = repoKey(r.remote, r.main);
+      // A repository without a remote is a folder of 1 machine; with a remote it is 1 group on all.
+      const key = r.remote ? rk.key : `${m ?? ""}|${rk.key}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { key, name: rk.name, remote: r.remote || null, main: r.main, machine: m, checkouts: [], sessions: [], commits: [] };
+        groups.set(key, g);
+      }
+      for (const c of r.checkouts ?? []) {
+        g.checkouts.push({ top: c.top, machine: m, branch: c.branch || null, dirty: c.dirty ?? null, main: normPath(c.top) === normPath(r.main) });
+        byTop.set(at(m, c.top), g);
+      }
+      for (const c of parseLog(r.log)) {
+        if (seen.has(c.hash) || c.at < start || c.at >= end) continue;
+        seen.add(c.hash);
+        g.commits.push({ ...c, machine: m });
+      }
     }
   }
 
@@ -153,26 +161,28 @@ export function buildDay(data, opts) {
   const byName = new Map();
   for (const g of groups.values()) if (!byName.has(g.name.toLowerCase())) byName.set(g.name.toLowerCase(), g);
   const guess = (cwd) => {
-    const parts = normPath(cwd).toLowerCase().split("/").filter(Boolean).slice(1, -1);
-    for (let i = parts.length - 1; i >= 0; i--) if (byName.has(parts[i])) return byName.get(parts[i]);
+    const segs = normPath(cwd).toLowerCase().split("/").filter(Boolean).slice(1, -1);
+    for (let i = segs.length - 1; i >= 0; i--) if (byName.has(segs[i])) return byName.get(segs[i]);
     return null;
   };
 
   const other = [];
-  for (const s of data?.sessions ?? []) {
-    if (!(s.start < end && s.end >= start)) continue;
-    if (s.headless && !headless) continue;
-    // A session with no title and no prompt was opened and left: no work.
-    if (!(s.title || "").trim() && !(s.prompt || "").trim()) continue;
-    const top = topOf.get(normPath(s.cwd));
-    const g = top ? byTop.get(top) : missing.has(normPath(s.cwd)) ? guess(s.cwd) : null;
-    if (g) g.sessions.push(s);
-    else if (!ignoredFolder(s.cwd, ignore)) other.push(s);
+  for (const { machine: m, json } of parts) {
+    for (const raw of json?.sessions ?? []) {
+      const s = { ...raw, machine: m };
+      if (!(s.start < end && s.end >= start)) continue;
+      if (s.headless && !headless) continue;
+      // A session with no title and no prompt was opened and left: no work.
+      if (!(s.title || "").trim() && !(s.prompt || "").trim()) continue;
+      const top = topOf.get(at(m, s.cwd));
+      const g = top ? byTop.get(top) : missing.has(at(m, s.cwd)) ? guess(s.cwd) : null;
+      if (g) g.sessions.push(s);
+      else if (!ignoredFolder(s.cwd, ignore)) other.push(s);
+    }
   }
 
   const list = [];
   for (const g of groups.values()) {
-    delete g.seen;
     if (ignoredGroup(g, ignore)) continue;
     let dirtyTotal = 0, dirtyToday = 0;
     if (today) for (const c of g.checkouts) { dirtyTotal += c.dirty?.total ?? 0; dirtyToday += c.dirty?.today ?? 0; }
@@ -184,8 +194,8 @@ export function buildDay(data, opts) {
     g.sessions.sort((a, b) => a.start - b.start);
     g.commits.sort((a, b) => a.at - b.at);
     // Checkouts to show: the ones with uncommitted changes, or with a session or a commit of the day.
-    const used = new Set(g.sessions.map((s) => topOf.get(normPath(s.cwd))));
-    g.checkouts = g.checkouts.filter((c) => (today && c.dirty?.total) || used.has(normPath(c.top)) || g.commits.some((k) => k.ref === c.branch));
+    const used = new Set(g.sessions.map((s) => topOf.get(at(s.machine, s.cwd))));
+    g.checkouts = g.checkouts.filter((c) => (today && c.dirty?.total) || used.has(at(c.machine, c.top)) || g.commits.some((k) => k.ref === c.branch));
     g.add = g.commits.reduce((n, c) => n + c.add, 0);
     g.del = g.commits.reduce((n, c) => n + c.del, 0);
     g.last = Math.max(0, ...g.sessions.map((s) => Math.min(s.end, end)), ...g.commits.map((c) => c.at));

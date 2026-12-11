@@ -14,12 +14,12 @@
 // "daily-log.agent", "daily-log.model" and "daily-log.folder".
 
 import { View, div } from "gpui-kit";
-import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify, window, terminals, run } from "herdr";
-import { buildDay, dayStart, shiftDay, base64Utf8, ignoreList } from "./model.js";
+import { theme, props, shared, setShared, panes, machines, checking, closeOverlay, nextCommand, notify, window, terminals, run } from "herdr";
+import { buildDay, dayStart, shiftDay, ignoreList } from "./model.js";
 import { panelView } from "./view.js";
 import { demoData, DEMO_NOTES } from "./demo.js";
 import { rawMarkdown, summaryPrompt, languageName, longDate } from "./summary.js";
-import { engine, readSaved, summarize, openFile, readRecorder } from "./store.js";
+import { engine, readSaved, summarize, openFile, readRecorder, collect } from "./store.js";
 
 const MOD = "daily-log";
 const KEY_IGNORED = "daily-log.ignored";
@@ -33,12 +33,20 @@ const kitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isA
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
 const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? null;
 
-/** The folders to check on this computer: the repo-launcher repositories and the folders of the open terminals. */
-function knownFolders() {
+/** The machine of a terminal address: "notebook/t7" → "notebook", "t7" → null (this computer). */
+const machineOf = (address) => (typeof address === "string" && address.includes("/") ? address.slice(0, address.indexOf("/")) : null);
+
+/** The folders to check on a machine (null: this computer): its repo-launcher repositories and the folders of its open terminals. */
+function knownFolders(machine) {
   const out = new Set();
-  for (const r of shared("repo-launcher.cache")?.repos ?? []) if (!r?.machine && typeof r?.path === "string") out.add(r.path);
-  for (const p of panes() ?? []) if (!p?.machine && typeof p?.cwd === "string" && p.cwd) out.add(p.cwd);
+  for (const r of shared("repo-launcher.cache")?.repos ?? []) if ((r?.machine ?? null) === machine && typeof r?.path === "string") out.add(r.path);
+  for (const p of panes() ?? []) if (p?.terminal && machineOf(p.terminal) === machine && typeof p.cwd === "string" && p.cwd) out.add(p.cwd);
   return [...out];
+}
+
+/** The other machines of Herdr (not the temporary ones): [{ name, unavailable }]. */
+function otherMachines() {
+  return (machines() ?? []).filter((m) => m?.name).map((m) => ({ name: m.name, unavailable: m.layout === "unavailable" }));
 }
 
 export default class DailyLog extends View {
@@ -101,7 +109,11 @@ export default class DailyLog extends View {
     });
   }
 
-  /** Reads a day with collect.ps1, unless it is in memory (force: read it again). */
+  /**
+   * Reads a day on every machine, unless it is in memory (force: read it again). Each machine runs
+   * its collector (store.js) at the same time; the panel shows each part when it comes.
+   * this.data: day start → { parts: Map(machine → { json, error }), at }.
+   */
   load(cx, start, force = false) {
     this.loadSaved(cx, start, force);
     if (this.loading.has(start) || (!force && this.data.has(start))) return;
@@ -109,40 +121,39 @@ export default class DailyLog extends View {
     this.tried.set(start, Date.now());
     const end = shiftDay(start, 1);
     const today = start === dayStart(Date.now());
-    const args = [
-      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-      "-File", `${appHome()}/mods/${MOD}/collect.ps1`,
-      "-Start", String(start), "-End", String(end), "-Today", today ? "1" : "0",
-      "-Folders", base64Utf8(JSON.stringify(knownFolders())),
-    ];
-    cx.spawn(async (cx) => {
-      let entry;
-      try {
-        const r = await exec("pwsh", args, { timeout: 180000 });
-        const text = (r.stdout ?? "").trim();
-        if (!text) throw new Error((r.stderr ?? "").trim().split("\n")[0] || `The collector gave exit code ${r.code} and no output.`);
-        entry = { json: JSON.parse(text), at: Date.now(), error: null };
-      } catch (e) {
-        const old = this.data.get(start);
-        entry = { json: old?.json ?? null, at: old?.at ?? null, error: `Could not read the day: ${String(e?.message ?? e)}` };
-      }
-      this.data.set(start, entry);
-      this.loading.delete(start);
-      cx.notify();
-    });
+    const old = this.data.get(start);
+    const entry = { parts: new Map(old?.parts ?? []), at: old?.at ?? null };
+    const list = [{ name: null, unavailable: false }, ...otherMachines()];
+    let left = list.length;
+    for (const m of list) {
+      cx.spawn(async (cx) => {
+        try {
+          if (m.unavailable) throw new Error("not reachable");
+          entry.parts.set(m.name, { json: await collect(m.name, start, end, today, knownFolders(m.name)), error: null });
+        } catch (e) {
+          // A failed read keeps the last data of that machine and shows why.
+          entry.parts.set(m.name, { json: entry.parts.get(m.name)?.json ?? null, error: String(e?.message ?? e) });
+        }
+        this.data.set(start, entry);
+        if (--left === 0) { entry.at = Date.now(); this.loading.delete(start); }
+        cx.notify();
+      });
+    }
   }
 
   /** The day as the panel shows it (the settings applied), or null before the first read. */
   dayOf(start) {
-    const entry = this.demo ? { json: demoData(start) } : this.data.get(start);
-    if (!entry?.json) return null;
+    const parts = this.demo
+      ? [{ machine: null, json: demoData(start) }]
+      : [...(this.data.get(start)?.parts ?? new Map())].filter(([, p]) => p.json).map(([machine, p]) => ({ machine, json: p.json }));
+    if (!parts.length) return null;
     // The tab and the space of each session, from the recorder of powermods-core.
     const rec = this.demo ? {} : this.rec;
-    const json = { ...entry.json, sessions: (entry.json.sessions ?? []).map((s) => {
+    const withTabs = parts.map(({ machine, json }) => ({ machine, json: { ...json, sessions: (json.sessions ?? []).map((s) => {
       const r = rec[s.id];
       return r ? { ...s, tab: r.tab ?? null, space: r.space ?? null, terminal: r.terminal ?? null } : s;
-    }) };
-    return buildDay(json, {
+    }) } }));
+    return buildDay(withTabs, {
       start, end: shiftDay(start, 1), today: start === dayStart(Date.now()),
       ignored: shared(KEY_IGNORED), headless: shared(KEY_HEADLESS) === true,
     });
@@ -204,13 +215,16 @@ export default class DailyLog extends View {
     const start = this.start;
     const end = shiftDay(start, 1);
     const isToday = this.isToday();
-    const entry = this.demo ? { json: demoData(start), at: Date.now(), error: null } : this.data.get(start);
+    const entry = this.demo ? { parts: new Map(), at: Date.now() } : this.data.get(start);
     const day = this.dayOf(start);
+    // The machines that failed: this computer first ("Could not read the day"), then the others.
+    const fails = [...(entry?.parts ?? new Map())].filter(([, p]) => p.error).map(([machine, p]) => ({ machine, error: p.error }));
     const saved = this.demo ? { summary: DEMO_NOTES, meta: "summary by Claude (haiku), example", path: null } : this.saved.get(start) ?? null;
     return {
       start, end, isToday, day,
       loading: !this.demo && this.loading.has(start),
-      error: entry?.error ?? null,
+      error: fails.find((f) => f.machine === null)?.error ? `Could not read the day: ${fails.find((f) => f.machine === null).error}` : null,
+      machineErrors: fails.filter((f) => f.machine !== null),
       at: entry?.at ?? null,
       open: this.open,
       hidden: ignoreList(shared(KEY_IGNORED)).map((i) => i.raw),

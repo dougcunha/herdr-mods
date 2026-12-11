@@ -5,6 +5,7 @@
 import { shared, exec, appHome, home, readTextFile, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { dateKey, dayFile, parseDayFile, cleanReply } from "./summary.js";
+import { base64Utf8 } from "./model.js";
 
 const MOD = "daily-log";
 const DEFAULT_MODEL = { claude: "haiku", codex: "" };
@@ -93,6 +94,78 @@ export async function readRecorder() {
   try { map = JSON.parse((await readTextFile(`${slash(appHome())}/data/${MOD}/sessions.json`)) ?? "{}")?.sessions ?? {}; } catch { map = {}; }
   for (const v of Object.values(map)) if (v && typeof v.tab === "string" && GENERIC_TAB.test(v.tab.trim())) v.tab = null;
   return map;
+}
+
+// ---- The collector on each machine -------------------------------------------
+
+// On another machine the scripts go to ~/.herdr/daily-log/ (hc file write makes the folder).
+const REMOTE_DIR = ".herdr/daily-log";
+// Module state, for every copy: the program that runs the collector on each machine, and the
+// machines that got the scripts of this build. A save of the mod loads the module again.
+const TOOLS = new Map(); // machine ("" for this computer) → "pwsh" | "python3" | null
+const SENT = new Set();
+const isWindowsHere = () => /^[A-Za-z]:/.test(String(appHome()));
+const pq = (v) => `'${String(v).replace(/'/g, "''")}'`;
+
+/** The program that runs the collector there: PowerShell 7 (collect.ps1), else python3 (collect.py). */
+async function toolOn(machine) {
+  const key = machine ?? "";
+  if (TOOLS.has(key)) return TOOLS.get(key);
+  const on = machine ?? undefined;
+  let tool = null;
+  try {
+    const r = await exec("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"], { on, timeout: 30000 });
+    if (r.code === 0 && Number(r.stdout.trim()) >= 7) tool = "pwsh";
+  } catch { /* not there */ }
+  if (!tool) {
+    try {
+      const r = await exec("python3", ["--version"], { on, timeout: 30000 });
+      if (r.code === 0) tool = "python3";
+    } catch { /* not there */ }
+  }
+  TOOLS.set(key, tool);
+  return tool;
+}
+
+/** Copies a script of the mod to ~/.herdr/daily-log/ on a machine (exec has no stdin: a local shell pipes it). */
+async function send(machine, file) {
+  if (SENT.has(`${machine}/${file}`)) return;
+  const local = `${slash(appHome())}/mods/${MOD}/${file}`;
+  const target = `${REMOTE_DIR}/${file}`;
+  const r = isWindowsHere()
+    ? await exec("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `Get-Content -Raw -LiteralPath ${pq(local)} | hc file write --on ${pq(machine)} ${pq(target)}`], { timeout: 60000 })
+    : await exec("sh", ["-c", 'hc file write --on "$1" "$2" < "$3"', "sh", machine, target, local], { timeout: 60000 });
+  if (r.code !== 0) throw new Error(`could not copy ${file} there: ${(r.stderr || r.stdout).trim().split("\n").pop()}`);
+  SENT.add(`${machine}/${file}`);
+}
+
+/**
+ * Runs the collector of a day on a machine (null: this computer) and resolves with its JSON.
+ * Throws an Error with a short message: "not reachable", "no PowerShell 7 or python3", ….
+ */
+export async function collect(machine, start, end, today, folders) {
+  const on = machine ?? undefined;
+  if (machine) {
+    try {
+      const r = await exec("git", ["--version"], { on, timeout: 30000 });
+      if (r.code !== 0) throw new Error("git is missing");
+    } catch (e) {
+      throw new Error(String(e?.message ?? e).includes("git is missing") ? "git is missing" : "not reachable");
+    }
+  }
+  const tool = await toolOn(machine);
+  if (!tool) throw new Error("needs PowerShell 7 (pwsh) or python3");
+  const file = tool === "pwsh" ? "collect.ps1" : "collect.py";
+  if (machine) await send(machine, file);
+  const script = machine ? `${REMOTE_DIR}/${file}` : `${slash(appHome())}/mods/${MOD}/${file}`;
+  const b64 = base64Utf8(JSON.stringify(folders));
+  const r = tool === "pwsh"
+    ? await exec("pwsh", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+      "-Start", String(start), "-End", String(end), "-Today", today ? "1" : "0", "-Folders", b64], { on, timeout: 180000 })
+    : await exec("python3", [script, String(start), String(end), today ? "1" : "0", b64], { on, timeout: 180000 });
+  const text = (r.stdout ?? "").trim();
+  if (!text) throw new Error((r.stderr ?? "").trim().split("\n").pop() || `the collector gave exit code ${r.code} and no output`);
+  return JSON.parse(text);
 }
 
 /** Opens a file with the default app of the system. */

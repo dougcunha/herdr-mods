@@ -176,6 +176,7 @@ function sessionRow(t, m, s, { folder = false } = {}) {
       .when(Boolean(s.tab && s.title && s.title !== s.tab), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(s.title))))
     .when(folder, (e) => e.child(pill(t, baseName(s.cwd) || "?", { icon: "folder", max: 190 })))
     .when(!folder && Boolean(s.branch) && s.branch !== "HEAD", (e) => e.child(pill(t, s.branch, { icon: "branch", max: 190 })))
+    .when(Boolean(s.machine), (e) => e.child(pill(t, s.machine, { icon: "server", color: t.ansi5, max: 120 })))
     .when(s.prs?.length > 0, (e) => e.child(pill(t, s.prs.length === 1 ? "PR" : `${s.prs.length} PRs`, { color: t.ansi2, icon: "external" })))
     .when(Boolean(s.headless), (e) => e.child(pill(t, "headless")));
   if (!open) return row;
@@ -220,6 +221,7 @@ function commitRow(t, m, c) {
       .child(`${clock(c.at, m.start)}  ${c.hash.slice(0, 7)}`))
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(c.subject))
     .when(Boolean(c.ref), (e) => e.child(pill(t, c.ref, { icon: "branch", max: 190 })))
+    .when(Boolean(c.machine), (e) => e.child(pill(t, c.machine, { icon: "server", color: t.ansi5, max: 120 })))
     .child(div().flex_none().text_size(11).font_family(mono())
       .child(h_flex().gap(4)
         .child(div().text_color(t.ansi2).child(`+${num(c.add)}`))
@@ -233,6 +235,7 @@ function checkoutRow(t, c) {
     .child(div().size(18).flex_none().flex().items_center().justify_center().text_color(d?.total ? t.ansi3 : t.dim).child(svg(SVG("branch")).size(13)))
     .child(div().flex_none().text_size(12).font_family(mono()).text_color(t.foreground).child(c.branch || "(detached)"))
     .when(!c.main, (e) => e.child(pill(t, "worktree")))
+    .when(Boolean(c.machine), (e) => e.child(pill(t, c.machine, { icon: "server", color: t.ansi5, max: 120 })))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(d?.total ? t.ansi3 : t.dim).child(text));
 }
 
@@ -292,6 +295,12 @@ export function panelView(t, m) {
   if (m.error) {
     body.child(h_flex().w_full().p(10).gap(8).rounded(8).bg(tint(t.blocked, "1c")).text_color(t.blocked).text_size(12)
       .child(div().flex_1().min_w(0).child(m.error)));
+  }
+  for (const f of m.machineErrors ?? []) {
+    body.child(h_flex().w_full().px(10).py(6).gap(8).items_center().rounded(8).bg(tint(t.foreground, "0d")).text_size(12).text_color(t.muted)
+      .child(div().text_color(t.ansi5).child(svg(SVG("server")).size(13)))
+      .child(div().font_semibold().text_color(t.foreground).child(f.machine))
+      .child(div().flex_1().min_w(0).truncate().child(f.error === "not reachable" ? "not reachable: its sessions and commits are not in this day" : f.error)));
   }
   const notes = summaryCard(t, m);
   if (notes) body.child(notes);

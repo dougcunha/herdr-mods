@@ -126,9 +126,12 @@ if (Test-Path -LiteralPath $claudeRoot) {
   foreach ($dir in Get-ChildItem -LiteralPath $claudeRoot -Directory) {
     foreach ($f in Get-ChildItem -LiteralPath $dir.FullName -File -Filter '*.jsonl') {
       # Changed before the day, or made after it: no activity in the day. The 2nd test keeps a past day
-      # fast: without it, every session file changed since that day is read.
-      if ($f.LastWriteTime -lt $startDt -or $f.CreationTime -ge $endDt) { continue }
+      # fast: without it, every session file changed since that day is read. CreationTime is the time
+      # of birth only on Windows (Linux can give the last change): elsewhere the first time in the file.
+      if ($f.LastWriteTime -lt $startDt -or ($IsWindows -and $f.CreationTime -ge $endDt)) { continue }
       $head = Read-Part $f.FullName 512KB -Head
+      $firstTs = Find-Time $head
+      if ($firstTs -and (To-Ms $firstTs $f.LastWriteTime) -ge $End) { continue }
       # Claude Code writes its ai-title and last-prompt lines again every few turns, near the end.
       $tail = Read-Part $f.FullName 4MB
       $title = Last-Line-Value $tail '{"type":"ai-title"' 'aiTitle'
@@ -145,7 +148,6 @@ if (Test-Path -LiteralPath $claudeRoot) {
       if (-not $m) { $m = Find-Place $head }
       $cwd = if ($m) { Decode $m.Groups[1].Value } else { $null }
       $branch = if ($m) { Decode $m.Groups[2].Value } else { $null }
-      $firstTs = Find-Time $head
       $entry = if ($head -match '"entrypoint":"([^"]*)","cwd"') { $Matches[1] } else { $null }
       $sessions.Add([pscustomobject]@{
           agent    = 'claude'
@@ -153,7 +155,7 @@ if (Test-Path -LiteralPath $claudeRoot) {
           file     = $f.FullName
           cwd      = $cwd
           branch   = $branch
-          start    = To-Ms $firstTs $f.CreationTime
+          start    = To-Ms $firstTs $(if ($IsWindows) { $f.CreationTime } else { $f.LastWriteTime })
           end      = To-Ms $lastTs $f.LastWriteTime
           title    = $title
           prompt   = $prompt
@@ -179,12 +181,14 @@ if (Test-Path -LiteralPath $codexRoot) {
     }
   }
   foreach ($f in Get-ChildItem -LiteralPath $codexRoot -Recurse -File -Filter 'rollout-*.jsonl') {
-    if ($f.LastWriteTime -lt $startDt -or $f.CreationTime -ge $endDt) { continue }
+    if ($f.LastWriteTime -lt $startDt -or ($IsWindows -and $f.CreationTime -ge $endDt)) { continue }
     # The first line (session_meta) can be large (the base instructions): read a part of the file only.
     $headText = Read-Part $f.FullName 512KB -Head
     $nl = $headText.IndexOf("`n", $O)
     $meta = if ($nl -ge 0) { $headText.Substring(0, $nl) } else { $headText }
     $id = Get-Str $meta 'id'
+    $metaTs = Get-Str $meta 'timestamp'
+    if ($metaTs -and (To-Ms $metaTs $f.LastWriteTime) -ge $End) { continue }
     $source = if ($meta -match '"source":"(\w+)"') { $Matches[1] } elseif ($meta -match '"source":\{"subagent"') { 'subagent' } else { $null }
     $tailText = Read-Part $f.FullName 1MB
     # The last prompt of the person: Codex writes it as a user message with input_text (older
@@ -200,7 +204,7 @@ if (Test-Path -LiteralPath $codexRoot) {
         file     = $f.FullName
         cwd      = Get-Str $meta 'cwd'
         branch   = $null
-        start    = To-Ms (Get-Str $meta 'timestamp') $f.CreationTime
+        start    = To-Ms $metaTs $(if ($IsWindows) { $f.CreationTime } else { $f.LastWriteTime })
         end      = To-Ms $lastTs $f.LastWriteTime
         title    = if ($id) { $names[$id] } else { $null }
         prompt   = $prompt

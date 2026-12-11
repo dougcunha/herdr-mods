@@ -1,6 +1,6 @@
 {
   "app": "daily-log-app",
-  "description": "Your day for the team's Daily: the agent sessions of Claude Code and Codex, your commits and the uncommitted changes, grouped by repository, day by day. Summarize asks Claude or Codex for short Daily notes and saves them with the day in a markdown file. Runs git and pwsh.",
+  "description": "Your day for the team's Daily, on every Herdr machine: the agent sessions of Claude Code and Codex (with their tab names), your commits and the uncommitted changes, grouped by repository, day by day. Summarize asks Claude or Codex for short Daily notes and saves them with the day in a markdown file. Runs git, and pwsh or python3.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/daily-log-app",
   "settings": [
     {

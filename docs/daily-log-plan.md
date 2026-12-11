@@ -4,7 +4,7 @@ A mod that shows what the person did in a day: the agent sessions they
 started, the repositories they changed, and a short summary of the changes.
 The person reads it in the team's Daily, which is at the end of the day.
 
-Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194), F2 (version 196) and F3 (version 197) on 2026-12-11.
+Status: decisions made on 2026-12-11. All 4 phases built on 2026-12-11: F1 (setup versions 193 and 194), F2 (196), F3 (197), F4 (198).
 
 ## Glossary
 
@@ -54,8 +54,10 @@ Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193
 - Machines: every machine of `machines()` except `temporary`, from the first
   release of the multi-machine phase. A machine that does not answer gives
   1 line `<machine>: not reachable`; the report and the summary go on.
-- Remote collection: 1 shell command per machine (pwsh on Windows, sh on
-  Unix). It lists the session files changed in the day and returns the first
+- Remote collection: 1 shell command per machine: `collect.ps1` with pwsh 7
+  where it exists (Windows, and Linux with pwsh), else `collect.py` with
+  python3 (F4: an sh collector without jq was too fragile; Ubuntu and
+  Pop!_OS have python3). It lists the session files changed in the day and returns the first
   and the last lines of each. The mod parses the JSON locally. No Node on the
   remote machine. Git runs with `exec(..., { on })`.
 - Ignore list: setting `Ignored repositories` (names or paths). A **Hide**
