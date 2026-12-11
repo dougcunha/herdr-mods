@@ -26,10 +26,10 @@ Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193
 - **Signal**: a fact that puts a repository in the report:
   - a commit of the person (author e-mail of `git config user.email` of that
     repository) in the day, on any branch or worktree;
-  - an uncommitted change in the working tree or a worktree (today only: Git
-    does not keep the working-tree state of past days);
   - a session whose folder is in the repository.
-  PRs are not a signal.
+  PRs are not a signal. Uncommitted changes are not a signal either (changed
+  on 2026-12-11: a tool rewrote `.gitignore` in many repositories at once).
+  They show, today only, in the checkouts of a repository that is in the day.
 - **Recorder**: a small part of `powermods-core` that writes the link
   session → tab title, space name, terminal and machine, which the session
   files do not have. File: `data/daily-log/sessions-YYYY-MM.jsonl`. It deletes

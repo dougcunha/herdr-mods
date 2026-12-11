@@ -4,10 +4,10 @@
 
 A Herdr app mod that shows your day for the team's Daily. With many agent sessions open at the same time, it is easy to lose track of what you started and what you changed. Click **Daily** in the Dock bar: the dialog shows the day by repository.
 
-- **1 card for each repository.** A repository is in the day when it has a commit of yours, an agent session in its folder, or (today) an uncommitted file changed today. Worktrees go into the card of their main repository. The same remote cloned in 2 folders is 1 card.
+- **1 card for each repository.** A repository is in the day when it has a commit of yours or an agent session in its folder. Uncommitted changes alone do not put it there: a tool can change a file (a `.gitignore`) in many repositories at once. Worktrees go into the card of their main repository. The same remote cloned in 2 folders is 1 card.
 - **Agent sessions.** The sessions of Claude Code and Codex of the day, also the ones that ran outside Herdr: the start and end time, the title (the AI title of Claude Code, the thread name of Codex, else the last prompt), the branch and the pull requests that the session opened. Click a session to see its last prompt, its pull requests, its folder and its session file.
 - **Your commits.** The commits of the day with the `user.email` of each repository, on every branch and worktree: time, hash, subject, branch and lines added and removed.
-- **Uncommitted changes (today).** For each checkout of the day: the number of uncommitted files and how many of them changed today. Git does not keep the working tree of a past day, so a past day shows only sessions and commits.
+- **Uncommitted changes (today).** For each checkout of a repository of the day: the number of uncommitted files and how many of them changed today. Git does not keep the working tree of a past day, so a past day shows only sessions and commits.
 - **Other.** Sessions in folders that are not in a Git repository (your home folder, Downloads).
 - **Day by day.** ← and → (the buttons or the keys) go to the previous and the next day; **Today** comes back. The day starts at midnight.
 - **Hide.** The eye button of a card leaves the repository out of every day (Settings → Daily Log → Ignored repositories). The **Hidden** chips at the end show it again.

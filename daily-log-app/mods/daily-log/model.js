@@ -174,7 +174,9 @@ export function buildDay(data, opts) {
     if (today) for (const c of g.checkouts) { dirtyTotal += c.dirty?.total ?? 0; dirtyToday += c.dirty?.today ?? 0; }
     g.dirtyTotal = dirtyTotal;
     g.dirtyToday = dirtyToday;
-    if (!g.commits.length && !g.sessions.length && !dirtyToday) continue;
+    // Uncommitted changes alone do not put a repository in the day: a tool can change a file in many
+    // repositories at once. They show in the checkouts of a repository that is in the day.
+    if (!g.commits.length && !g.sessions.length) continue;
     g.sessions.sort((a, b) => a.start - b.start);
     g.commits.sort((a, b) => a.at - b.at);
     // Checkouts to show: the ones with uncommitted changes, or with a session or a commit of the day.

@@ -40,7 +40,7 @@ The unit of the Daily Log: one repository, keyed by its origin URL, with the ses
 _Avoid_: Project, folder, workspace
 
 **Signal**:
-A fact that puts a repository into a Day: a commit by the person, an Agent Session in its folder, or (today only) an uncommitted file changed that day.
+A fact that puts a repository into a Day: a commit by the person or an Agent Session in its folder. Uncommitted changes are not a Signal: a tool can change files in many repositories at once.
 _Avoid_: Activity, event
 
 **Other**:

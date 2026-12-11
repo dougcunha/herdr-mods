@@ -212,8 +212,12 @@ Step 'resolve'
 $since = ([DateTimeOffset]$startDt).ToString('yyyy-MM-ddTHH:mm:sszzz')
 $until = ([DateTimeOffset]$endDt).ToString('yyyy-MM-ddTHH:mm:sszzz')
 $groups = @($resolved | Where-Object { $_.top } | Group-Object common)
+# The checkouts with a session of the day. Only a repository with a commit or a session of the day
+# is in the day: a tool that changes a file in many repositories (a .gitignore) does not count.
+$dayCwds = @($sessions | Where-Object { $_.start -lt $End -and $_.end -ge $Start } | ForEach-Object { $_.cwd })
+$sessionTops = @($resolved | Where-Object { $_.top -and $dayCwds -contains $_.folder } | ForEach-Object { $_.top })
 $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
-    $start = $using:startDt; $sinceArg = "--since=$($using:since)"; $untilArg = "--until=$($using:until)"; $today = $using:Today
+    $start = $using:startDt; $sinceArg = "--since=$($using:since)"; $untilArg = "--until=$($using:until)"; $today = $using:Today; $withSession = $using:sessionTops
     $checkouts = @($_.Group | Sort-Object top -Unique)
     $common = $checkouts[0].common
     # The main folder of the repository: the folder of the shared .git (a bare repository: that folder).
@@ -237,7 +241,8 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     }
     $items = foreach ($c in $checkouts) {
       $dirty = $null
-      if ($today -eq '1') {
+      $inDay = $active -or @($checkouts | Where-Object { $withSession -contains $_.top }).Count -gt 0
+      if ($today -eq '1' -and $inDay) {
         $total = 0; $fresh = 0; $files = @()
         foreach ($l in @(git -c core.quotepath=false -C $c.top status --porcelain=v1 --untracked-files=normal 2>$null)) {
           if ($l.Length -lt 4) { continue }
