@@ -642,12 +642,15 @@ if (claudeItems.length) {
     return null;
   }
   for (const item of claudeItems) {
+    // An explicit id wins. Then the live registry entry of the process (it can change after /clear),
+    // then the id that an earlier probe found, then the folder.
     let sid = item.sessionId || null;
     let prefRoot = null;
     let scwd = item.cwd || null;
     if (!sid) {
       const byPid = registry.find((r) => (item.pids || []).includes(r.pid));
       if (byPid) { sid = byPid.sessionId; prefRoot = byPid.root; scwd = byPid.cwd || scwd; }
+      else if (item.hint) { sid = item.hint; }
       else {
         const ncwd = norm(item.cwd);
         const made = Number(item.createdMs) || 0;
@@ -679,7 +682,8 @@ if (claudeItems.length) {
       }
       if (matchedLine) break;
     }
-    if (matchedLine) claudeOut[item.address] = { sessionId: sid, line: matchedLine };
+    // Also without usage: a new session must replace the usage of the old one.
+    claudeOut[item.address] = { sessionId: sid, line: matchedLine };
   }
 }
 
@@ -712,35 +716,53 @@ if (codexItems.length) {
     }
   }
   sessions.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (b.startMs - a.startMs));
+  // /clear, /new and /resume move a Codex terminal to another session in the same process, so an
+  // id from argv, a label or an earlier probe is only a hint. When one Codex terminal works in a
+  // folder, the session of that folder with the latest write wins. Codex writes a new session file
+  // at the first message after /clear, so the card changes at that moment.
+  const byId = (id) => (id ? sessions.find((s) => s.id === id) : null) || null;
+  const perFolder = new Map();
+  for (const item of codexItems) {
+    const f = norm(item.cwd);
+    if (f) perFolder.set(f, (perFolder.get(f) || 0) + 1);
+  }
   const taken = new Set();
   const resolved = new Map();
+  const claim = (item, sess) => { resolved.set(item.address, sess); taken.add(sess.id); };
+  // 1. An open session file of the process is certain (Codex versions that write in the TUI process).
   for (const item of codexItems) {
-    let sid = item.sessionId || null;
-    if (!sid) {
-      const fds = findOpenFiles(item.pids, (p) => p.endsWith(".jsonl") && p.includes("codex"));
-      for (const f of fds) {
-        const hit = sessions.find((s) => s.filePath === f);
-        if (hit) { sid = hit.id; break; }
-      }
-    }
-    if (sid) {
-      const hit = sessions.find((s) => s.id === sid);
-      if (hit) { resolved.set(item.address, hit); taken.add(hit.id); }
+    const fds = findOpenFiles(item.pids, (p) => p.endsWith(".jsonl") && p.includes("codex"));
+    for (const f of fds) {
+      const hit = sessions.find((s) => s.filePath === f);
+      if (hit && !taken.has(hit.id)) { claim(item, hit); break; }
     }
   }
-  const unresolved = codexItems.filter((i) => !resolved.has(i.address));
-  for (const item of unresolved) {
+  // 2. Folders with one Codex terminal: the latest session written since the terminal was made.
+  for (const item of codexItems) {
+    if (resolved.has(item.address)) continue;
     const folder = norm(item.cwd);
-    if (!folder) continue;
-    const sameCwd = unresolved.filter((o) => norm(o.cwd) === folder);
-    const cands = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id));
-    if (!cands.length) continue;
+    if (!folder || perFolder.get(folder) !== 1) continue;
+    const hint = byId(item.sessionId) || byId(item.hint);
+    if (hint && norm(hint.cwd) !== folder) {
+      if (!taken.has(hint.id)) claim(item, hint);
+      continue;
+    }
     const made = Number(item.createdMs) || 0;
-    const valid = made ? cands.filter((s) => s.startMs >= made - 5000) : [];
-    let pick = null;
-    if (sameCwd.length === 1) pick = valid.length ? valid[0] : (cands.length === 1 ? cands[0] : null);
-    else if (valid.length === 1) pick = valid[0];
-    if (pick) { resolved.set(item.address, pick); taken.add(pick.id); }
+    const cands = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id));
+    const recent = made ? cands.filter((s) => s.mtimeMs >= made - 5000) : cands;
+    const pick = recent[0] || (hint && !taken.has(hint.id) ? hint : null) || (cands.length === 1 ? cands[0] : null);
+    if (pick) claim(item, pick);
+  }
+  // 3. Folders with more Codex terminals: keep the hint; else one session that started after the terminal.
+  for (const item of codexItems) {
+    if (resolved.has(item.address)) continue;
+    const hint = byId(item.sessionId) || byId(item.hint);
+    if (hint && !taken.has(hint.id)) { claim(item, hint); continue; }
+    const folder = norm(item.cwd);
+    const made = Number(item.createdMs) || 0;
+    if (!folder || !made) continue;
+    const valid = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id) && s.startMs >= made - 5000);
+    if (valid.length === 1) claim(item, valid[0]);
   }
   for (const [addr, sess] of resolved.entries()) {
     let tokenLine = null;
@@ -769,7 +791,8 @@ if (codexItems.length) {
       }
       if (tokenLine && (modelLine || sz >= 131072)) break;
     }
-    if (tokenLine) codexOut[addr] = { sessionId: sess.id, lines: [modelLine, tokenLine].filter(Boolean) };
+    // Also without a token count: a new session must replace the usage of the old one.
+    codexOut[addr] = { sessionId: sess.id, lines: tokenLine ? [modelLine, tokenLine].filter(Boolean) : [] };
   }
 }
 
@@ -999,7 +1022,9 @@ export class ContextTracker {
       const info = await this.terminalInfo(c, now);
       const explicit = explicitSessionId(c.kind, info, now);
       const cachedSid = this.resolved.get(c.address) || null;
-      const sessionId = explicit || cachedSid;
+      // Claude and Codex get the earlier answer as a hint only: /clear moves the terminal to a new
+      // session, and the probe must be free to find it.
+      const sessionId = c.kind === "agy" ? explicit || cachedSid : explicit || null;
       const pids = [info?.pid, info?.foreground?.pid, Number(info?.labels?.["resume.pid"])]
         .filter((n) => Number.isInteger(n) && n > 0);
       const machine = machineOf(c.address);
@@ -1008,6 +1033,7 @@ export class ContextTracker {
         address: c.address,
         agent: c.kind,
         sessionId,
+        hint: cachedSid,
         pids,
         cwd: info?.foreground?.cwd || c.cwd || info?.cwd || null,
         createdMs: Number(info?.created_ms) || 0,
@@ -1015,6 +1041,19 @@ export class ContextTracker {
     }));
 
     const updates = new Map();
+    const drops = new Set();
+    // Records one probe answer. A session without usage yet removes the usage of an other session.
+    const take = (addr, agent, sessionId, parsed) => {
+      const sid = sessionId || null;
+      if (sid) this.resolved.set(addr, sid);
+      const m = buildMetrics(addr, agent, parsed, now);
+      if (m) {
+        m.sessionId = sid;
+        updates.set(addr, m);
+      } else if (sid && this.metrics.get(addr)?.sessionId && this.metrics.get(addr).sessionId !== sid) {
+        drops.add(addr);
+      }
+    };
     await Promise.all([...groups].map(async ([machine, groupItems]) => {
       let data = null;
       try {
@@ -1031,17 +1070,11 @@ export class ContextTracker {
       const allowed = new Set(groupItems.map((i) => i.address));
       for (const [addr, hit] of Object.entries(data.claude ?? {})) {
         if (!allowed.has(addr)) continue;
-        if (hit.sessionId) this.resolved.set(addr, hit.sessionId);
-        const parsed = parseClaudeTail(hit.line);
-        const m = buildMetrics(addr, "claude", parsed, now);
-        if (m) updates.set(addr, m);
+        take(addr, "claude", hit.sessionId, parseClaudeTail(hit.line));
       }
       for (const [addr, hit] of Object.entries(data.codex ?? {})) {
         if (!allowed.has(addr)) continue;
-        if (hit.sessionId) this.resolved.set(addr, hit.sessionId);
-        const parsed = parseCodexTail((hit.lines ?? []).join("\n"));
-        const m = buildMetrics(addr, "codex", parsed, now);
-        if (m) updates.set(addr, m);
+        take(addr, "codex", hit.sessionId, parseCodexTail((hit.lines ?? []).join("\n")));
       }
 
       let agyEntries = data.agy ?? {};
@@ -1050,13 +1083,13 @@ export class ContextTracker {
       }
       for (const [addr, hit] of Object.entries(agyEntries)) {
         if (!allowed.has(addr)) continue;
-        if (hit.sessionId) this.resolved.set(addr, hit.sessionId);
-        const parsed = parseAgyGenMetadataRows(hit.rows);
-        const m = buildMetrics(addr, "agy", parsed, now);
-        if (m) updates.set(addr, m);
+        take(addr, "agy", hit.sessionId, parseAgyGenMetadataRows(hit.rows));
       }
     }));
 
+    for (const addr of drops) {
+      if (this.metrics.delete(addr)) changed = true;
+    }
     for (const [addr, nextMetric] of updates.entries()) {
       const prev = this.metrics.get(addr);
       if (
@@ -1065,6 +1098,7 @@ export class ContextTracker {
         || prev.maxTokens !== nextMetric.maxTokens
         || prev.percentage !== nextMetric.percentage
         || prev.model !== nextMetric.model
+        || prev.sessionId !== nextMetric.sessionId
       ) {
         this.metrics.set(addr, nextMetric);
         changed = true;

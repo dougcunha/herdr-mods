@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   agentKind,
   machineOf,
@@ -279,4 +283,98 @@ test("thresholds, severityOf (including inverted thresholds), formatting and rem
   assert.equal(changed, true);
   assert.equal(tracker.metrics.has("ubuntu/t3"), false);
   assert.equal(calls.some((c) => c.machine === "ubuntu"), false);
+});
+
+// ---- Codex /clear: the real probe script against a CODEX_HOME fixture ----
+
+function codexFixture() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cards-codex-"));
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const dir = path.join(home, "sessions", String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
+  fs.mkdirSync(dir, { recursive: true });
+  return { home, dir };
+}
+
+function codexMeta(id, cwd, startMs) {
+  const ts = new Date(startMs).toISOString();
+  return JSON.stringify({ timestamp: ts, type: "session_meta", payload: { id, session_id: id, timestamp: ts, cwd, originator: "codex-tui", thread_source: "user" } });
+}
+
+function codexTokens(used, max = 475000) {
+  return JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: used }, model_context_window: max } } });
+}
+
+function writeSession(dir, id, lines, mtimeMs) {
+  const fp = path.join(dir, `rollout-x-${id}.jsonl`);
+  fs.writeFileSync(fp, lines.join("\n") + "\n");
+  fs.utimesSync(fp, mtimeMs / 1000, mtimeMs / 1000);
+  return fp;
+}
+
+function probeTracker(home, infos) {
+  return new ContextTracker({
+    hc: async (args) => ({ code: 0, stdout: JSON.stringify(infos[args[1]]) }),
+    exec: async (cmd, args) => {
+      assert.equal(cmd, "node");
+      const stdout = execFileSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, CODEX_HOME: home } });
+      return { code: 0, stdout };
+    },
+  });
+}
+
+test("Codex /clear: the card follows the new session file and drops the old usage", async () => {
+  const { home, dir } = codexFixture();
+  const now = Date.now();
+  const made = now - 3600_000;
+  const OLD = "01a257d0-420d-7c01-ad0e-87d6ced9e1ac";
+  const NEW = "01a2657c-4e03-7a00-b7a2-c70dea820421";
+  const info = { pid: 2532, cwd: "/work", created_ms: made, labels: {},
+    foreground: { argv: ["codex", "resume", "--last"], cwd: "/work", pid: 13253 } };
+  const tracker = probeTracker(home, { "ubuntu/t3": info });
+  const cand = [{ address: "ubuntu/t3", app: "codex", status: "idle", turn: 4, cwd: "/work" }];
+  try {
+    writeSession(dir, OLD, [codexMeta(OLD, "/work", made - 86400_000), codexTokens(410255)], now - 120_000);
+    await tracker.refresh(cand, { now });
+    assert.equal(tracker.metrics.get("ubuntu/t3")?.percentage, 86.4);
+
+    // First message after /clear: Codex writes the new session file, no token count yet.
+    const fp = writeSession(dir, NEW, [codexMeta(NEW, "/work", now - 60_000)], now - 10_000);
+    const changed = await tracker.refresh(cand, { now: now + 1 });
+    assert.equal(changed, true);
+    assert.equal(tracker.metrics.has("ubuntu/t3"), false);
+
+    // The reply comes: the card shows the usage of the new session.
+    fs.appendFileSync(fp, codexTokens(69101) + "\n");
+    await tracker.refresh(cand, { now: now + 2 });
+    assert.equal(tracker.metrics.get("ubuntu/t3")?.percentage, 14.5);
+    assert.equal(tracker.metrics.get("ubuntu/t3")?.sessionId, NEW);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Codex: two terminals in one folder keep their own sessions", async () => {
+  const { home, dir } = codexFixture();
+  const now = Date.now();
+  const made = now - 3600_000;
+  const A = "01a26657-0f0c-7c02-9608-b71014460860";
+  const B = "01a26657-a272-7f12-ab7b-c88af27f23b7";
+  const info = (pid) => ({ pid, cwd: "/work", created_ms: made, labels: {}, foreground: { argv: ["codex"], cwd: "/work", pid: pid + 1 } });
+  const tracker = probeTracker(home, { t1: info(10), t2: info(20) });
+  const cands = [
+    { address: "t1", app: "codex", status: "idle", turn: 1, cwd: "/work" },
+    { address: "t2", app: "codex", status: "idle", turn: 1, cwd: "/work" },
+  ];
+  try {
+    writeSession(dir, A, [codexMeta(A, "/work", made + 1000), codexTokens(47500)], now - 60_000);
+    writeSession(dir, B, [codexMeta(B, "/work", made + 2000), codexTokens(95000)], now - 1000);
+    tracker.resolved.set("t1", A);
+    tracker.resolved.set("t2", B);
+    await tracker.refresh(cands, { now });
+    assert.equal(tracker.metrics.get("t1")?.percentage, 10);
+    assert.equal(tracker.metrics.get("t2")?.percentage, 20);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
