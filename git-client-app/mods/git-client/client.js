@@ -30,13 +30,29 @@ const machineChip = (t, machine) => {
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
     .child(div().truncate().child(machine));
 };
-// The name of a repository: the last part of its root folder.
-const repoName = (root) => (root ? root.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() : "") || "repo";
-// The repository chip: a folder icon and the name in large bold text, so the person sees at once which repository shows.
-const repoChip = (t, id, name, tip, maxW) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
+const lastPart = (path) => String(path ?? "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "";
+// The repository of a checkout. A linked worktree is named for its branch, so its name comes from the shared
+// git folder (git rev-parse --git-common-dir): "D:/x/repo/.git" is "repo", a bare "D:/x/repo.git" is "repo".
+// A submodule's shared folder is in its parent's .git/modules: it keeps its own folder name.
+const repoOf = (root, commonDir) => {
+  const own = lastPart(root) || "repo";
+  const norm = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const top = norm(root), raw = norm(commonDir || ".git");
+  const dir = /^([a-zA-Z]:)?\//.test(raw) ? raw : `${top}/${raw}`;
+  const worktree = Boolean(top) && dir.toLowerCase() !== `${top}/.git`.toLowerCase() && !/\/\.git\/modules\//i.test(dir);
+  if (!worktree) return { name: own, worktree: false };
+  const name = /\/\.(git|bare)$/i.test(dir) ? lastPart(dir.replace(/\/[^/]+$/, "")) : lastPart(dir).replace(/\.git$/i, "");
+  return { name: name || own, worktree: Boolean(name) && name !== own, folder: own };
+};
+// The repository chip: a folder icon and the name in large bold text, so the person sees at once which repository
+// shows. In a linked worktree, a small "worktree" tag follows the name of the main repository.
+const repoChip = (t, id, repo, tip, maxW) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
   .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground).tooltip(tip)
   .child(svg(icon("folder")).size(14).flex_none().text_color(t.accent))
-  .child(div().min_w(0).truncate().text_size(14).font_bold().child(name));
+  .child(div().min_w(0).truncate().text_size(14).font_bold().child(repo.name))
+  .when(Boolean(repo.worktree), (e) => e.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border)
+    .text_size(10.5).text_color(t.muted).child("worktree")));
+const repoTip = (root, repo) => (repo.worktree ? `Worktree ${root} of ${repo.name}` : root);
 // The dialog that shows this panel: its own overlay, or the dock's panel dialog; null in the side panel.
 const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? null;
 // A dialog of this mod's own (not a panel dialog of the dock, whose title row has its own ×): the tab bar shows an ×.
@@ -194,10 +210,9 @@ export class Client {
   enterSubmodule(sub, cx) {
     const h = this.history;
     if (!h.root) return;
-    const parentLabel = this.subs.length
-      ? this.subs[this.subs.length - 1].name
-      : (h.root.replace(/\\/g, "/").split("/").pop() || "repo");
-    this.subs.push({ cwd: `${h.root}/${sub.path}`, on: h.on ?? null, name: sub.path, parentRoot: h.root, parentLabel });
+    const top = this.subs.length ? null : repoOf(h.root, h.commonDir);
+    const parentLabel = top ? top.name : this.subs[this.subs.length - 1].name;
+    this.subs.push({ cwd: `${h.root}/${sub.path}`, on: h.on ?? null, name: sub.path, parentRoot: h.root, parentLabel, parentWorktree: top?.worktree ?? false });
     this.inspector = null; this.inspectorAutoSet = false; this.fileView.close();
     this.history.refresh(cx, true, { target: "full" });
     cx.notify();
@@ -374,7 +389,7 @@ export class Client {
           .on_click((_e, cx) => this.back(cx)).child(svg(icon("back")).size(13)).child(div().text_size(11.5).child("Back")))
         .child(h_flex().h(22).px(7).gap(5).flex_none().max_w(160).items_center().rounded(6).bg(t.raised).text_color(t.foreground)
           .child(svg(icon("package")).size(12).flex_none()).child(div().min_w(0).truncate().text_size(11.5).child(sub.name))))
-      .when(!sub, (e) => e.child(repoChip(t, "gc-repo", repoName(h.root), h.root, 160)))
+      .when(!sub, (e) => { const repo = repoOf(h.root, h.commonDir); return e.child(repoChip(t, "gc-repo", repo, repoTip(h.root, repo), 200)); })
       .when(Boolean(h.on), (e) => e.child(machineChip(t, h.on)))
       .child(h_flex().h(22).px(7).gap(5).min_w(0).items_center().rounded(6).bg(t.accent + "26").text_color(t.accent)
         .tooltip(info.upstream ? `${where} → ${info.upstream}${info.gone ? " (gone)" : ""}` : `${where} (no upstream)`)
@@ -397,8 +412,9 @@ export class Client {
     const where = h.current ?? (h.head ? `detached at ${h.head.slice(0, 8)}` : info.branch ?? "no commits");
     const busy = this.busy, canPull = Boolean(info.upstream) && !info.gone, canPush = remotes.length > 0 && Boolean(h.current);
     const inSub = this.subs.length > 0;
-    const rootName = inSub ? this.subs[0].parentLabel : (h.root ? repoName(h.root) : "Repository");
     const rootPath = inSub ? this.subs[0].parentRoot : h.root;
+    const rootRepo = inSub ? { name: this.subs[0].parentLabel, worktree: this.subs[0].parentWorktree }
+      : h.root ? repoOf(h.root, h.commonDir) : { name: "Repository", worktree: false };
 
     const crumb = (id, label, onClick, isLast) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(6)
       .text_size(12).when(isLast, (e) => e.font_semibold().text_color(t.foreground))
@@ -407,7 +423,7 @@ export class Client {
 
     return h_flex().id("gc-wide-bar").h(40).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .when(this.subs.length > 0, (e) => e.child(this.iconButton("gc-sub-back", "back", "Back", "Back to parent repository", true, (cx) => this.back(cx), t)))
-      .child(repoChip(t, "gc-bc-root", rootName, inSub ? `Back to ${rootPath}` : (rootPath ?? "No repository"), 260)
+      .child(repoChip(t, "gc-bc-root", rootRepo, inSub ? `Back to ${rootPath}` : rootPath ? repoTip(rootPath, rootRepo) : "No repository", 300)
         .when(inSub, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.backTo(-1, cx))))
       .children(this.subs.flatMap((s, i) => [
         div().flex_none().text_size(11).text_color(t.dim).child("›"),
@@ -484,8 +500,9 @@ export class Client {
     if (show?.at && show.at !== this.seenShow) {
       this.seenShow = show.at;
       if (show.sub?.cwd) {
-        const parentLabel = this.subs.length ? this.subs[this.subs.length - 1].name : (this.history.root?.replace(/\\/g, "/").split("/").pop() || "repo");
-        this.subs.push({ ...show.sub, parentLabel });
+        const top = this.subs.length ? null : repoOf(this.history.root, this.history.commonDir);
+        const parentLabel = top ? top.name : this.subs[this.subs.length - 1].name;
+        this.subs.push({ ...show.sub, parentLabel, parentWorktree: top?.worktree ?? false });
         this.inspector = null; this.inspectorAutoSet = false; this.tab = "changes"; this.fileView.close();
       }
       else if (show.file && this.history.root) { this.fileView.open(show.file, show.mode, cx); this.fileView.context = this.history.context; }
