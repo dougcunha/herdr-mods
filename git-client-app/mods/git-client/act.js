@@ -154,6 +154,59 @@ export function atEvent(e) {
   return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : "pointer";
 }
 
+// One file of a stash as a patch into "git apply": a git alias runs the pipe in git's own sh, here and on another
+// machine. $1 the stash, $2 the path, $3 "" or "-3".
+const STASH_FILE = '!f() { git diff --binary --no-color --no-ext-diff --no-textconv --no-renames "$1^1" "$1" -- "$2" | git apply $3; }; f';
+const firstLine = (r) => String(r?.stderr || r?.stdout || "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+
+// Applies only some files of a stash, one at a time, so one file that cannot apply does not stop the others
+// (git stash apply stops at the first). A tracked file: its patch, else a 3-way merge that can leave conflict
+// markers. A file that the stash kept untracked: copied when no file is there. The stash stays.
+export async function applyStashFiles(stash, paths, ctx) {
+  if (!ctx?.root || !paths?.length) return;
+  const ref = stash.hash || stash.ref, label = stash.ref ?? "the stash";
+  const git = (args) => exec("git", args, { cwd: ctx.root, on: ctx.on ?? undefined }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+  const u = await git(["ls-tree", "-r", "-z", "--name-only", `${ref}^3`]);
+  const untracked = new Set(u.code === 0 ? u.stdout.split("\0").filter(Boolean) : []);
+  const applied = [], conflicts = [], failed = [];
+  try {
+    for (const p of paths) {
+      if (untracked.has(p)) {
+        const [tracked, here] = await Promise.all([git(["ls-files", "-c", "--", p]), git(["ls-files", "-o", "--", p])]);
+        if (tracked.stdout.trim() || here.stdout.trim()) { failed.push({ path: p, why: "a file is already there" }); continue; }
+        const r = await git(["restore", `--source=${ref}^3`, "--worktree", "--", p]);
+        if (r.code === 0) applied.push(p); else failed.push({ path: p, why: firstLine(r) });
+        continue;
+      }
+      const plain = await git(["-c", `alias.gc-stash-file=${STASH_FILE}`, "gc-stash-file", ref, p, ""]);
+      if (plain.code === 0) { applied.push(p); continue; }
+      const merged = await git(["-c", `alias.gc-stash-file=${STASH_FILE}`, "gc-stash-file", ref, p, "-3"]);
+      if (merged.code === 0) { applied.push(p); continue; }
+      const unmerged = await git(["ls-files", "-u", "--", p]);
+      if (unmerged.stdout.trim()) conflicts.push(p);
+      else failed.push({ path: p, why: /does not match index/.test(merged.stderr) ? "it has changes of yours that the stash changes too" : firstLine(merged) || firstLine(plain) });
+    }
+  } finally {
+    setShared("git-client.changed", { at: Date.now(), type: "stashApply", root: ctx.root, on: ctx.on ?? null });
+  }
+  const lines = [
+    ...conflicts.map((p) => `${p}: in conflict, fix it and stage it`),
+    ...failed.map((f) => `${f.path}: not applied, ${f.why}`),
+  ];
+  const n = applied.length + conflicts.length;
+  notify({
+    title: lines.length ? `Applied ${n} of ${paths.length} files from ${label}` : `Applied ${n === 1 ? paths[0] : `${n} files`} from ${label}`,
+    body: lines.length ? lines.slice(0, 6).join("\n") + (lines.length > 6 ? `\nand ${lines.length - 6} more` : "") : undefined,
+    level: failed.length ? "error" : conflicts.length ? "warning" : "success",
+    timeout: lines.length ? 12000 : 3000,
+  });
+}
+
+// Asks the copies that show the repository `root` to open a stash with its files, to pick the ones to apply.
+export function showStashFiles(hash, root, on) {
+  setShared("git-client.show", { stashFiles: { hash, root, on: on ?? null }, at: Date.now() });
+}
+
 // Asks every copy of the panel to show a tab (a menu or a dialog has no panel of its own).
 export function showTab(tab) {
   setShared("git-client.show", { tab, at: Date.now() });

@@ -50,6 +50,14 @@ A filter field at the top finds branches and tags by name. Each section opens an
 
 The stashes, newest first, with their branch and age. **New stash…** stashes the uncommitted changes (a message, untracked files too). A click on a stash shows its files and the diff of a file, with **Apply**, **Pop** and **Drop…** (asks). Right-click a stash for the same menu.
 
+**Apply only some files:** tick the files in the details of a stash (the box above them ticks all), then click **Apply N files**. Or right-click a file: **Apply this file**, or **Apply the N ticked files**. **Apply files…** in the menu of a stash opens its files. The panel applies one file at a time, so a file that cannot apply does not stop the others (`git stash apply` stops at the first):
+
+- A file that the stash changed: its patch. When the patch does not fit, a 3-way merge, which can leave the file in conflict (fix it and stage it).
+- A file that the stash kept untracked: copied, when no file is there.
+- A file with changes of yours that the stash changes too is not applied: the message names it. Commit or stash your changes first.
+
+The stash stays: drop it when all is in place.
+
 ### Submodules
 
 Each submodule with its folder, its commit, its current branch (or `detached`), `↑`/`↓` counts, the number of changed files, and its state: `ok`, `modified`, `out of sync` (another commit than the recorded one), `uninitialized` or `conflict`. **Update all** initializes and updates every submodule (`--recursive`), **Sync** copies the URLs of `.gitmodules`, **Add…** clones a repository into a folder (the name of the repository unless you type one, and a branch if you want).

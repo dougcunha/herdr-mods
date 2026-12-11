@@ -442,10 +442,19 @@ export function menuFor(target, ctx) {
     const s = target.stash;
     sections = [
       section(item("Apply", "check", { type: "stashApply", ref: s.ref }),
+        s.hash && item("Apply files…", "check", { type: "stashChooseFiles", hash: s.hash }),
         item("Pop (apply and drop)", "stash", { type: "stashPop", ref: s.ref }),
         item("Create branch from stash…", "branch", { type: "stashBranch", ref: s.ref, message: s.message })),
       section(item("Drop…", "trash", { type: "stashDrop", ref: s.ref, message: s.message })),
       section(item("Copy message", "copy", { type: "copy", text: s.message })),
+    ];
+  } else if (target.kind === "stashFile") {
+    // A file in the details of a stash. picked: the ticked files, when this file is one of them.
+    const s = target.stash, picked = target.picked ?? [];
+    sections = [
+      section(item("Apply this file", "check", { type: "stashApplyFiles", stash: s, paths: [target.path] }),
+        picked.length > 1 && item(`Apply the ${picked.length} ticked files`, "check", { type: "stashApplyFiles", stash: s, paths: picked })),
+      section(item("Copy path", "copy", { type: "copy", text: target.path })),
     ];
   } else if (target.kind === "pullModes") {
     const up = target.upstream ?? "";

@@ -5,7 +5,7 @@ import { v_flex, h_flex, h_resizable, resizable_panel } from "gpui-base";
 import { exec, openOverlay, setShared } from "herdr";
 import { READ, menuFor, menuHeight, patchRows } from "./git.js";
 import { stashListArgs, parseStashes, stashShowArgs, splitFiles, ago } from "./refs.js";
-import { perform, openDialog, atEvent } from "./act.js";
+import { perform, openDialog, atEvent, applyStashFiles } from "./act.js";
 import { icon } from "./menu.js";
 import { DiffView, VIEW_KEY, currentView } from "./diffview.js";
 
@@ -16,6 +16,8 @@ export class Stash {
 
   init() {
     this.list = []; this.sel = null; this.files = null; this.file = null; this.error = null;
+    // The ticked files of the shown stash: "Apply N files" applies only these.
+    this.picked = new Set();
     this.diff = new DiffView(`gc-stash-${Math.random().toString(36).slice(2)}`);
   }
 
@@ -36,12 +38,12 @@ export class Stash {
     });
   }
 
-  clear() { this.sel = null; this.files = null; this.file = null; this.diff.setRows([]); }
+  clear() { this.sel = null; this.files = null; this.file = null; this.picked = new Set(); this.diff.setRows([]); }
 
   pick(s, cx, { keepSelected = false } = {}) {
     if (!keepSelected && this.sel?.hash === s.hash) { this.clear(); cx.notify(); return; }
     if (keepSelected && this.sel?.hash === s.hash && this.files) { cx.notify(); return; }
-    this.sel = s; this.files = null; this.file = null; this.diff.setRows([]);
+    this.sel = s; this.files = null; this.file = null; this.picked = new Set(); this.diff.setRows([]);
     const h = this.host.history, hash = s.hash;
     cx.spawn(async (cx) => {
       const git = (args) => exec("git", [...READ, ...args], { cwd: h.root, on: h.on });
@@ -67,10 +69,74 @@ export class Stash {
     cx.notify();
   }
 
+  // Applies the ticked files (or the given ones) of the shown stash.
+  applyFiles(paths, cx) {
+    const ctx = this.host.ctx(), s = this.sel;
+    if (!ctx || !s || !paths.length || this.busy) return;
+    this.busy = "stashApplyFiles";
+    cx.spawn(async (cx) => { await applyStashFiles(s, paths, ctx); this.busy = null; this.picked = new Set(); cx.notify(); });
+    cx.notify();
+  }
+
+  toggle(path, cx) {
+    const next = new Set(this.picked);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    this.picked = next;
+    cx.notify();
+  }
+
+  toggleAll(cx) {
+    const all = (this.files ?? []).map((f) => f.path);
+    this.picked = this.picked.size === all.length ? new Set() : new Set(all);
+    cx.notify();
+  }
+
+  fileMenu(f, e) {
+    const ctx = this.host.ctx(), s = this.sel;
+    if (!ctx || !s) return;
+    const picked = this.picked.has(f.path) ? [...this.picked] : [];
+    const target = { kind: "stashFile", stash: { ref: s.ref, hash: s.hash }, path: f.path, picked }, items = menuFor(target, ctx);
+    openOverlay({ mod: "git-client", kind: "popup", at: atEvent(e), width: 240, height: menuHeight(items), props: { role: "menu", target, ctx } });
+  }
+
+  box(id, on, partial, onClick, t) {
+    return h_flex().id(id).size(16).flex_none().items_center().justify_center().cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+      .child(div().size(13).rounded(3).border_1().border_color(on || partial ? t.accent : t.input)
+        .when(on, (el) => el.bg(t.accent)).flex().items_center().justify_center()
+        .when(on, (el) => el.child(svg(icon("check")).size(9).text_color(t.accent_foreground)))
+        .when(partial && !on, (el) => el.child(div().w(7).h(2).rounded(1).bg(t.accent))));
+  }
+
+  // The row above the files: a box for all of them and, when some are ticked, "Apply N files".
+  filesHeader(id, t) {
+    const n = this.picked.size, all = this.files?.length ?? 0;
+    return h_flex().h(28).flex_none().px(14).gap(8).items_center().text_size(11).text_color(t.dim)
+      .child(this.box(`${id}-all`, all > 0 && n === all, n > 0 && n < all, (cx) => this.toggleAll(cx), t))
+      .child(div().flex_1().min_w(0).truncate().child(n ? `${n} of ${all} ticked` : "Tick files to apply only some"))
+      .when(n > 0, (e) => e.child(this.button(`${id}-apply`, `Apply ${n} file${n === 1 ? "" : "s"}`, "check", false, false, (cx) => this.applyFiles([...this.picked], cx), t)));
+  }
+
+  fileRow(id, f, nameWidth, t) {
+    const parts = f.path.split("/"), name = parts.pop();
+    const c = f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : t.blocked;
+    return h_flex().id(id).h(FILE).flex_none().pl(4).pr(10).gap(6).items_center().rounded(6).cursor_pointer()
+      .when(this.file === f.path, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
+      .on_click((_e, cx) => { this.show(f); cx.notify(); })
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.fileMenu(f, e); })
+      .child(this.box(`${id}-c`, this.picked.has(f.path), false, (cx) => this.toggle(f.path, cx), t))
+      .child(div().w(12).flex_none().text_size(11).text_color(c).child(f.status))
+      .child(h_flex().flex_1().min_w(0).child(div().flex_none().max_w(nameWidth).truncate().child(name))
+        .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/"))))
+      .when(f.add > 0, (r) => r.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+      .when(f.del > 0, (r) => r.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
+  }
+
   menu(s, e) {
     const ctx = this.host.ctx();
     if (!ctx) return;
-    const target = { kind: "stash", stash: { ref: s.ref, message: s.message } }, items = menuFor(target, ctx);
+    const target = { kind: "stash", stash: { ref: s.ref, message: s.message, hash: s.hash } }, items = menuFor(target, ctx);
     openOverlay({ mod: "git-client", kind: "popup", at: atEvent(e), width: 240, height: menuHeight(items), props: { role: "menu", target, ctx } });
   }
 
@@ -111,19 +177,9 @@ export class Stash {
         .when(Boolean(this.error), (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.ansi1).child(this.error)))
         .when(!this.files, (el) => el.child(div().p(10).text_color(t.dim).child("Loading files…")))
         .when(Boolean(this.files), (el) => el
+          .when(this.files.length > 0, (e) => e.child(this.filesHeader("gs-files-head", t)))
           .child(v_flex().id("gs-files").flex_none().max_h(FILE * 6 + 8).overflow_y_scrollbar().px(4).py(4)
-            .children(this.files.map((f, i) => {
-              const parts = f.path.split("/"), name = parts.pop();
-              const c = f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : t.blocked;
-              return h_flex().id(`gsf-${i}`).h(FILE).flex_none().px(10).gap(8).items_center().rounded(6).cursor_pointer()
-                .when(this.file === f.path, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
-                .on_click((_e, cx) => { this.show(f); cx.notify(); })
-                .child(div().w(12).flex_none().text_size(11).text_color(c).child(f.status))
-                .child(h_flex().flex_1().min_w(0).child(div().flex_none().max_w(220).truncate().child(name))
-                  .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/"))))
-                .when(f.add > 0, (r) => r.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
-                .when(f.del > 0, (r) => r.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
-            })))
+            .children(this.files.map((f, i) => this.fileRow(`gsf-${i}`, f, 220, t))))
           .child(div().h(1).flex_none().bg(t.border))
           .child(this.diff.render({ empty: this.files.length ? "Select a file" : "No changes" }))))
       .when(!s, (e) => e.child(div().flex_1()));
@@ -153,19 +209,9 @@ export class Stash {
           .child(this.button("gsw-drop", "Drop…", "trash", false, true, (cx) => this.run({ type: "stashDrop", ref: s.ref, message: s.message }, cx), t))))
       .when(Boolean(this.error), (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.ansi1).child(this.error)))
       .when(!this.files, (el) => el.child(div().p(10).text_color(t.dim).child("Loading files…")))
+      .when(Boolean(this.files) && this.files.length > 0, (el) => el.child(this.filesHeader("gsw-files-head", t)))
       .when(Boolean(this.files), (el) => el.child(v_flex().id("gsw-files").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(4)
-        .children(this.files.map((f, i) => {
-          const parts = f.path.split("/"), name = parts.pop();
-          const c = f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : t.blocked;
-          return h_flex().id(`gswf-${i}`).h(FILE).flex_none().px(10).gap(8).items_center().rounded(6).cursor_pointer()
-            .when(this.file === f.path, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
-            .on_click((_e, cx) => { this.show(f); cx.notify(); })
-            .child(div().w(12).flex_none().text_size(11).text_color(c).child(f.status))
-            .child(h_flex().flex_1().min_w(0).child(div().flex_none().max_w(180).truncate().child(name))
-              .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/"))))
-            .when(f.add > 0, (r) => r.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
-            .when(f.del > 0, (r) => r.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
-        }))));
+        .children(this.files.map((f, i) => this.fileRow(`gswf-${i}`, f, 180, t)))));
     const right = v_flex().id("gc-stash-right").size_full().min_h(0)
       .child(h_flex().h(32).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.file ? t.foreground : t.dim).child(this.file ?? "No file"))

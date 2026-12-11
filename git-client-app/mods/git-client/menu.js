@@ -4,7 +4,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, notify, theme, run, shared } from "herdr";
 import { menuFor } from "./git.js";
-import { perform, openDialog, showTab, showFile, showSubmodule, openWorktree, showWorktree, openMergeTool, showCompare, showBranchFilter } from "./act.js";
+import { perform, openDialog, showTab, showFile, showSubmodule, openWorktree, showWorktree, openMergeTool, applyStashFiles, showStashFiles, showCompare, showBranchFilter } from "./act.js";
 
 // A glyph of this mod, or another mod's icon by its path.
 export const icon = (name) => (name.includes("/") ? name : `mods/git-client/icons/${name}.svg`);
@@ -40,6 +40,13 @@ export class Menu {
     } else if (a.type === "openWorktree") {
       closeOverlay(overlay);
       openWorktree(a.path, ctx.on);
+    } else if (a.type === "stashChooseFiles") {
+      closeOverlay(overlay);
+      showStashFiles(a.hash, ctx.root, ctx.on);
+    } else if (a.type === "stashApplyFiles") {
+      // Runs here, then closes: a closed popup's tasks would be cancelled.
+      this.busy = i;
+      cx.spawn(async (cx) => { await applyStashFiles(a.stash, a.paths, ctx); closeOverlay(overlay); cx.notify(); });
     } else if (a.type === "mergeTool") {
       // Runs here, then closes: a closed popup's tasks would be cancelled.
       this.busy = i;

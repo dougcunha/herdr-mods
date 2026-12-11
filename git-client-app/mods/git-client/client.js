@@ -308,6 +308,7 @@ export class Client {
     else if (c === "main-repo") { const r = repoOf(this.history.root, this.history.commonDir); if (r.worktree && r.mainRoot) this.jumpTo(r.mainRoot, this.history.on, cx); }
     else if (c === "follow-terminal") this.followTerminal(cx);
     else if (c === "merge-tool") this.changes.resolveInMergeTool(cx);
+    else if (c === "stash-files" && this.stash.list[0]) { this.stash.pick(this.stash.list[0], cx, { keepSelected: true }); if (this.isWide()) this.openInspector("stash", cx); else this.setTab("stash", cx); }
     else if (c.startsWith("worktree:")) this.jumpTo(c.slice(9), this.history.on, cx);
     else if (c === "commit") { this.setTab("changes", cx); this.changes.command(c, cx); }
     else this.changes.command(c, cx);
@@ -557,6 +558,15 @@ export class Client {
         if (this.history.root && samePath(this.history.root, w.root ?? "") && (this.history.on ?? null) === (w.on ?? null)) {
           this.jumpTo(w.cwd, w.on, cx, { load: false });
           this.tab = "changes";
+        }
+      }
+      else if (show.stashFiles?.hash) {
+        const w = show.stashFiles, s = this.stash.list.find((x) => x.hash === w.hash);
+        if (s && this.history.root && samePath(this.history.root, w.root ?? "") && (this.history.on ?? null) === (w.on ?? null)) {
+          this.fileView.close();
+          this.stash.pick(s, cx, { keepSelected: true });
+          if (this.isWide()) this.openInspector("stash", cx, { notify: false });
+          else this.tab = "stash";
         }
       }
       else if (show.file && this.history.root) { this.fileView.open(show.file, show.mode, cx); this.fileView.context = this.history.context; }
