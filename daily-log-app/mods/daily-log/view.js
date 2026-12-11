@@ -102,6 +102,10 @@ function header(t, m) {
       .when(!m.isToday, (e) => e.child(textButton(t, "dl-today", "Today", (cx) => m.ui.today(cx))))
       .child(iconButton(t, "dl-next", "chevron-right", "Next day (→)", (cx) => m.ui.go(1, cx), { disabled: m.isToday }))
       .child(div().w(1).h(18).mx(4).bg(t.border))
+      .when(cardKeys(m).length > 0, (e) => {
+        const all = cardKeys(m).every((k) => m.folded.has(k));
+        return e.child(iconButton(t, "dl-fold-all", all ? "unfold-all" : "fold-all", all ? "Expand all cards" : "Collapse all cards", (cx) => m.ui.fold(cardKeys(m), cx)));
+      })
       .child(iconButton(t, "dl-refresh", m.loading ? "spinner" : "refresh", m.loading ? "Reading…" : "Read the day again", (cx) => m.ui.refresh(cx), { spin: m.loading, disabled: m.loading }))
       .when(Boolean(own), (e) => e.child(iconButton(t, "dl-close", "close", "Close (Esc)", () => m.ui.close()))));
 }
@@ -134,12 +138,16 @@ function statsBand(t, m) {
 function summaryCard(t, m) {
   const sm = m.summary;
   if (!sm.text && !sm.running && !sm.error) return null;
+  const folded = m.folded.has("notes") && !sm.running;
   const card = v_flex().w_full().gap(8).p(14).rounded(10).bg(tint(t.accent, "0f")).border_1().border_color(tint(t.accent, "40"))
-    .child(h_flex().gap(8).items_center()
+    .child(h_flex().id("dl-fold-notes").gap(8).items_center()
+      .on_click((_e, cx) => m.ui.fold("notes", cx))
+      .child(chevron(t, folded))
       .child(div().text_color(t.accent).child(svg(SVG("sparkles")).size(15)))
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Daily notes"))
       .child(div().flex_1())
       .when(Boolean(sm.meta) && !sm.running, (e) => e.child(div().text_size(11).text_color(t.dim).child(sm.meta))));
+  if (folded) return card;
   if (sm.running) {
     card.child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
       .child(svg(SVG("spinner")).size(14).spin(900))
@@ -239,9 +247,24 @@ function checkoutRow(t, c) {
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(d?.total ? t.ansi3 : t.dim).child(text));
 }
 
+/** The keys of the cards of the shown day, for Collapse all. */
+function cardKeys(m) {
+  if (!m.day) return [];
+  return [...(m.summary.text ? ["notes"] : []), ...m.day.groups.map((g) => g.key), ...(m.day.other.length ? ["other"] : [])];
+}
+
+/** The arrow of a foldable card: right when folded, down when open. */
+function chevron(t, folded) {
+  return div().size(16).flex_none().flex().items_center().justify_center().text_color(t.dim)
+    .child(svg(SVG(folded ? "chevron-right" : "chevron-down")).size(14));
+}
+
 function groupCard(t, m, g) {
+  const folded = m.folded.has(g.key);
   const card = v_flex().w_full().gap(2).p(12).rounded(10).bg(t.surface).border_1().border_color(t.border)
-    .child(h_flex().gap(10).items_center().pb(4)
+    .child(h_flex().id(`dl-fold-${g.key}`).gap(10).items_center().when(!folded, (e) => e.pb(4))
+      .on_click((_e, cx) => m.ui.fold(g.key, cx))
+      .child(chevron(t, folded))
       .child(div().size(26).flex_none().flex().items_center().justify_center().rounded(7)
         .bg(tint(t.accent, "1f")).text_color(t.accent).child(svg(SVG("repo")).size(14)))
       .child(v_flex().flex_1().min_w(0)
@@ -251,6 +274,7 @@ function groupCard(t, m, g) {
       .when(g.commits.length > 0, (e) => e.child(pill(t, `${g.commits.length} ${g.commits.length === 1 ? "commit" : "commits"}`, { color: t.ansi2 })))
       .when(g.dirtyTotal > 0, (e) => e.child(pill(t, `${g.dirtyTotal} uncommitted`, { color: t.ansi3 })))
       .child(iconButton(t, `dl-hide-${g.key}`, "eye-off", "Hide this repository (Settings → Daily Log → Ignored repositories)", () => m.ui.hide(g.name), { size: 24 })));
+  if (folded) return card;
   if (g.sessions.length) card.child(sectionTitle(t, "bot", "Sessions")).children(g.sessions.map((s) => sessionRow(t, m, s)));
   if (g.commits.length) card.child(sectionTitle(t, "commit", "Commits")).children(g.commits.map((c) => commitRow(t, m, c)));
   if (m.isToday && g.checkouts.length) card.child(sectionTitle(t, "branch", "Checkouts")).children(g.checkouts.map((c) => checkoutRow(t, c)));
@@ -258,15 +282,18 @@ function groupCard(t, m, g) {
 }
 
 function otherCard(t, m, list) {
-  return v_flex().w_full().gap(2).p(12).rounded(10).bg(t.surface).border_1().border_color(t.border)
-    .child(h_flex().gap(10).items_center().pb(4)
+  const folded = m.folded.has("other");
+  const card = v_flex().w_full().gap(2).p(12).rounded(10).bg(t.surface).border_1().border_color(t.border)
+    .child(h_flex().id("dl-fold-other").gap(10).items_center().when(!folded, (e) => e.pb(4))
+      .on_click((_e, cx) => m.ui.fold("other", cx))
+      .child(chevron(t, folded))
       .child(div().size(26).flex_none().flex().items_center().justify_center().rounded(7)
         .bg(tint(t.foreground, "14")).text_color(t.muted).child(svg(SVG("folder")).size(14)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Other"))
         .child(div().text_size(11).text_color(t.dim).child("Sessions in folders that are not in a Git repository")))
-      .child(pill(t, `${list.length} ${list.length === 1 ? "session" : "sessions"}`, { color: t.working })))
-    .children(list.map((s) => sessionRow(t, m, s, { folder: true })));
+      .child(pill(t, `${list.length} ${list.length === 1 ? "session" : "sessions"}`, { color: t.working })));
+  return folded ? card : card.children(list.map((s) => sessionRow(t, m, s, { folder: true })));
 }
 
 function hiddenRow(t, m) {

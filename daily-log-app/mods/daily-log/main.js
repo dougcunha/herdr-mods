@@ -26,6 +26,9 @@ const KEY_IGNORED = "daily-log.ignored";
 const KEY_HEADLESS = "daily-log.headless";
 // A copy can stay alive between 2 openings (a Dock panel dialog): today is read again when it is older.
 const STALE_MS = 5 * 60000;
+// The folded cards (repository keys, "other", "notes"): UI state, in localStorage, so it stays.
+const FOLD_KEY = "daily-log.folded";
+const loadFolded = () => { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } };
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing and closes its dialog. The bars hide its button.
@@ -57,6 +60,7 @@ export default class DailyLog extends View {
     this.tried = new Map(); // day start → the time of the last read, good or failed (for the stale check)
     this.rec = {}; // the recorder of powermods-core: session id → { tab, space, terminal, ... }
     this.open = new Set(); // sessions with their details shown
+    this.folded = loadFolded(); // cards that show only their header
     this.saved = new Map(); // day start → { summary, meta, path } from the day file, or null
     this.summarizing = new Set(); // day starts with a summary on the way
     this.summaryError = new Map(); // day start → the last error of Summarize
@@ -64,7 +68,7 @@ export default class DailyLog extends View {
     this.demo = false; // example data instead of the real day (daily-log.demo)
     if (checking()) return;
     this.load(cx, this.start);
-    // Commands for keys and tests: herdr-app do daily-log.prev | next | today | refresh | demo.
+    // Commands for keys and tests: herdr-app do daily-log.prev | next | today | refresh | summarize | fold | demo.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -74,6 +78,11 @@ export default class DailyLog extends View {
         else if (c === "refresh") this.load(cx, this.start, true);
         else if (c === "demo") this.demo = !this.demo;
         else if (c === "summarize") this.summarize(cx);
+        else if (c === "fold") {
+          const day = this.dayOf(this.start);
+          const keys = day ? [...(this.saved.get(this.start)?.summary || this.demo ? ["notes"] : []), ...day.groups.map((g) => g.key), ...(day.other.length ? ["other"] : [])] : [];
+          if (keys.length) this.fold(keys, cx);
+        }
         cx.notify();
       }
     });
@@ -199,6 +208,15 @@ export default class DailyLog extends View {
     notify({ title: "Daily Log", body: this.saved.get(this.start)?.summary ? "Copied the summary as markdown." : "Copied the day as markdown.", level: "info", timeout: 2500 });
   }
 
+  /** Folds or unfolds 1 card; with a list, folds them all, or unfolds them all when all are folded. */
+  fold(keys, cx) {
+    const list = Array.isArray(keys) ? keys : [keys];
+    const unfold = Array.isArray(keys) ? list.every((k) => this.folded.has(k)) : this.folded.has(keys);
+    for (const k of list) { if (unfold) this.folded.delete(k); else this.folded.add(k); }
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...this.folded].slice(-300))); } catch { /* the state stays in memory */ }
+    cx.notify();
+  }
+
   toggle(key, cx) {
     if (this.open.has(key)) this.open.delete(key);
     else this.open.add(key);
@@ -231,6 +249,7 @@ export default class DailyLog extends View {
       machineErrors: fails.filter((f) => f.machine !== null),
       at: entry?.at ?? null,
       open: this.open,
+      folded: this.folded,
       hidden: ignoreList(shared(KEY_IGNORED)).map((i) => i.raw),
       summary: {
         text: saved?.summary ?? null,
@@ -246,6 +265,7 @@ export default class DailyLog extends View {
         today: (cx) => this.today(cx),
         refresh: (cx) => { this.load(cx, start, true); cx.notify(); },
         toggle: (key, cx) => this.toggle(key, cx),
+        fold: (keys, cx) => this.fold(keys, cx),
         hide: (name) => this.hide(name),
         unhide: (name) => this.unhide(name),
         close: () => { const id = dialogId(); if (id) closeOverlay(id); },
