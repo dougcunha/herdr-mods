@@ -30,6 +30,13 @@ const machineChip = (t, machine) => {
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
     .child(div().truncate().child(machine));
 };
+// The name of a repository: the last part of its root folder.
+const repoName = (root) => (root ? root.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() : "") || "repo";
+// The repository chip: a folder icon and the name in large bold text, so the person sees at once which repository shows.
+const repoChip = (t, id, name, tip, maxW) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
+  .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground).tooltip(tip)
+  .child(svg(icon("folder")).size(14).flex_none().text_color(t.accent))
+  .child(div().min_w(0).truncate().text_size(14).font_bold().child(name));
 // The dialog that shows this panel: its own overlay, or the dock's panel dialog; null in the side panel.
 const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? null;
 // A dialog of this mod's own (not a panel dialog of the dock, whose title row has its own ×): the tab bar shows an ×.
@@ -367,6 +374,7 @@ export class Client {
           .on_click((_e, cx) => this.back(cx)).child(svg(icon("back")).size(13)).child(div().text_size(11.5).child("Back")))
         .child(h_flex().h(22).px(7).gap(5).flex_none().max_w(160).items_center().rounded(6).bg(t.raised).text_color(t.foreground)
           .child(svg(icon("package")).size(12).flex_none()).child(div().min_w(0).truncate().text_size(11.5).child(sub.name))))
+      .when(!sub, (e) => e.child(repoChip(t, "gc-repo", repoName(h.root), h.root, 160)))
       .when(Boolean(h.on), (e) => e.child(machineChip(t, h.on)))
       .child(h_flex().h(22).px(7).gap(5).min_w(0).items_center().rounded(6).bg(t.accent + "26").text_color(t.accent)
         .tooltip(info.upstream ? `${where} → ${info.upstream}${info.gone ? " (gone)" : ""}` : `${where} (no upstream)`)
@@ -388,9 +396,9 @@ export class Client {
     const h = this.history, info = h.branchInfo ?? {}, ctx = this.ctx(), remotes = ctx?.remotes ?? [];
     const where = h.current ?? (h.head ? `detached at ${h.head.slice(0, 8)}` : info.branch ?? "no commits");
     const busy = this.busy, canPull = Boolean(info.upstream) && !info.gone, canPush = remotes.length > 0 && Boolean(h.current);
-    const rootName = this.subs.length
-      ? this.subs[0].parentLabel
-      : (h.root ? h.root.replace(/\\/g, "/").split("/").pop() : "Repository");
+    const inSub = this.subs.length > 0;
+    const rootName = inSub ? this.subs[0].parentLabel : (h.root ? repoName(h.root) : "Repository");
+    const rootPath = inSub ? this.subs[0].parentRoot : h.root;
 
     const crumb = (id, label, onClick, isLast) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(6)
       .text_size(12).when(isLast, (e) => e.font_semibold().text_color(t.foreground))
@@ -399,7 +407,8 @@ export class Client {
 
     return h_flex().id("gc-wide-bar").h(40).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .when(this.subs.length > 0, (e) => e.child(this.iconButton("gc-sub-back", "back", "Back", "Back to parent repository", true, (cx) => this.back(cx), t)))
-      .child(crumb("gc-bc-root", rootName, (_e, cx) => this.backTo(-1, cx), this.subs.length === 0))
+      .child(repoChip(t, "gc-bc-root", rootName, inSub ? `Back to ${rootPath}` : (rootPath ?? "No repository"), 260)
+        .when(inSub, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.backTo(-1, cx))))
       .children(this.subs.flatMap((s, i) => [
         div().flex_none().text_size(11).text_color(t.dim).child("›"),
         crumb(`gc-bc-${i}`, s.name, (_e, cx) => this.backTo(i, cx), i === this.subs.length - 1),
