@@ -213,7 +213,7 @@ export default class DailyLog extends View {
         running: this.summarizing.has(start),
         error: this.summaryError.get(start) ?? null,
         engine: engine().label,
-        canRun: Boolean(day) && !this.demo,
+        canRun: Boolean(day), // in demo the button looks as usual; summarize() does nothing there
       },
       ui: {
         go: (n, cx) => this.go(n, cx),
