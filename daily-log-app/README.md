@@ -5,7 +5,7 @@
 A Herdr app mod that shows your day for the team's Daily. With many agent sessions open at the same time, it is easy to lose track of what you started and what you changed. Click **Daily** in the Dock bar: the dialog shows the day by repository.
 
 - **1 card for each repository.** A repository is in the day when it has a commit of yours or an agent session in its folder. Uncommitted changes alone do not put it there: a tool can change a file (a `.gitignore`) in many repositories at once. Worktrees go into the card of their main repository. The same remote cloned in 2 folders is 1 card.
-- **Agent sessions.** The sessions of Claude Code and Codex of the day, also the ones that ran outside Herdr: the start and end time, the title (the AI title of Claude Code, the thread name of Codex, else the last prompt), the branch and the pull requests that the session opened. Click a session to see its last prompt, its pull requests, its folder and its session file.
+- **Agent sessions.** The sessions of Claude Code and Codex of the day, also the ones that ran outside Herdr: the start and end time, the name of its Herdr tab (when you named it) and the title (the AI title of Claude Code, the thread name of Codex, else the last prompt), the branch and the pull requests that the session opened. Click a session to see its tab and space, its last prompt, its pull requests, its folder and its session file. **Go to tab** focuses its terminal while it still runs.
 - **Your commits.** The commits of the day with the `user.email` of each repository, on every branch and worktree: time, hash, subject, branch and lines added and removed.
 - **Uncommitted changes (today).** For each checkout of a repository of the day: the number of uncommitted files and how many of them changed today. Git does not keep the working tree of a past day, so a past day shows only sessions and commits.
 - **Other.** Sessions in folders that are not in a Git repository (your home folder, Downloads).
@@ -23,6 +23,7 @@ The mod runs an agent only when you click **Summarize**. It writes only the day 
 
 - Windows with PowerShell 7 (`pwsh`) and Git. The collector is a PowerShell script.
 - Claude Code (`~/.claude/projects/`) and/or Codex (`~/.codex/sessions/`) for the sessions, and one of them logged in for **Summarize**.
+- [PowerMods Core](../powermods-core-app) and [Agent Resume](../agent-resume-app) (optional): the core records the Herdr tab of each session from the labels of Agent Resume. Without them, a session shows its title only.
 - [Repo Launcher](../repo-launcher-app) (optional): its repositories are checked for commits too, so a commit made outside an agent session shows. Without it, the mod checks the folders of the sessions and of your open terminals.
 
 ## Install
@@ -58,4 +59,4 @@ In the **Settings** tab of PowerMods (`mods-hub`):
 
 ## Next
 
-The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): the tab titles of Herdr for each session, and the other machines of Herdr.
+The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): the other machines of Herdr.

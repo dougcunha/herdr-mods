@@ -14,12 +14,12 @@
 // "daily-log.agent", "daily-log.model" and "daily-log.folder".
 
 import { View, div } from "gpui-kit";
-import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify, window } from "herdr";
+import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify, window, terminals, run } from "herdr";
 import { buildDay, dayStart, shiftDay, base64Utf8, ignoreList } from "./model.js";
 import { panelView } from "./view.js";
 import { demoData, DEMO_NOTES } from "./demo.js";
 import { rawMarkdown, summaryPrompt, languageName, longDate } from "./summary.js";
-import { engine, readSaved, summarize, openFile } from "./store.js";
+import { engine, readSaved, summarize, openFile, readRecorder } from "./store.js";
 
 const MOD = "daily-log";
 const KEY_IGNORED = "daily-log.ignored";
@@ -47,6 +47,7 @@ export default class DailyLog extends View {
     this.data = new Map(); // day start → { json, at, error }
     this.loading = new Set(); // day starts being read
     this.tried = new Map(); // day start → the time of the last read, good or failed (for the stale check)
+    this.rec = {}; // the recorder of powermods-core: session id → { tab, space, terminal, ... }
     this.open = new Set(); // sessions with their details shown
     this.saved = new Map(); // day start → { summary, meta, path } from the day file, or null
     this.summarizing = new Set(); // day starts with a summary on the way
@@ -88,8 +89,9 @@ export default class DailyLog extends View {
     cx.notify();
   }
 
-  /** Reads the day file of a day, for its saved summary (once, or again with force). */
+  /** Reads the day file of a day, for its saved summary (once, or again with force), and the recorder. */
   loadSaved(cx, start, force = false) {
+    cx.spawn(async (cx) => { this.rec = await readRecorder(); cx.notify(); });
     if (!force && this.saved.has(start)) return;
     cx.spawn(async (cx) => {
       let saved = null;
@@ -134,7 +136,13 @@ export default class DailyLog extends View {
   dayOf(start) {
     const entry = this.demo ? { json: demoData(start) } : this.data.get(start);
     if (!entry?.json) return null;
-    return buildDay(entry.json, {
+    // The tab and the space of each session, from the recorder of powermods-core.
+    const rec = this.demo ? {} : this.rec;
+    const json = { ...entry.json, sessions: (entry.json.sessions ?? []).map((s) => {
+      const r = rec[s.id];
+      return r ? { ...s, tab: r.tab ?? null, space: r.space ?? null, terminal: r.terminal ?? null } : s;
+    }) };
+    return buildDay(json, {
       start, end: shiftDay(start, 1), today: start === dayStart(Date.now()),
       ignored: shared(KEY_IGNORED), headless: shared(KEY_HEADLESS) === true,
     });
@@ -227,6 +235,9 @@ export default class DailyLog extends View {
         copy: (cx) => this.copy(cx),
         openFile: () => { const p = this.saved.get(start)?.path; if (p) openFile(p); },
         openUrl: (url, cx) => cx.open_url(url),
+        // The live terminal of a session: its recorded address, still live, with the same session.
+        liveTerminal: (s) => (s.terminal && terminals().some((t) => t.address === s.terminal && t.state === "live" && t.labels?.["resume.session"] === s.id)) ? s.terminal : null,
+        goTo: (terminal) => { run("pane.focus", { terminal }); const id = dialogId(); if (id) closeOverlay(id); },
       },
     };
   }

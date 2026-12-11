@@ -21,6 +21,7 @@ import {
   completeReminder, resolveFocusedAgent, focusNextDue, agentLabel,
 } from "./reminders.js";
 import { initReminderDialog, renderReminderDialog } from "./reminder-dialog.js";
+import { pumpDailyRecorder } from "./daily-recorder.js";
 import { KEY, rootSetting, filesSetting, globalCommands, migrateSettings } from "./paths.js";
 
 const MOD = "powermods-core";
@@ -58,7 +59,7 @@ export default class PowerModsCore extends View {
       pump(cx, this.copy);
       pumpIssueActions(cx, this.copy);
       pumpReminders(cx);
-      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); });
+      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); pumpDailyRecorder(cx); });
       // `herdr-app do powermods-core.open` opens the dialog of the setup commands, `.worktrees` the
       // Worktrees tab of PowerMods, `.remind` / `.remind-done` act on the focused agent.
       cx.spawn(async () => {

@@ -6,6 +6,8 @@ Shared services for the mods of this kit. The first service makes the git worktr
 - 1 setup for each new worktree: files to copy, then commands to run (for example `npm install`, or `npx` to install plugins).
 - 1 place that creates and removes worktrees, used by **Issues**, **PRs**, **Spec Board**, the **Git** panel and **Git Dash**.
 
+It also keeps, for [Daily Log](../daily-log-app), the link between each agent session and the Herdr tab where it runs (see "What it runs").
+
 ![PowerMods Core](preview.png)
 
 ## Install
@@ -91,4 +93,4 @@ worktrees().preview({ repo, branch });               // the folder as text, with
 
 ## What it runs
 
-`git` (`rev-parse`, `show-ref`, `check-ref-format`, `worktree add | remove | prune | list`, `branch -D` after a failed add, `config core.longpaths` on Windows, `ls-files` for the copy), PowerShell or `sh` to copy files and to run the setup script, `hc read` for the output of the setup tab. It writes the setup scripts to `~/.config/herdr-app/data/powermods-core/` (on another machine, `~/.herdr/powermods-core/`) and deletes them after. It opens and closes spaces and tabs (`space.new`, `tab.new`, `tab.close` of its own setup tab, `space.close` of a space that works only in a removed worktree). No network.
+`git` (`rev-parse`, `show-ref`, `check-ref-format`, `worktree add | remove | prune | list`, `branch -D` after a failed add, `config core.longpaths` on Windows, `ls-files` for the copy), PowerShell or `sh` to copy files and to run the setup script, `hc read` for the output of the setup tab. It writes the setup scripts to `~/.config/herdr-app/data/powermods-core/` (on another machine, `~/.herdr/powermods-core/`) and deletes them after. It opens and closes spaces and tabs (`space.new`, `tab.new`, `tab.close` of its own setup tab, `space.close` of a space that works only in a removed worktree). When `daily-log` is installed and on, it writes `~/.config/herdr-app/data/daily-log/sessions.json` every 5 s when something changed: for each live terminal with the `resume.session` label of agent-resume, the session id, the name of its tab (when someone named it), its space and its terminal. Entries older than 90 days go. No network.

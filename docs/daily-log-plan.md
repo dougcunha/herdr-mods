@@ -4,7 +4,7 @@ A mod that shows what the person did in a day: the agent sessions they
 started, the repositories they changed, and a short summary of the changes.
 The person reads it in the team's Daily, which is at the end of the day.
 
-Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194), F2 on 2026-12-11 (version 196).
+Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194), F2 (version 196) and F3 (version 197) on 2026-12-11.
 
 ## Glossary
 
@@ -32,8 +32,9 @@ Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193
   They show, today only, in the checkouts of a repository that is in the day.
 - **Recorder**: a small part of `powermods-core` that writes the link
   session → tab title, space name, terminal and machine, which the session
-  files do not have. File: `data/daily-log/sessions-YYYY-MM.jsonl`. It deletes
-  months older than 90 days. The report works without it (the session name
+  files do not have. File: `data/daily-log/sessions.json` (1 entry for each
+  session, from the `resume.session` label of agent-resume; F3 changed the
+  monthly `.jsonl` to 1 file). It deletes entries older than 90 days. The report works without it (the session name
   then comes from the first prompt or Codex `thread_name`).
 - **Raw view**: the data of the day without AI. Always shown.
 - **Summary**: the text that an agent writes when the person clicks

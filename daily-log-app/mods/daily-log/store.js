@@ -81,6 +81,20 @@ export async function summarize(start, prompt, raw) {
   return { summary, meta, path };
 }
 
+// Tab names that only repeat the program: not a name that the person gave.
+const GENERIC_TAB = /^(claude( code)?|codex|opencode|antigravity|agy|pwsh|powershell|bash|zsh|sh|cmd|terminal|shell)$/i;
+
+/**
+ * The recorder file of powermods-core (data/daily-log/sessions.json): session id → { tab, space,
+ * terminal, machine, ... }. A generic tab name becomes null. {} when the file is missing.
+ */
+export async function readRecorder() {
+  let map = {};
+  try { map = JSON.parse((await readTextFile(`${slash(appHome())}/data/${MOD}/sessions.json`)) ?? "{}")?.sessions ?? {}; } catch { map = {}; }
+  for (const v of Object.values(map)) if (v && typeof v.tab === "string" && GENERIC_TAB.test(v.tab.trim())) v.tab = null;
+  return map;
+}
+
 /** Opens a file with the default app of the system. */
 export function openFile(path) {
   return exec("rundll32", ["url.dll,FileProtocolHandler", path.replace(/\//g, "\\")]);

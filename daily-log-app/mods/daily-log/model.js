@@ -99,8 +99,10 @@ function ignoredFolder(folder, list) {
   return list.some((i) => i.path && (f === i.path || f.startsWith(i.path + "/")));
 }
 
-/** The text that names a session: its title, else the start of its last prompt. */
+/** The text that names a session: the name of its Herdr tab, else its title, else the start of its last prompt. */
 export function sessionLabel(s) {
+  const tab = (s.tab || "").trim();
+  if (tab) return tab;
   const t = (s.title || "").trim();
   if (t) return t;
   const p = (s.prompt || "").replace(/\s+/g, " ").trim();

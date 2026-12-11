@@ -171,13 +171,23 @@ function sessionRow(t, m, s, { folder = false } = {}) {
       .text_size(10).font_semibold().child(s.agent === "codex" ? "X" : "C"))
     .child(div().w(116).flex_none().text_size(11.5).font_family(mono()).text_color(t.dim)
       .child(`${clock(s.start, m.start)} – ${clock(Math.min(s.end, m.end - 1), m.start)}`))
-    .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(sessionLabel(s)))
+    .child(h_flex().flex_1().min_w(0).gap(8).items_center()
+      .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.foreground).child(sessionLabel(s)))
+      .when(Boolean(s.tab && s.title && s.title !== s.tab), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(s.title))))
     .when(folder, (e) => e.child(pill(t, baseName(s.cwd) || "?", { icon: "folder", max: 190 })))
     .when(!folder && Boolean(s.branch) && s.branch !== "HEAD", (e) => e.child(pill(t, s.branch, { icon: "branch", max: 190 })))
     .when(s.prs?.length > 0, (e) => e.child(pill(t, s.prs.length === 1 ? "PR" : `${s.prs.length} PRs`, { color: t.ansi2, icon: "external" })))
     .when(Boolean(s.headless), (e) => e.child(pill(t, "headless")));
   if (!open) return row;
   const lines = [];
+  const live = m.ui.liveTerminal(s);
+  if (s.tab || s.space || live) {
+    lines.push(h_flex().gap(10).items_center()
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Herdr tab"))
+        .child(div().text_size(12).text_color(t.muted).truncate().child([s.tab, s.space].filter(Boolean).join(" · ") || "(no name)")))
+      .when(Boolean(live), (e) => e.child(textButton(t, `dl-go-${key}`, "Go to tab", () => m.ui.goTo(live), { icon: "chevron-right", tip: `Focus the terminal ${live}` }))));
+  }
   if (s.prompt) lines.push(detail(t, "Last prompt", s.prompt.length > 600 ? s.prompt.slice(0, 599) + "…" : s.prompt));
   for (const pr of s.prs ?? []) lines.push(link(t, m, "Pull request", pr));
   if (s.cwd) lines.push(detail(t, "Folder", s.cwd, true));

@@ -51,6 +51,7 @@ export function rawMarkdown(day, start, { prompts = false, today = false } = {})
     else if (s.branch && s.branch !== "HEAD") line += ` (branch ${s.branch})`;
     if (s.prs?.length) line += ` — PR: ${s.prs.join(", ")}`;
     out.push(line);
+    if (prompts && s.tab && s.title && s.title.trim() !== s.tab.trim()) out.push(`  - Session title: ${oneLine(s.title, 120)}`);
     if (prompts && s.prompt && s.prompt.trim() !== (s.title ?? "").trim()) out.push(`  - Last prompt: ${oneLine(s.prompt, 400)}`);
   };
   for (const g of day.groups) {
