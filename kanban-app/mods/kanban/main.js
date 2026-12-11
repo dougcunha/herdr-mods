@@ -646,11 +646,14 @@ export default class Kanban extends View {
   syncWaiting(cx, again = false) {
     if (!this.waitingOn()) { this.waitSig = null; return; }
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
-    const candidates = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"))
-      .map((a) => ({ address: a.address, turn: turns.get(a.address), cwd: panes().find((p) => p.pane === a.pane)?.cwd ?? null }));
-    const sig = candidates.map((c) => `${c.address}:${c.turn}`).join("|");
+    const eligible = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"));
+    const sig = eligible.map((a) => `${a.address}:${turns.get(a.address)}`).join("|");
     if (sig === this.waitSig && !again) return;
     if (this.waitBusy) { this.waitSig = null; return; } // look again on the next render
+    const cwdByPane = new Map(eligible.length ? panes().map((p) => [p.pane, p.cwd]) : []);
+    const candidates = eligible.map((a) => ({
+      address: a.address, turn: turns.get(a.address), cwd: cwdByPane.get(a.pane) ?? null,
+    }));
     this.waitSig = sig;
     this.waitBusy = true;
     const recheck = again ? new Set(this.tracker.waits.keys()) : new Set();
@@ -730,27 +733,19 @@ export default class Kanban extends View {
   }
 
   /** Agents matching the scope and search filter (before excluding hidden agents). */
-  filteredAgents() {
+  filteredAgents(all, paneById, activeSpace) {
     const q = String(shared(KEY_QUERY) ?? "").trim().toLowerCase();
-    const space = spaces().find((p) => p.active)?.id;
-    const scoped = this.withWaiting(this.scope() === "space" ? agents().filter((a) => a.space === space) : agents());
+    const scoped = this.withWaiting(this.scope() === "space" ? all.filter((a) => a.space === activeSpace) : all);
     if (!q) return scoped;
+    paneById ??= new Map(panes().map((p) => [p.pane, p]));
     return scoped.filter((a) => {
-      const pane = panes().find((p) => p.pane === a.pane);
+      const pane = paneById.get(a.pane);
       return `${a.title} ${a.program?.name} ${a.space_name} ${a.tab_name} ${pane?.branch ?? ""}`.toLowerCase().includes(q);
     });
   }
 
-  /** Active (non-hidden) agents after the scope and the search text. */
-  visible() {
-    const hidden = this.hiddenAgents();
-    return this.filteredAgents().filter((a) => !hidden.has(a.address));
-  }
-
-  /** Hidden agents after the scope and the search text, pinned first. */
-  visibleHidden() {
-    const hidden = this.hiddenAgents();
-    return this.filteredAgents()
+  visibleHidden(filtered, hidden) {
+    return filtered
       .filter((a) => hidden.has(a.address))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
   }
@@ -1580,9 +1575,9 @@ export default class Kanban extends View {
   /** A card of 2 lines: the program icon, the space and the status mark, then the title, with no
    *  age so the title has room. The icon tells the program, so the space names the card. While the
    *  pointer is on the card, the pin and open buttons show at the end of the title line. */
-  summaryCard(a, t, isHidden = false) {
+  summaryCard(a, t, paneById, isHidden = false) {
     const color = statusColor(t, a.status);
-    const pane = panes().find((p) => p.pane === a.pane);
+    const pane = paneById.get(a.pane);
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
     const rem = isHidden ? null : reminderOf(a.address);
@@ -1771,10 +1766,10 @@ export default class Kanban extends View {
     return parts.join(" · ");
   }
 
-  card(a, t, compact = false, isHidden = false) {
+  card(a, t, paneById, tabById, compact = false, isHidden = false) {
     const color = statusColor(t, a.status);
-    const pane = panes().find((p) => p.pane === a.pane);
-    const tab = spaces().find((p) => p.id === a.space)?.tabs.find((x) => x.id === a.tab);
+    const pane = paneById.get(a.pane);
+    const tab = tabById.get(a.tab);
     const since = a.status === "working" ? tab?.working_since ?? tab?.changed_at : tab?.changed_at;
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
@@ -1852,7 +1847,7 @@ export default class Kanban extends View {
 
   /** One status column. `compact`: smaller header and cards. `fixed`: see sized().
    *  `stacked`: the column shares its place with another column, one under the other. */
-  column(c, list, t, searching, { compact = false, fixed = false, stacked = false, summary = false } = {}) {
+  column(c, list, t, searching, { paneById, tabById, compact = false, fixed = false, stacked = false, summary = false } = {}) {
     const color = statusColor(t, c.id);
     const urgent = c.id === "blocked" && list.length > 0;
     const tile = div().size(compact ? 22 : 26).rounded(compact ? 7 : 8).flex_none().flex().items_center().justify_center().bg(tint(color, "26"))
@@ -1877,7 +1872,7 @@ export default class Kanban extends View {
           .child(this.moveButton(t, c, 1, compact))
           .child(iconButton(t, `hide-${c.id}`, "eye-off", () => this.toggleColumn(c.id), { tooltip: this.s("hide"), size: btn, glyph: compact ? 12 : 14, color: t.dim }))))
       .child(v_flex().id(`scroll-${c.id}`).flex_1().min_h(0).overflow_y_scrollbar().px(compact ? 7 : 10).pb(compact ? 7 : 10).gap(summary ? 6 : compact ? 7 : 10)
-        .children(list.map((a) => (summary ? this.summaryCard(a, t) : this.card(a, t, compact))))
+        .children(list.map((a) => (summary ? this.summaryCard(a, t, paneById) : this.card(a, t, paneById, tabById, compact))))
         .when(list.length === 0, (e) => e.child(
           v_flex().h(compact ? 64 : 96).flex_none().items_center().justify_center().gap(compact ? 4 : 8).rounded(12)
             .border_1().border_dashed().border_color(tint(color, "44"))
@@ -1894,7 +1889,7 @@ export default class Kanban extends View {
       .child(action);
   }
 
-  hiddenColumn(list, t, searching, { compact = false, fixed = false, summary = false } = {}) {
+  hiddenColumn(list, t, searching, { paneById, tabById, compact = false, fixed = false, summary = false } = {}) {
     const hasBlocked = list.some((a) => a.status === "blocked");
     const color = hasBlocked ? t.blocked : t.muted;
     const tile = div().size(compact ? 22 : 26).rounded(compact ? 7 : 8).flex_none().flex().items_center().justify_center().bg(tint(color, "26"))
@@ -1930,7 +1925,7 @@ export default class Kanban extends View {
         .child(iconButton(t, "hide-col-hidden-agents", "close", () => this.toggleHiddenCol(),
           { tooltip: this.s("hideHiddenAgents"), size: btn, glyph: compact ? 12 : 13, color: t.dim })))
       .child(v_flex().id("scroll-hidden-agents").flex_1().min_h(0).overflow_y_scrollbar().px(compact ? 7 : 10).pb(compact ? 7 : 10).gap(summary ? 6 : compact ? 7 : 10)
-        .children(list.map((a) => (summary ? this.summaryCard(a, t, true) : this.card(a, t, compact, true))))
+        .children(list.map((a) => (summary ? this.summaryCard(a, t, paneById, true) : this.card(a, t, paneById, tabById, compact, true))))
         .when(list.length === 0, (e) => e.child(
           v_flex().h(compact ? 64 : 96).flex_none().items_center().justify_center().gap(compact ? 4 : 8).rounded(12)
             .border_1().border_dashed().border_color(tint(t.muted, "44"))
@@ -1950,7 +1945,11 @@ export default class Kanban extends View {
     const hiddenSet = this.hiddenAgents();
     const totalHidden = all.filter((a) => hiddenSet.has(a.address)).length;
     const showHidden = this.showHiddenCol() && totalHidden > 0;
-    const shown = this.visible();
+    const allSpaces = spaces();
+    const paneById = new Map(panes().map((p) => [p.pane, p]));
+    const tabById = new Map(allSpaces.flatMap((s) => s.tabs.map((tab) => [tab.id, tab])));
+    const filtered = this.filteredAgents(all, paneById, allSpaces.find((s) => s.active)?.id);
+    const shown = filtered.filter((a) => !hiddenSet.has(a.address));
     const isDue = (a) => reminderOf(a.address)?.status === "due";
     const byStatus = (id) => shown.filter((a) => a.status === id)
       .sort((a, b) => (isDue(b) ? 1 : 0) - (isDue(a) ? 1 : 0) || Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
@@ -1982,8 +1981,8 @@ export default class Kanban extends View {
     const n = places.length + (showHidden ? 1 : 0);
     const min = compact ? MIN_COLUMN_COMPACT : MIN_COLUMN, gap = compact ? GAP_COMPACT : GAP;
     const fixed = typeof this.boardW === "number" && this.boardW < n * min + Math.max(0, n - 1) * gap;
-    const opts = { compact, fixed, summary: this.summary(compact) };
-    const hiddenList = showHidden ? this.visibleHidden() : [];
+    const opts = { paneById, tabById, compact, fixed, summary: this.summary(compact) };
+    const hiddenList = showHidden ? this.visibleHidden(filtered, hiddenSet) : [];
     return h_flex().id("kb-columns").size_full().min_h(0).gap(gap)
       .when(fixed, (e) => e.overflow_x_scrollbar())
       .children(places.map((p) => p.length === 1
@@ -1997,8 +1996,12 @@ export default class Kanban extends View {
 
   tabStrip(t) {
     const space = spaces().find((p) => p.active);
+    const programs = new Map();
+    for (const p of panes()) {
+      if (!programs.has(p.tab) || (p.program?.agent && !programs.get(p.tab)?.agent)) programs.set(p.tab, p.program);
+    }
     const pills = (space?.tabs ?? []).map((tab) => {
-      const program = panes().find((p) => p.tab === tab.id && p.program?.agent)?.program ?? panes().find((p) => p.tab === tab.id)?.program;
+      const program = programs.get(tab.id);
       const name = /^tb\d+$/.test(tab.name) ? program?.name ?? "Terminal" : tab.name;
       return h_flex().id(`kb-tab-${tab.id}`).h(28).px(10).gap(7).flex_none().items_center().rounded(8).text_size(12).cursor_pointer()
         .border_1().border_color(tab.active ? t.border : t.chrome).bg(tab.active ? t.raised : t.chrome)
@@ -2213,11 +2216,16 @@ export default class Kanban extends View {
         .child(wbtn("kb-max", win ? svg(icon(w.maximized ? "win-restore" : "win-max")).size(16) : "□", () => run("window.maximize")))
         .child(wbtn("kb-close", win ? svg(icon("win-close")).size(16) : svg(icon("close")).size(13), () => run("window.close")))));
     const newAgent = button(t, "kb-new", this.s("newAgent"), () => this.newAgent(), { primary: true, symbol: "bot", iconOnly: compact });
+    const filtered = this.filteredAgents(all, null, spaces().find((s) => s.active)?.id);
+    const counts = new Map();
+    for (const a of filtered) {
+      if (!hiddenSet.has(a.address)) counts.set(a.status, (counts.get(a.status) ?? 0) + 1);
+    }
     const chips = this.columns().map((c) => {
       const on = !hidden.has(c.id), name = this.s(c.id);
       return columnChip(t, `kb-chip-${c.id}`, {
         label: name, color: statusColor(t, c.id), on, compact,
-        count: this.visible().filter((a) => a.status === c.id).length,
+        count: counts.get(c.id) ?? 0,
         tooltip: this.s(on ? "hideCol" : "showCol", { name }),
       }, () => this.toggleColumn(c.id));
     });
@@ -2229,7 +2237,7 @@ export default class Kanban extends View {
         divider(t, true),
         hiddenAgentsChip(t, "kb-chip-hidden-agents", {
           label: this.s("hiddenAgents"),
-          count: this.visibleHidden().length,
+          count: this.visibleHidden(filtered, hiddenSet).length,
           on: this.showHiddenCol(),
           alert: hiddenAll.some((a) => a.status === "blocked"),
           compact,

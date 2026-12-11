@@ -14,10 +14,11 @@ import * as fs from "fs/promises";
 
 const EVERY_MS = 5000;
 const TOUCH_MS = 60000; // "last" of an unchanged entry moves once a minute, not on every tick
+const PRUNE_MS = 3600000;
 const KEEP_MS = 90 * 86400000;
 
 // One recorder for the module: only the status copy of the core calls pumpDailyRecorder.
-const REC = { map: null, text: null, at: 0, busy: false, installed: null };
+const REC = { map: null, pruneAt: 0, text: null, at: 0, busy: false, installed: null };
 
 const base = () => String(appHome()).replace(/\\/g, "/").replace(/\/+$/, "");
 
@@ -29,7 +30,7 @@ export function pumpDailyRecorder(cx) {
   REC.at = Date.now();
   REC.busy = true;
   cx.spawn(async () => {
-    try { await record(); } catch { REC.map = null; } finally { REC.busy = false; }
+    try { await record(); } catch { REC.map = null; REC.pruneAt = 0; } finally { REC.busy = false; }
   });
 }
 
@@ -59,24 +60,27 @@ async function record() {
     const machine = addr.includes("/") ? addr.slice(0, addr.indexOf("/")) : null;
     const hit = tabs.get(machine ? `${machine}/${tabId}` : tabId) ?? tabs.get(tabId);
     if (!hit) continue;
+    const old = REC.map[session];
+    // Keep the last name after /clear, including when checking for changes.
     const rec = {
       agent: l["resume.agent"] ?? null,
       terminal: addr,
       machine,
-      tab: hit.tab.named ? hit.tab.name : null,
+      tab: (hit.tab.named ? hit.tab.name : null) ?? old?.tab ?? null,
       tabId: hit.tab.id,
       space: hit.space.name,
       spaceId: hit.space.id,
     };
-    const old = REC.map[session];
     const same = old && old.terminal === rec.terminal && old.tab === rec.tab && old.space === rec.space && old.tabId === rec.tabId;
     if (same && now - (old.last ?? 0) < TOUCH_MS) continue;
-    // A tab loses its name (a /clear): keep the last name that the session had.
-    REC.map[session] = { ...rec, tab: rec.tab ?? old?.tab ?? null, first: old?.first ?? now, last: now };
+    REC.map[session] = { ...rec, first: old?.first ?? now, last: now };
     changed = true;
   }
-  for (const [id, v] of Object.entries(REC.map)) {
-    if (now - (Number(v?.last) || 0) > KEEP_MS) { delete REC.map[id]; changed = true; }
+  if (now >= REC.pruneAt) {
+    for (const [id, v] of Object.entries(REC.map)) {
+      if (now - (Number(v?.last) || 0) > KEEP_MS) { delete REC.map[id]; changed = true; }
+    }
+    REC.pruneAt = now + PRUNE_MS;
   }
   if (!changed) return;
 
@@ -86,6 +90,6 @@ async function record() {
     await writeTextFile(path, text, REC.text ?? null);
     REC.text = text;
   } catch {
-    REC.map = null; // the file changed under us: read it again on the next tick
+    REC.map = null; REC.pruneAt = 0; // the file changed under us: read it again on the next tick
   }
 }

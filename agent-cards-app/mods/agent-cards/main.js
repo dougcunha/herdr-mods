@@ -335,11 +335,14 @@ export default class AgentCards extends View {
   syncWaiting(cx, again = false) {
     if (!waitingOn()) { this.waitSig = null; return; }
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
-    const candidates = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"))
-      .map((a) => ({ address: a.address, turn: turns.get(a.address), cwd: panes().find((p) => p.pane === a.pane)?.cwd ?? null }));
-    const sig = candidates.map((c) => `${c.address}:${c.turn}`).join("|");
+    const eligible = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"));
+    const sig = eligible.map((a) => `${a.address}:${turns.get(a.address)}`).join("|");
     if (sig === this.waitSig && !again) return;
     if (this.waitBusy) { this.waitSig = null; return; } // look again on the next render
+    const cwdByPane = new Map(eligible.length ? panes().map((p) => [p.pane, p.cwd]) : []);
+    const candidates = eligible.map((a) => ({
+      address: a.address, turn: turns.get(a.address), cwd: cwdByPane.get(a.pane) ?? null,
+    }));
     this.waitSig = sig;
     this.waitBusy = true;
     const recheck = again ? new Set(this.tracker.waits.keys()) : new Set();
