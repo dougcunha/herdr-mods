@@ -57,8 +57,9 @@ export function shortRef(ref) {
 }
 
 /**
- * The commits of a `git log --format=%x1e%h%x1f%at%x1f%S%x1f%s --shortstat` output:
- * `[{ hash, at, ref, subject, files, add, del }]`.
+ * The commits of a `git log --format=%x1e%h%x1f%ct%x1f%S%x1f%s --shortstat` output:
+ * `[{ hash, at, ref, subject, files, add, del }]`. `at` is the commit time, not the author time: `--since`
+ * and `--until` filter on it, so a commit amended or rebased today is in today.
  */
 export function parseLog(raw) {
   if (typeof raw !== "string" || !raw) return [];

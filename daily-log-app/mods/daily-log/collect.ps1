@@ -216,7 +216,11 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     $start = $using:startDt; $sinceArg = "--since=$($using:since)"; $untilArg = "--until=$($using:until)"; $today = $using:Today
     $checkouts = @($_.Group | Sort-Object top -Unique)
     $common = $checkouts[0].common
-    $main = $checkouts[0].top
+    # The main folder of the repository: the folder of the shared .git (a bare repository: that folder).
+    # Not the first checkout: a worktree can sort before it. Git runs in a checkout of the day.
+    $main = if ((Split-Path -Leaf $common) -eq '.git') { Split-Path -Parent $common } else { $common }
+    $main = $main -replace '\\', '/'
+    $run = $checkouts[0].top
     # A commit, a checkout or a branch change writes a reflog: no reflog of the day means no commit of the day.
     $times = @()
     foreach ($p in @((Join-Path $common 'logs/HEAD')) + @($checkouts | ForEach-Object { Join-Path $_.gitdir 'logs/HEAD' })) {
@@ -226,9 +230,9 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     $active = @($times | Where-Object { $_ -ge $start }).Count -gt 0
     $email = $null; $log = $null
     if ($active) {
-      $email = (git -C $main config user.email 2>$null | Select-Object -First 1)
+      $email = (git -C $run config user.email 2>$null | Select-Object -First 1)
       if ($email) {
-        $log = (git -c core.quotepath=false -C $main log --exclude=refs/stash --exclude=refs/remotes/*/HEAD --all --no-merges -F "--author=$email" $sinceArg $untilArg '--format=%x1e%h%x1f%at%x1f%S%x1f%s' --shortstat 2>$null) -join "`n"
+        $log = (git -c core.quotepath=false -C $run log --exclude=refs/stash --exclude=refs/remotes/*/HEAD --all --no-merges -F "--author=$email" $sinceArg $untilArg '--format=%x1e%h%x1f%ct%x1f%S%x1f%s' --shortstat 2>$null) -join "`n"
       }
     }
     $items = foreach ($c in $checkouts) {
@@ -251,7 +255,7 @@ $repos = @($groups | ForEach-Object -ThrottleLimit 8 -Parallel {
     [pscustomobject]@{
       common    = $common
       main      = $main
-      remote    = (git -C $main config --get remote.origin.url 2>$null | Select-Object -First 1)
+      remote    = (git -C $run config --get remote.origin.url 2>$null | Select-Object -First 1)
       email     = $email
       active    = $active
       log       = $log

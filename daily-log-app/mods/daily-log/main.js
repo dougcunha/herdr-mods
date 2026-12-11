@@ -18,6 +18,8 @@ import { demoData } from "./demo.js";
 const MOD = "daily-log";
 const KEY_IGNORED = "daily-log.ignored";
 const KEY_HEADLESS = "daily-log.headless";
+// A copy can stay alive between 2 openings (a Dock panel dialog): today is read again when it is older.
+const STALE_MS = 5 * 60000;
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing and closes its dialog. The bars hide its button.
@@ -165,6 +167,12 @@ export default class DailyLog extends View {
 
   render(cx) {
     if (kitOff()) return offView();
+    // Today goes on: read it again when the data is old (also after midnight, for the new today).
+    const now = dayStart(Date.now());
+    if (!this.demo && !checking() && this.start === now && !this.loading.has(now)) {
+      const entry = this.data.get(now);
+      if (!entry || (entry.at && Date.now() - entry.at > STALE_MS)) this.load(cx, now, Boolean(entry));
+    }
     return this.keysOn(panelView(theme(), this.model()));
   }
 }

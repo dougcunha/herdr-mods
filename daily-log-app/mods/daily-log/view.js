@@ -24,11 +24,10 @@ export function dayTitle(start) {
   return `${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
-/** "14:05", or "Dec 9 23:04" for a time before the shown day. */
+/** "14:05", or "Dec 9" for a time before the shown day (the time column has room for 2 times only). */
 export function clock(ms, start) {
   const d = new Date(ms);
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return ms < start ? `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()} ${hm}` : hm;
+  return ms < start ? `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** 18925 → "18,925". */
@@ -107,6 +106,7 @@ function statsBand(t, m) {
   const d = m.day;
   const band = h_flex().px(16).py(12).gap(22).flex_none().items_center().flex_wrap().border_b_1().border_color(t.border).bg(t.surface);
   if (!d) {
+    if (!m.loading) return band.child(div().text_color(t.dim).text_size(12).child("No data for this day. Click Refresh to read it again."));
     return band.child(h_flex().gap(8).items_center().text_color(t.muted).text_size(12)
       .child(svg(SVG("spinner")).size(14).spin(900))
       .child("Reading the agent sessions and Git…"));

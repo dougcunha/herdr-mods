@@ -4,7 +4,7 @@ A mod that shows what the person did in a day: the agent sessions they
 started, the repositories they changed, and a short summary of the changes.
 The person reads it in the team's Daily, which is at the end of the day.
 
-Status: decisions made on 2026-12-11. Not started.
+Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194).
 
 ## Glossary
 
@@ -77,8 +77,8 @@ Status: decisions made on 2026-12-11. Not started.
 ### UI
 
 - Folder `daily-log-app`, mod `daily-log`, title `Daily Log`.
-- An entry in `dock/panels.json` opens the panel in a dialog. Command
-  `daily-log.open`.
+- An entry in `dock/panels.json` opens the panel. `mod.open {name: "daily-log"}`
+  (the palette entry **Daily Log**, or a key) opens it as a dialog.
 - Buttons: ← → (day), **Summarize**, **Copy markdown**, **Open file**.
 - A click on a session focuses its terminal when it still runs in Herdr.
   Otherwise the row shows the first prompt and the path of the session file.
@@ -98,10 +98,15 @@ Each phase ends with a commit (no push).
 4. **F4 Machines**: remote collection, 1 group per repository across machines,
    `not reachable` lines.
 
+## Found in F1
+
+- Headless markers: Claude Code `entrypoint` `sdk-cli` (any `sdk*`); Codex
+  `originator` `codex_exec`, `source` `exec`, or a `subagent` source.
+- Claude Code writes `ai-title`, `last-prompt` and `pr-link` lines near the
+  end of a session file: the title, the last prompt and the pull requests
+  come from there, not from the first prompt.
+
 ## Open points
 
-- The exact headless markers: Claude `entrypoint` values and Codex
-  `originator` values that mean "not interactive". Check them in F1 on real
-  files.
 - How to read the last agent reply of a large Claude session without reading
   the whole file on a remote machine (`tail` of the file is the plan).
