@@ -6,14 +6,20 @@
 // collect.ps1 reads both in 1 run (see its header); model.js groups the result.
 // It opens as a Dock panel (dock/panels.json), as its own dialog (mod.open) or as a pane.
 //
-// Settings (shared, read on every render): "daily-log.ignored" (repositories to leave out) and
-// "daily-log.headless" (also show sessions that a mod or an automation started).
+// Summarize (store.js, summary.js) asks a headless agent for the Daily notes of the day and writes
+// them with the raw data to a markdown file for each day; a day with a file shows its saved summary.
+//
+// Settings (shared, read on every render): "daily-log.ignored" (repositories to leave out),
+// "daily-log.headless" (also show sessions that a mod or an automation started), and in store.js
+// "daily-log.agent", "daily-log.model" and "daily-log.folder".
 
 import { View, div } from "gpui-kit";
-import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand } from "herdr";
+import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify } from "herdr";
 import { buildDay, dayStart, shiftDay, base64Utf8, ignoreList } from "./model.js";
 import { panelView } from "./view.js";
-import { demoData } from "./demo.js";
+import { demoData, DEMO_NOTES } from "./demo.js";
+import { rawMarkdown, summaryPrompt, languageName, longDate } from "./summary.js";
+import { engine, readSaved, summarize, openFile } from "./store.js";
 
 const MOD = "daily-log";
 const KEY_IGNORED = "daily-log.ignored";
@@ -41,6 +47,9 @@ export default class DailyLog extends View {
     this.data = new Map(); // day start → { json, at, error }
     this.loading = new Set(); // day starts being read
     this.open = new Set(); // sessions with their details shown
+    this.saved = new Map(); // day start → { summary, meta, path } from the day file, or null
+    this.summarizing = new Set(); // day starts with a summary on the way
+    this.summaryError = new Map(); // day start → the last error of Summarize
     this.keys = cx.focus_handle();
     this.demo = false; // example data instead of the real day (daily-log.demo)
     if (checking()) return;
@@ -54,6 +63,7 @@ export default class DailyLog extends View {
         else if (c === "today") this.today(cx);
         else if (c === "refresh") this.load(cx, this.start, true);
         else if (c === "demo") this.demo = !this.demo;
+        else if (c === "summarize") this.summarize(cx);
         cx.notify();
       }
     });
@@ -77,8 +87,20 @@ export default class DailyLog extends View {
     cx.notify();
   }
 
+  /** Reads the day file of a day, for its saved summary (once, or again with force). */
+  loadSaved(cx, start, force = false) {
+    if (!force && this.saved.has(start)) return;
+    cx.spawn(async (cx) => {
+      let saved = null;
+      try { saved = await readSaved(start); } catch { saved = null; }
+      this.saved.set(start, saved);
+      cx.notify();
+    });
+  }
+
   /** Reads a day with collect.ps1, unless it is in memory (force: read it again). */
   load(cx, start, force = false) {
+    this.loadSaved(cx, start, force);
     if (this.loading.has(start) || (!force && this.data.has(start))) return;
     this.loading.add(start);
     const end = shiftDay(start, 1);
@@ -106,6 +128,52 @@ export default class DailyLog extends View {
     });
   }
 
+  /** The day as the panel shows it (the settings applied), or null before the first read. */
+  dayOf(start) {
+    const entry = this.demo ? { json: demoData(start) } : this.data.get(start);
+    if (!entry?.json) return null;
+    return buildDay(entry.json, {
+      start, end: shiftDay(start, 1), today: start === dayStart(Date.now()),
+      ignored: shared(KEY_IGNORED), headless: shared(KEY_HEADLESS) === true,
+    });
+  }
+
+  /** Asks the agent for the Daily notes of the shown day and writes the day file. */
+  summarize(cx) {
+    const start = this.start;
+    const day = this.dayOf(start);
+    if (!day || this.summarizing.has(start) || this.demo) return;
+    const today = start === dayStart(Date.now());
+    const prompt = summaryPrompt(day, start, { language: languageName(shared("herdr-mods.lang")), today });
+    const raw = rawMarkdown(day, start, { today });
+    this.summarizing.add(start);
+    this.summaryError.delete(start);
+    cx.spawn(async (cx) => {
+      try {
+        this.saved.set(start, await summarize(start, prompt, raw));
+      } catch (e) {
+        this.summaryError.set(start, String(e?.message ?? e));
+      }
+      this.summarizing.delete(start);
+      cx.notify();
+    });
+  }
+
+  /** The text that Copy puts on the clipboard: the summary, else the raw data. */
+  copyText(start) {
+    const saved = this.saved.get(start);
+    if (saved?.summary) return `**Daily: ${longDate(start)}**\n\n${saved.summary}\n`;
+    const day = this.dayOf(start);
+    return day ? `**Daily: ${longDate(start)}**\n\n${rawMarkdown(day, start, { today: start === dayStart(Date.now()) })}\n` : "";
+  }
+
+  copy(cx) {
+    const text = this.copyText(this.start);
+    if (!text) return;
+    cx.write_to_clipboard(text);
+    notify({ title: "Daily Log", body: this.saved.get(this.start)?.summary ? "Copied the summary as markdown." : "Copied the day as markdown.", level: "info", timeout: 2500 });
+  }
+
   toggle(key, cx) {
     if (this.open.has(key)) this.open.delete(key);
     else this.open.add(key);
@@ -127,9 +195,8 @@ export default class DailyLog extends View {
     const end = shiftDay(start, 1);
     const isToday = this.isToday();
     const entry = this.demo ? { json: demoData(start), at: Date.now(), error: null } : this.data.get(start);
-    const day = entry?.json
-      ? buildDay(entry.json, { start, end, today: isToday, ignored: shared(KEY_IGNORED), headless: shared(KEY_HEADLESS) === true })
-      : null;
+    const day = this.dayOf(start);
+    const saved = this.demo ? { summary: DEMO_NOTES, meta: "summary by Claude (haiku), example", path: null } : this.saved.get(start) ?? null;
     return {
       start, end, isToday, day,
       loading: !this.demo && this.loading.has(start),
@@ -137,6 +204,15 @@ export default class DailyLog extends View {
       at: entry?.at ?? null,
       open: this.open,
       hidden: ignoreList(shared(KEY_IGNORED)).map((i) => i.raw),
+      summary: {
+        text: saved?.summary ?? null,
+        meta: saved?.meta ?? null,
+        path: saved?.path ?? null,
+        running: this.summarizing.has(start),
+        error: this.summaryError.get(start) ?? null,
+        engine: engine().label,
+        canRun: Boolean(day) && !this.demo,
+      },
       ui: {
         go: (n, cx) => this.go(n, cx),
         today: (cx) => this.today(cx),
@@ -145,6 +221,10 @@ export default class DailyLog extends View {
         hide: (name) => this.hide(name),
         unhide: (name) => this.unhide(name),
         close: () => { const id = dialogId(); if (id) closeOverlay(id); },
+        summarize: (cx) => { this.summarize(cx); cx.notify(); },
+        copy: (cx) => this.copy(cx),
+        openFile: () => { const p = this.saved.get(start)?.path; if (p) openFile(p); },
+        openUrl: (url, cx) => cx.open_url(url),
       },
     };
   }

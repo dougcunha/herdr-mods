@@ -160,6 +160,8 @@ export function buildDay(data, opts) {
   for (const s of data?.sessions ?? []) {
     if (!(s.start < end && s.end >= start)) continue;
     if (s.headless && !headless) continue;
+    // A session with no title and no prompt was opened and left: no work.
+    if (!(s.title || "").trim() && !(s.prompt || "").trim()) continue;
     const top = topOf.get(normPath(s.cwd));
     const g = top ? byTop.get(top) : missing.has(normPath(s.cwd)) ? guess(s.cwd) : null;
     if (g) g.sessions.push(s);

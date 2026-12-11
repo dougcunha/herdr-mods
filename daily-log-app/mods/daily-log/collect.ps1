@@ -25,7 +25,9 @@ function Get-Str([string]$text, [string]$name, [switch]$Last) {
   $ms = [regex]::Matches($text, '"' + $name + '":"((?:[^"\\]|\\.)*)"')
   if ($ms.Count -eq 0) { return $null }
   $raw = if ($Last) { $ms[$ms.Count - 1].Groups[1].Value } else { $ms[0].Groups[1].Value }
-  try { return [string](ConvertFrom-Json ('"' + $raw + '"')) } catch { return $raw }
+  # Not ConvertFrom-Json: it turns a text that looks like a date into a date, and the culture of the
+  # machine (dd/MM) then changes it. Regex.Unescape decodes the JSON escapes (\" \\ \/ \n \uXXXX).
+  try { return [regex]::Unescape($raw) } catch { return $raw }
 }
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -50,7 +52,9 @@ function Read-Part([string]$path, [int]$bytes, [switch]$Head) {
 
 function Decode([string]$raw) {
   if ($null -eq $raw) { return $null }
-  try { return [string](ConvertFrom-Json ('"' + $raw + '"')) } catch { return $raw }
+  # Not ConvertFrom-Json: it turns a text that looks like a date into a date, and the culture of the
+  # machine (dd/MM) then changes it. Regex.Unescape decodes the JSON escapes (\" \\ \/ \n \uXXXX).
+  try { return [regex]::Unescape($raw) } catch { return $raw }
 }
 
 # The keys of a session line itself. Inside a message every quote is escaped (\"), so a plain search

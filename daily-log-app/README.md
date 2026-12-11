@@ -11,15 +11,18 @@ A Herdr app mod that shows your day for the team's Daily. With many agent sessio
 - **Other.** Sessions in folders that are not in a Git repository (your home folder, Downloads).
 - **Day by day.** ← and → (the buttons or the keys) go to the previous and the next day; **Today** comes back. The day starts at midnight.
 - **Hide.** The eye button of a card leaves the repository out of every day (Settings → Daily Log → Ignored repositories). The **Hidden** chips at the end show it again.
+- **Summarize.** Asks Claude Code (`claude -p`, Haiku by default) or Codex (`codex exec`) for your Daily notes: 1 sentence about the day, then for each repository 1 to 3 **Done** items and a **Pending** item for unfinished work. The agent gets the titles and the last prompts of the sessions, the commit subjects and line counts, and the uncommitted files; it runs headless, with your account, writes only text and makes no session in your history. It takes about 15 to 30 seconds.
+- **Day file.** Summarize writes `YYYY-MM-DD.md` (the notes and the raw day) to `~/.config/herdr-app/data/daily-log/`, or to the folder that you set. A day with a file shows its notes when you come back to it. **Open file** opens it with your default app.
+- **Copy.** Copies the notes as markdown, ready to paste in a chat; without notes, it copies the raw day.
 
-The mod only reads. It runs no agent, writes no file and uses no network.
+The mod runs an agent only when you click **Summarize**. It writes only the day files and its prompt file, and uses no network of its own.
 
 [`RECIPE.md`](RECIPE.md) describes the mod in full.
 
 ## What it needs
 
 - Windows with PowerShell 7 (`pwsh`) and Git. The collector is a PowerShell script.
-- Claude Code (`~/.claude/projects/`) and/or Codex (`~/.codex/sessions/`) for the sessions.
+- Claude Code (`~/.claude/projects/`) and/or Codex (`~/.codex/sessions/`) for the sessions, and one of them logged in for **Summarize**.
 - [Repo Launcher](../repo-launcher-app) (optional): its repositories are checked for commits too, so a commit made outside an agent session shows. Without it, the mod checks the folders of the sessions and of your open terminals.
 
 ## Install
@@ -49,7 +52,10 @@ In the **Settings** tab of PowerMods (`mods-hub`):
 
 - **Ignored repositories:** names, folders or remotes (`github.com/owner/name`), separated by commas.
 - **Show headless sessions:** also show the sessions that a mod or an automation started (`claude -p`, `codex exec`) and Codex subagents. Off by default.
+- **Summary agent:** Claude Code (default) or Codex.
+- **Summary model:** empty for `haiku` with Claude Code and the default model of Codex; or a model name (`sonnet`).
+- **Folder of the day files:** empty for `~/.config/herdr-app/data/daily-log/`; or a full path (`~` works), for example a folder of your notes app.
 
 ## Next
 
-The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): a summary written by an agent with **Summarize** and a markdown file for each day, the tab titles of Herdr for each session, and the other machines of Herdr.
+The plan is in [`docs/daily-log-plan.md`](../docs/daily-log-plan.md): the tab titles of Herdr for each session, and the other machines of Herdr.

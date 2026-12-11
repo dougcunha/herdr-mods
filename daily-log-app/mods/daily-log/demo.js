@@ -1,6 +1,19 @@
 // Example data for screenshots and tests: `herdr-app do daily-log.demo` (run it again for the real day).
 // The same shape as the JSON of collect.ps1, with times inside the given day.
 
+/** Example Daily notes for the example day. */
+export const DEMO_NOTES = [
+  "A day of small features in herdr-mods and a release of context-brake.",
+  "",
+  "### herdr-mods",
+  "- **Done:** the new Daily Log panel shows the day by repository: agent sessions, commits and uncommitted changes.",
+  "- **Done:** the reminder strip now shows on hidden agent cards.",
+  "- **Pending:** 3 uncommitted files on main.",
+  "",
+  "### context-brake",
+  "- **Done:** the restart command takes flags and the wizard asks for them; version 1.5.0 is out (PR #42).",
+].join("\n");
+
 export function demoData(start) {
   const at = (h, m) => start + (h * 60 + m) * 60000;
   const sec = (h, m) => Math.round(at(h, m) / 1000);

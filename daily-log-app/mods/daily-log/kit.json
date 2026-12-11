@@ -1,6 +1,6 @@
 {
   "app": "daily-log-app",
-  "description": "Your day for the team's Daily: the agent sessions of Claude Code and Codex, your commits and the uncommitted changes, grouped by repository. Go back day by day with the arrows. Reads the session files and runs git and pwsh.",
+  "description": "Your day for the team's Daily: the agent sessions of Claude Code and Codex, your commits and the uncommitted changes, grouped by repository, day by day. Summarize asks Claude or Codex for short Daily notes and saves them with the day in a markdown file. Runs git and pwsh.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/daily-log-app",
   "settings": [
     {
@@ -9,6 +9,40 @@
       "action": "mod.open:daily-log",
       "label": "Shortcut",
       "hint": "Opens the Daily Log dialog. Saved in keys.json."
+    },
+    {
+      "id": "agent",
+      "type": "enum",
+      "key": "daily-log.agent",
+      "default": "claude",
+      "label": "Summary agent",
+      "hint": "The agent that writes the Daily notes when you click Summarize. It runs headless, with your account, and only writes text.",
+      "options": [
+        {
+          "value": "claude",
+          "label": "Claude Code"
+        },
+        {
+          "value": "codex",
+          "label": "Codex"
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "text",
+      "key": "daily-log.model",
+      "label": "Summary model",
+      "placeholder": "haiku",
+      "hint": "Empty: haiku for Claude Code, the default model for Codex. Examples: sonnet, gpt-6-luna."
+    },
+    {
+      "id": "folder",
+      "type": "text",
+      "key": "daily-log.folder",
+      "label": "Folder of the day files",
+      "placeholder": "~/.config/herdr-app/data/daily-log",
+      "hint": "Summarize writes YYYY-MM-DD.md here (the notes and the raw day). Empty: data/daily-log of the app. Use a full path, for example a folder of your notes app."
     },
     {
       "id": "ignored",

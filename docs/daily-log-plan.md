@@ -4,7 +4,7 @@ A mod that shows what the person did in a day: the agent sessions they
 started, the repositories they changed, and a short summary of the changes.
 The person reads it in the team's Daily, which is at the end of the day.
 
-Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194).
+Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193 and 194), F2 on 2026-12-11 (version 196).
 
 ## Glossary
 
@@ -65,7 +65,9 @@ Status: decisions made on 2026-12-11. F1 built on 2026-12-11 (setup versions 193
 - Agent: a setting (Claude or Codex, and the model). Default `claude -p` with
   a fast model, like `tab-namer`.
 - Input, per repository: commit subjects, diffstat, uncommitted files, and for
-  each session the first prompt and the last agent reply. No full diffs.
+  each session its title and its last prompt (F2: the AI title of Claude Code
+  sums up the session, so the first prompt and the last reply are not read).
+  No full diffs.
 - Format: 1 sentence about the day at the top. Then, per repository, 1 to 3
   **Done** items and, when there is one, 1 **Pending** item (uncommitted
   change, open session, unmerged worktree).

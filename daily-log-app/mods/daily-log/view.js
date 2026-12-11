@@ -3,7 +3,7 @@
 // main.js gives the model: { day, loading, error, at, hidden, open, ui }.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import { props, shared, settings } from "herdr";
 import { sessionLabel, baseName } from "./model.js";
 
@@ -53,12 +53,16 @@ function iconButton(t, id, icon, tip, onClick, { disabled = false, spin = false,
     .child(svg(SVG(icon)).size(Math.round(size * 0.58)).when(spin, (e) => e.spin(900)));
 }
 
-function textButton(t, id, label, onClick) {
-  return h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6).text_size(12)
-    .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground)
-    .hover((s) => s.bg(t.hover))
+function textButton(t, id, label, onClick, { icon, primary = false, disabled = false, spin = false, tip } = {}) {
+  return h_flex().id(id).h(28).px(10).gap(6).flex_none().items_center().rounded(6).text_size(12)
+    .when(primary, (e) => e.bg(t.solid).text_color(t.solid_foreground))
+    .when(!primary, (e) => e.bg(t.raised).border_1().border_color(t.border).text_color(t.foreground))
+    .when(!disabled, (e) => e.hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))))
+    .when(disabled, (e) => e.opacity(0.5))
+    .when(Boolean(tip), (e) => e.tooltip(tip))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+    .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onClick(cx); })
+    .when(Boolean(icon), (e) => e.child(svg(SVG(icon)).size(13).flex_none().when(spin, (x) => x.spin(900))))
     .child(label);
 }
 
@@ -117,7 +121,33 @@ function statsBand(t, m) {
     .child(stat(t, "commit", num(d.totals.commits), d.totals.commits === 1 ? "commit" : "commits", t.ansi2))
     .child(stat(t, "file-diff", `+${num(d.totals.add)} −${num(d.totals.del)}`, "lines in commits", t.ansi3))
     .child(div().flex_1())
-    .when(Boolean(m.at), (e) => e.child(div().text_size(11).text_color(t.dim).child(`Read ${ago(m.at)}`)));
+    .child(v_flex().gap(4).items_end().flex_none()
+      .child(h_flex().gap(6).items_center()
+        .when(Boolean(m.summary.path), (e) => e.child(textButton(t, "dl-open", "Open file", () => m.ui.openFile(), { icon: "file-text", tip: m.summary.path })))
+        .child(textButton(t, "dl-copy", "Copy", (cx) => m.ui.copy(cx), { icon: "copy", tip: m.summary.text ? "Copy the summary as markdown" : "Copy the day as markdown" }))
+        .child(textButton(t, "dl-summarize", m.summary.running ? "Summarizing…" : m.summary.text ? "Summarize again" : "Summarize", (cx) => m.ui.summarize(cx),
+          { icon: m.summary.running ? "spinner" : "sparkles", spin: m.summary.running, primary: true, disabled: m.summary.running || !m.summary.canRun, tip: `Write the Daily notes with ${m.summary.engine}` })))
+      .when(Boolean(m.at), (e) => e.child(div().text_size(11).text_color(t.dim).child(`Read ${ago(m.at)}`))));
+}
+
+/** The Daily notes of the day: the saved summary, a note while the agent writes it, or its error. */
+function summaryCard(t, m) {
+  const sm = m.summary;
+  if (!sm.text && !sm.running && !sm.error) return null;
+  const card = v_flex().w_full().gap(8).p(14).rounded(10).bg(tint(t.accent, "0f")).border_1().border_color(tint(t.accent, "40"))
+    .child(h_flex().gap(8).items_center()
+      .child(div().text_color(t.accent).child(svg(SVG("sparkles")).size(15)))
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Daily notes"))
+      .child(div().flex_1())
+      .when(Boolean(sm.meta) && !sm.running, (e) => e.child(div().text_size(11).text_color(t.dim).child(sm.meta))));
+  if (sm.running) {
+    card.child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
+      .child(svg(SVG("spinner")).size(14).spin(900))
+      .child(`${sm.engine} writes the notes of the day. This takes about 30 seconds.`));
+  }
+  if (sm.error) card.child(div().w_full().text_size(12).text_color(t.blocked).child(sm.error));
+  if (sm.text) card.child(div().w_full().text_size(13).child(TextView.markdown(`dl-summary-${m.start}`, sm.text).selectable(true)));
+  return card;
 }
 
 function sectionTitle(t, icon, label) {
@@ -149,7 +179,7 @@ function sessionRow(t, m, s, { folder = false } = {}) {
   if (!open) return row;
   const lines = [];
   if (s.prompt) lines.push(detail(t, "Last prompt", s.prompt.length > 600 ? s.prompt.slice(0, 599) + "…" : s.prompt));
-  for (const pr of s.prs ?? []) lines.push(detail(t, "Pull request", pr, true));
+  for (const pr of s.prs ?? []) lines.push(link(t, m, "Pull request", pr));
   if (s.cwd) lines.push(detail(t, "Folder", s.cwd, true));
   lines.push(detail(t, "Session file", s.file, true));
   return v_flex().w_full().gap(0)
@@ -161,6 +191,16 @@ function detail(t, label, value, code = false) {
   return v_flex().gap(2)
     .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
     .child(div().w_full().text_size(12).text_color(t.muted).when(code, (e) => e.font_family(mono()).text_size(11.5)).child(value));
+}
+
+function link(t, m, label, url) {
+  return v_flex().gap(2)
+    .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
+    .child(div().id(`dl-link-${url}`).text_size(11.5).font_family(mono()).text_color(t.accent)
+      .hover((s) => s.underline())
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); m.ui.openUrl(url, cx); })
+      .child(url));
 }
 
 function commitRow(t, m, c) {
@@ -243,6 +283,8 @@ export function panelView(t, m) {
     body.child(h_flex().w_full().p(10).gap(8).rounded(8).bg(tint(t.blocked, "1c")).text_color(t.blocked).text_size(12)
       .child(div().flex_1().min_w(0).child(m.error)));
   }
+  const notes = summaryCard(t, m);
+  if (notes) body.child(notes);
   if (m.day) {
     if (!m.day.groups.length && !m.day.other.length) body.child(emptyState(t, m));
     body.children(m.day.groups.map((g) => groupCard(t, m, g)));
