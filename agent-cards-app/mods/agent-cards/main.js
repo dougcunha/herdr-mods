@@ -1229,7 +1229,7 @@ export default class AgentCards extends View {
             // A waiting agent tells what it waits for, next to the pill.
             .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
             .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address))))))
-      .when(Boolean(rem) && !isHidden, (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
+      .when(Boolean(rem), (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
   }
 
