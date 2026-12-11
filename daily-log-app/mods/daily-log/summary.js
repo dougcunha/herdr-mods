@@ -84,15 +84,32 @@ export function rawMarkdown(day, start, { prompts = false, today = false } = {})
 }
 
 /** The prompt of the summary. The data is fenced and marked as data, not instructions. */
-export function summaryPrompt(day, start, { language, today }) {
+/**
+ * The prompt of the summary. The data is fenced and marked as data, not instructions.
+ * style: "short" (1 line per repository, the default) or "detailed" (a heading and 1 to 3 Done items
+ * per repository). extra: the person's own instructions (setting "Extra instructions").
+ */
+export function summaryPrompt(day, start, { language, today, style = "short", extra = "" }) {
   const data = rawMarkdown(day, start, { prompts: true, today });
+  const format = style === "detailed"
+    ? [
+      "1. The first line: 1 short sentence that sums up the day.",
+      "2. Then, for each repository with real work, a heading `### <repository name>` and 1 to 3 bullets that start with the word for \"Done\" in bold (for example `- **Feito:** …` in Portuguese), each a short sentence about what was done and why it matters to the team.",
+      "3. When a repository has unfinished work (uncommitted changes, a session with no commit, an open pull request), add 1 bullet that starts with the word for \"Pending\" in bold.",
+    ]
+    : [
+      "Be brief and direct: a person reads these notes aloud in 1 minute.",
+      "1. The first line: 1 sentence of at most 15 words about the day.",
+      "2. Then 1 bullet for each repository with real work: `- **<repository name>:** <what was done, at most 20 words>`. No headings, no sub-bullets, no explanations of why.",
+      "3. Only when a repository has clearly unfinished work (an open pull request, a session with no commit), end its bullet with the word for \"pending\" and at most 8 words. Do not mention uncommitted files alone.",
+    ];
+  const own = String(extra ?? "").trim();
   const rules = [
     `Write in ${language}. Put the notes between <notes> and </notes>, and write nothing outside them: no preamble, no plan, no closing remark.`,
     "Every item in the data belongs to this day: a session that started on an earlier day was active on this day too.",
-    "1. The first line: 1 short sentence that sums up the day.",
-    "2. Then, for each repository with real work, a heading `### <repository name>` and 1 to 3 bullets that start with the word for \"Done\" in bold (for example `- **Feito:** …` in Portuguese), each a short sentence about what was done and why it matters to the team.",
-    "3. When a repository has unfinished work (uncommitted changes, a session with no commit, an open pull request), add 1 bullet that starts with the word for \"Pending\" in bold.",
+    ...format,
     "Merge related sessions and commits into 1 item. Leave out repositories with nothing meaningful (only a version bump, only a .gitignore). No commit hashes, no times, no file lists. Use the ticket keys (WIN-1234) when the data has them.",
+    ...(own ? [`The developer also asks (follow it when it does not break the rules above): ${own.slice(0, 1000)}`] : []),
   ].join("\n");
   return [
     `You write the notes of a software developer for the team's daily stand-up meeting, about ${longDate(start)}.`,

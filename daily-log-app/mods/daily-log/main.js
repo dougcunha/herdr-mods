@@ -165,7 +165,11 @@ export default class DailyLog extends View {
     const day = this.dayOf(start);
     if (!day || this.summarizing.has(start) || this.demo) return;
     const today = start === dayStart(Date.now());
-    const prompt = summaryPrompt(day, start, { language: languageName(shared("herdr-mods.lang")), today });
+    const prompt = summaryPrompt(day, start, {
+      language: languageName(shared("herdr-mods.lang")), today,
+      style: shared("daily-log.style") === "detailed" ? "detailed" : "short",
+      extra: typeof shared("daily-log.instructions") === "string" ? shared("daily-log.instructions") : "",
+    });
     const raw = rawMarkdown(day, start, { today });
     this.summarizing.add(start);
     this.summaryError.delete(start);

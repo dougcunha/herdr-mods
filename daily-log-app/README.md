@@ -12,7 +12,7 @@ A Herdr app mod that shows your day for the team's Daily. With many agent sessio
 - **Other.** Sessions in folders that are not in a Git repository (your home folder, Downloads).
 - **Day by day.** ← and → (the buttons or the keys) go to the previous and the next day; **Today** comes back. The day starts at midnight.
 - **Hide.** The eye button of a card leaves the repository out of every day (Settings → Daily Log → Ignored repositories). The **Hidden** chips at the end show it again.
-- **Summarize.** Asks Claude Code (`claude -p`, Haiku by default) or Codex (`codex exec`) for your Daily notes: 1 sentence about the day, then for each repository 1 to 3 **Done** items and a **Pending** item for unfinished work. The agent gets the titles and the last prompts of the sessions, the commit subjects and line counts, and the uncommitted files; it runs headless, with your account, writes only text and makes no session in your history. It takes about 15 to 30 seconds.
+- **Summarize.** Asks Claude Code (`claude -p`, Haiku by default) or Codex (`codex exec`) for your Daily notes. **Short** (the default): 1 sentence about the day and 1 line for each repository, with what is pending at its end. **Detailed**: for each repository 1 to 3 **Done** items and a **Pending** item. Your **Extra instructions** go into the prompt too. The agent gets the titles and the last prompts of the sessions, the commit subjects and line counts, and the uncommitted files; it runs headless, with your account, writes only text and makes no session in your history. It takes about 15 to 30 seconds.
 - **Day file.** Summarize writes `YYYY-MM-DD.md` (the notes and the raw day) to `~/.config/herdr-app/data/daily-log/`, or to the folder that you set. A day with a file shows its notes when you come back to it. **Open file** opens it with your default app.
 - **Copy.** Copies the notes as markdown, ready to paste in a chat; without notes, it copies the raw day.
 
@@ -56,6 +56,8 @@ In the **Settings** tab of PowerMods (`mods-hub`):
 - **Show headless sessions:** also show the sessions that a mod or an automation started (`claude -p`, `codex exec`) and Codex subagents. Off by default.
 - **Summary agent:** Claude Code (default) or Codex.
 - **Summary model:** empty for `haiku` with Claude Code and the default model of Codex; or a model name (`sonnet`).
+- **Notes style:** Short (1 line for each repository) or Detailed (a heading and Done and Pending items for each repository).
+- **Extra instructions:** your own words for the agent, for example "Start each line with the Jira key" or "Leave out herdr-mods".
 - **Folder of the day files:** empty for `~/.config/herdr-app/data/daily-log/`; or a full path (`~` works), for example a folder of your notes app.
 
 ## Next

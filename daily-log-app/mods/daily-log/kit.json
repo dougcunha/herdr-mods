@@ -37,6 +37,32 @@
       "hint": "Empty: haiku for Claude Code, the default model for Codex. Examples: sonnet, gpt-6-luna."
     },
     {
+      "id": "style",
+      "type": "enum",
+      "key": "daily-log.style",
+      "default": "short",
+      "label": "Notes style",
+      "hint": "Short: 1 sentence about the day and 1 line for each repository. Detailed: a heading and up to 3 Done items for each repository, and a Pending item.",
+      "options": [
+        {
+          "value": "short",
+          "label": "Short"
+        },
+        {
+          "value": "detailed",
+          "label": "Detailed"
+        }
+      ]
+    },
+    {
+      "id": "instructions",
+      "type": "text",
+      "key": "daily-log.instructions",
+      "label": "Extra instructions",
+      "placeholder": "Start each line with the Jira key. Leave out herdr-mods.",
+      "hint": "Your own words for the agent that writes the notes. They go into the prompt after its rules."
+    },
+    {
       "id": "folder",
       "type": "text",
       "key": "daily-log.folder",
