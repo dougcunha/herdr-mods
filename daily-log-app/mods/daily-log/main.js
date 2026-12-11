@@ -14,7 +14,7 @@
 // "daily-log.agent", "daily-log.model" and "daily-log.folder".
 
 import { View, div } from "gpui-kit";
-import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify } from "herdr";
+import { theme, props, shared, setShared, panes, exec, appHome, checking, closeOverlay, nextCommand, notify, window } from "herdr";
 import { buildDay, dayStart, shiftDay, base64Utf8, ignoreList } from "./model.js";
 import { panelView } from "./view.js";
 import { demoData, DEMO_NOTES } from "./demo.js";
@@ -46,6 +46,7 @@ export default class DailyLog extends View {
     this.start = dayStart(Date.now());
     this.data = new Map(); // day start → { json, at, error }
     this.loading = new Set(); // day starts being read
+    this.tried = new Map(); // day start → the time of the last read, good or failed (for the stale check)
     this.open = new Set(); // sessions with their details shown
     this.saved = new Map(); // day start → { summary, meta, path } from the day file, or null
     this.summarizing = new Set(); // day starts with a summary on the way
@@ -103,6 +104,7 @@ export default class DailyLog extends View {
     this.loadSaved(cx, start, force);
     if (this.loading.has(start) || (!force && this.data.has(start))) return;
     this.loading.add(start);
+    this.tried.set(start, Date.now());
     const end = shiftDay(start, 1);
     const today = start === dayStart(Date.now());
     const args = [
@@ -249,9 +251,10 @@ export default class DailyLog extends View {
     if (kitOff()) return offView();
     // Today goes on: read it again when the data is old (also after midnight, for the new today).
     const now = dayStart(Date.now());
-    if (!this.demo && !checking() && this.start === now && !this.loading.has(now)) {
-      const entry = this.data.get(now);
-      if (!entry || (entry.at && Date.now() - entry.at > STALE_MS)) this.load(cx, now, Boolean(entry));
+    // The time of the last try, not of the last good read: a failed read must not start again at once.
+    if (!this.demo && !checking() && window()?.visible !== false && this.start === now && !this.loading.has(now)) {
+      const tried = this.tried.get(now);
+      if (!tried || Date.now() - tried > STALE_MS) this.load(cx, now, this.data.has(now));
     }
     return this.keysOn(panelView(theme(), this.model()));
   }

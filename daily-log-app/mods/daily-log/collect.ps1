@@ -101,6 +101,18 @@ function Find-Place([string]$t) {
   return $null
 }
 
+$rxCodexUser = [regex]::new('"role":"user","content":\[\{"type":"input_text","text":"((?:[^"\\]|\\.)*)"')
+$rxCodexOld = [regex]::new('"type":"user_message","message":"((?:[^"\\]|\\.)*)"')
+# The last user message of a Codex session that the person wrote (not AGENTS.md or a <context> block).
+function Last-Codex-Prompt([string]$t) {
+  $ms = $rxCodexUser.Matches($t)
+  for ($k = $ms.Count - 1; $k -ge 0; $k--) {
+    $v = Decode $ms[$k].Groups[1].Value
+    if ($v -and -not $v.StartsWith('# AGENTS.md') -and -not $v.TrimStart().StartsWith('<')) { return $v }
+  }
+  return $null
+}
+
 function To-Ms([string]$iso, [datetime]$fallback) {
   if ($iso) { try { return [DateTimeOffset]::Parse($iso).ToUnixTimeMilliseconds() } catch {} }
   return ([DateTimeOffset]$fallback).ToUnixTimeMilliseconds()
@@ -113,7 +125,9 @@ $claudeRoot = Join-Path $userHome '.claude/projects'
 if (Test-Path -LiteralPath $claudeRoot) {
   foreach ($dir in Get-ChildItem -LiteralPath $claudeRoot -Directory) {
     foreach ($f in Get-ChildItem -LiteralPath $dir.FullName -File -Filter '*.jsonl') {
-      if ($f.LastWriteTime -lt $startDt) { continue }
+      # Changed before the day, or made after it: no activity in the day. The 2nd test keeps a past day
+      # fast: without it, every session file changed since that day is read.
+      if ($f.LastWriteTime -lt $startDt -or $f.CreationTime -ge $endDt) { continue }
       $head = Read-Part $f.FullName 512KB -Head
       # Claude Code writes its ai-title and last-prompt lines again every few turns, near the end.
       $tail = Read-Part $f.FullName 4MB
@@ -165,17 +179,21 @@ if (Test-Path -LiteralPath $codexRoot) {
     }
   }
   foreach ($f in Get-ChildItem -LiteralPath $codexRoot -Recurse -File -Filter 'rollout-*.jsonl') {
-    if ($f.LastWriteTime -lt $startDt) { continue }
-    $head = @(Get-Content -LiteralPath $f.FullName -TotalCount 40 -Encoding utf8)
-    $meta = $head[0]
+    if ($f.LastWriteTime -lt $startDt -or $f.CreationTime -ge $endDt) { continue }
+    # The first line (session_meta) can be large (the base instructions): read a part of the file only.
+    $headText = Read-Part $f.FullName 512KB -Head
+    $nl = $headText.IndexOf("`n", $O)
+    $meta = if ($nl -ge 0) { $headText.Substring(0, $nl) } else { $headText }
     $id = Get-Str $meta 'id'
     $source = if ($meta -match '"source":"(\w+)"') { $Matches[1] } elseif ($meta -match '"source":\{"subagent"') { 'subagent' } else { $null }
-    $first = $null
-    foreach ($l in $head) { if ($l -match '"type":"user_message"') { $first = Get-Str $l 'message'; break } }
-    $lastTs = $null
-    foreach ($l in @(Get-Content -LiteralPath $f.FullName -Tail 30 -Encoding utf8)) {
-      if ($l -match '^\{"timestamp":"([^"]*)"') { $lastTs = $Matches[1] }
-    }
+    $tailText = Read-Part $f.FullName 1MB
+    # The last prompt of the person: Codex writes it as a user message with input_text (older
+    # versions: an event user_message). The first user messages are AGENTS.md and <environment_context>.
+    $prompt = Last-Codex-Prompt $tailText
+    if (-not $prompt) { $prompt = Last-Codex-Prompt $headText }
+    if (-not $prompt) { $m = $rxCodexOld.Match($headText); if ($m.Success) { $prompt = Decode $m.Groups[1].Value } }
+    $i = $tailText.LastIndexOf('{"timestamp":"', $O)
+    $lastTs = if ($i -ge 0 -and $tailText.Substring($i) -match '^\{"timestamp":"([^"]*)"') { $Matches[1] } else { $null }
     $sessions.Add([pscustomobject]@{
         agent    = 'codex'
         id       = $id
@@ -185,7 +203,7 @@ if (Test-Path -LiteralPath $codexRoot) {
         start    = To-Ms (Get-Str $meta 'timestamp') $f.CreationTime
         end      = To-Ms $lastTs $f.LastWriteTime
         title    = if ($id) { $names[$id] } else { $null }
-        prompt   = $first
+        prompt   = $prompt
         prs      = @()
         headless = [bool]((Get-Str $meta 'originator') -eq 'codex_exec' -or $source -eq 'exec' -or $source -eq 'subagent')
       })
