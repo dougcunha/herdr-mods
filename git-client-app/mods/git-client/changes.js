@@ -2,8 +2,8 @@
 // hunks, and the commit box (amend, commit all, push after, AI message).
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, h_resizable, resizable_panel } from "gpui-base";
-import { exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
-import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, menuHeight, opPathArgs, opOf, OP_FILES, gitError, isImagePath, isSvgPath, parseUnmerged } from "./git.js";
+import { exec, readTextFile, theme, notify, openOverlay, setShared, run } from "herdr";
+import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, menuHeight, opPathArgs, opOf, OP_FILES, gitError, isImagePath, isSvgPath, parseUnmerged, mergeToolAction } from "./git.js";
 import { perform, openDialog, openErrorDialog, atEvent } from "./act.js";
 import { describeError } from "./errors.js";
 import { icon } from "./menu.js";
@@ -417,6 +417,14 @@ export class Changes {
   }
 
   // The agent dialog, with the other side of the operation by name when git knows it.
+  // Every file in conflict, one after the other, in the merge tool of the person's git config.
+  resolveInMergeTool() {
+    const ctx = this.ctx(), paths = this.conflicts().map((f) => f.path);
+    if (!ctx || ctx.on || !paths.length) return;
+    const a = mergeToolAction(paths, ctx);
+    run("tab.new", { folder: a.folder, name: a.name, argv: a.argv });
+  }
+
   resolveWithAgent(cx) {
     const ctx = this.ctx(), op = this.op;
     if (!ctx || !op) return;
@@ -616,6 +624,8 @@ export class Changes {
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(12).font_semibold().truncate().child(`${name} in progress`))
         .child(div().text_size(11).text_color(t.muted).truncate().child(conflicts ? `${plural(conflicts, "file")} in conflict. Fix them, then stage them.` : "No conflicts left. Continue to finish it.")))
+      .when(conflicts > 0 && !this.ctx()?.on, (e) => e.child(button("gc-op-mergetool", "Merge tool", false, true, () => this.resolveInMergeTool())
+        .tooltip("Resolve the files in conflict in the merge tool of your git config (git mergetool), in a new terminal tab")))
       .when(conflicts > 0, (e) => e.child(button("gc-op-agent", "Resolve with agent", false, true, (cx) => this.resolveWithAgent(cx))))
       .child(button("gc-op-abort", "Abort", false, true, (cx) => this.run({ type: "abortOp", op: this.op }, cx, { quiet: false })))
       .when(this.op !== "merge", (e) => e.child(button("gc-op-skip", "Skip", false, true, (cx) => this.run({ type: "skipOp", op: this.op }, cx, { quiet: false }))))
