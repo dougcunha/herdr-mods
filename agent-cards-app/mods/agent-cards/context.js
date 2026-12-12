@@ -690,8 +690,10 @@ if (claudeItems.length) {
 // ---- Codex ----
 const codexItems = items.filter((i) => i.agent === "codex");
 const codexOut = {};
+const headers = [];
 if (codexItems.length) {
   const codexRoot = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "sessions") : path.join(home, ".codex", "sessions");
+  const known = new Map((req.headers || []).map((h) => [h.name, h]));
   const sessions = [];
   const nowMs = Date.now();
   const pad = (n) => String(n).padStart(2, "0");
@@ -703,6 +705,12 @@ if (codexItems.length) {
       const fp = path.join(dir, name);
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(fp).mtimeMs || 0; } catch {}
+      // Rollout names are unique. The header is immutable, the modification time is not.
+      const hit = known.get(name);
+      if (hit) {
+        sessions.push({ ...hit, mtimeMs, filePath: fp });
+        continue;
+      }
       const firstLine = readFirstLine(fp, 262144);
       try {
         const first = JSON.parse(firstLine);
@@ -710,12 +718,20 @@ if (codexItems.length) {
         const id = p.session_id || p.id;
         if (first && first.type === "session_meta" && id) {
           const interactive = (p.originator || "codex-tui") === "codex-tui" && (p.thread_source || "user") === "user";
-          if (interactive) sessions.push({ id, cwd: p.cwd || "", startMs: Date.parse(p.timestamp || first.timestamp || "") || 0, mtimeMs, filePath: fp });
+          if (interactive) sessions.push({ name, id, cwd: p.cwd || "", startMs: Date.parse(p.timestamp || first.timestamp || "") || 0, mtimeMs, filePath: fp });
         }
       } catch {}
     }
   }
   sessions.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (b.startMs - a.startMs));
+  // Bound the next command line on Windows. Always rediscover new files.
+  let budget = 3500;
+  for (const { name, id, cwd, startMs } of sessions) {
+    const header = { name, id, cwd, startMs };
+    budget -= JSON.stringify(header).length;
+    if (budget < 0) break;
+    headers.push(header);
+  }
   // /clear, /new and /resume move a Codex terminal to another session in the same process, so an
   // id from argv, a label or an earlier probe is only a hint. When one Codex terminal works in a
   // folder, the session of that folder with the latest write wins. Codex writes a new session file
@@ -764,7 +780,9 @@ if (codexItems.length) {
     const valid = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id) && s.startMs >= made - 5000);
     if (valid.length === 1) claim(item, valid[0]);
   }
+  const peers = new Set(codexItems.filter((i) => i.matchOnly).map((i) => i.address));
   for (const [addr, sess] of resolved.entries()) {
+    if (peers.has(addr)) continue;
     let tokenLine = null;
     let modelLine = null;
     for (const sz of [32768, 131072, 524288]) {
@@ -872,7 +890,7 @@ if (agyItems.length) {
   }
 }
 
-process.stdout.write(JSON.stringify({ claude: claudeOut, codex: codexOut, agy: agyOut, needsPythonAgy }));
+process.stdout.write(JSON.stringify({ headers, claude: claudeOut, codex: codexOut, agy: agyOut, needsPythonAgy }));
 `;
 
 // Fallback Python script for Antigravity SQLite reads when a remote host has Node < 22.5 (no node:sqlite).
@@ -954,6 +972,7 @@ export class ContextTracker {
     this.metrics = new Map(); // address -> ContextUsageMetrics
     this.infos = new Map(); // address -> { at, turn, info }
     this.resolved = new Map(); // address -> sessionId
+    this.headers = new Map(); // machine -> recent immutable Codex headers
   }
 
   async terminalInfo(candidate, now = Date.now()) {
@@ -991,7 +1010,7 @@ export class ContextTracker {
    * Removes stale entries and remote entries (when `includeRemote` is false).
    * Returns true if `this.metrics` changed.
    */
-  async refresh(candidates, { includeRemote = true, now = Date.now() } = {}) {
+  async refresh(candidates, { includeRemote = true, workingOnly = false, now = Date.now() } = {}) {
     const active = [];
     for (const c of candidates ?? []) {
       const kind = agentKind(c.app);
@@ -1001,6 +1020,8 @@ export class ContextTracker {
     }
 
     const activeAddrs = new Set(active.map((c) => c.address));
+    const machines = new Set(active.map((c) => machineOf(c.address)));
+    for (const m of this.headers.keys()) if (!machines.has(m)) this.headers.delete(m);
     let changed = false;
     for (const addr of [...this.metrics.keys()]) {
       if (!activeAddrs.has(addr)) {
@@ -1017,9 +1038,16 @@ export class ContextTracker {
 
     if (!active.length || !this.exec) return changed;
 
+    // Keep idle metrics. Codex session matching still needs all peers on a working Codex
+    // machine so two terminals in one folder cannot claim each other's session.
+    const working = active.filter((c) => c.status === "working");
+    const codexMachines = new Set(working.filter((c) => c.kind === "codex").map((c) => machineOf(c.address)));
+    const selected = workingOnly ? active.filter((c) => c.status === "working" ||
+      (c.kind === "codex" && codexMachines.has(machineOf(c.address)))) : active;
     const groups = new Map(); // machine (null = local) -> probe items
-    await Promise.all(active.map(async (c) => {
-      const info = await this.terminalInfo(c, now);
+    await Promise.all(selected.map(async (c) => {
+      const matchOnly = workingOnly && c.status !== "working";
+      const info = matchOnly ? this.infos.get(c.address)?.info : await this.terminalInfo(c, now);
       const explicit = explicitSessionId(c.kind, info, now);
       const cachedSid = this.resolved.get(c.address) || null;
       // Claude and Codex get the earlier answer as a hint only: /clear moves the terminal to a new
@@ -1032,6 +1060,7 @@ export class ContextTracker {
       groups.get(machine).push({
         address: c.address,
         agent: c.kind,
+        matchOnly,
         sessionId,
         hint: cachedSid,
         pids,
@@ -1057,7 +1086,11 @@ export class ContextTracker {
     await Promise.all([...groups].map(async ([machine, groupItems]) => {
       let data = null;
       try {
-        const res = await this.exec("node", ["-e", NODE_PROBE_SCRIPT, JSON.stringify({ items: groupItems })], {
+        const items = { items: groupItems };
+        if (groupItems.some((i) => i.agent === "codex") && JSON.stringify(groupItems).length < 6000) {
+          items.headers = this.headers.get(machine);
+        }
+        const res = await this.exec("node", ["-e", NODE_PROBE_SCRIPT, JSON.stringify(items)], {
           on: machine,
           timeout: 10000,
         });
@@ -1066,6 +1099,7 @@ export class ContextTracker {
         data = null;
       }
       if (!data) return;
+      if (data.headers?.length) this.headers.set(machine, data.headers);
 
       const allowed = new Set(groupItems.map((i) => i.address));
       for (const [addr, hit] of Object.entries(data.claude ?? {})) {

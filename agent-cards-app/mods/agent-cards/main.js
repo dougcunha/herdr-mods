@@ -9,6 +9,7 @@ import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgen
 import { stage, STYLES } from "./robot.js";
 // A copy of kanban/waiting.js: it finds the Claude Code agents that wait for background work.
 import { WaitingTracker } from "./waiting.js";
+import { subagents } from "./tree.js";
 import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
 import { syncStyleSounds } from "./sounds.js";
 import {
@@ -158,13 +159,6 @@ function waitText(wait) {
   return parts.join(" · ");
 }
 
-// A sub-agent without a pane is not in agents(): take its raw word, with error as
-// blocked. It is never done: it reports to its parent, and the parent's done is the news.
-const kidStatus = (k, listed) => {
-  const s = listed.get(k.address) ?? k.status;
-  return s === "error" ? "blocked" : s === "done" ? "idle" : s;
-};
-
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 
 // The pane that names a tab: its first agent, else its focused terminal, else its first terminal.
@@ -251,7 +245,7 @@ export default class AgentCards extends View {
     cx.timer.every(1500, (cx) => syncSounds(cx));
     cx.timer.every(30000, (cx) => {
       if (window()?.visible === false) return;
-      if (!checking() && contextUsageOn() && this.hasMissingContextAgent()) this.syncContext(cx, true);
+      if (!checking() && contextUsageOn() && (this.hasMissingContextAgent() || this.hasWorkingContextAgent())) this.syncContext(cx, true);
       cx.notify();
     });
     // Which Claude Code agents wait for background work.
@@ -271,7 +265,7 @@ export default class AgentCards extends View {
       cx.timer.every(4000, (cx) => {
         if (!contextUsageOn()) return;
         if (window()?.visible === false) { this.ctxDue = true; return; }
-        if (this.hasWorkingContextAgent()) this.syncContext(cx, true);
+        if (this.hasWorkingContextAgent()) this.syncContext(cx, true, true);
       });
     }
     // The jobs run on their own: look again now and then at the agents known to wait, so a
@@ -369,8 +363,8 @@ export default class AgentCards extends View {
   }
 
   /** Refreshes context usage metrics off-render when supported agents, turns, or settings change. */
-  syncContext(cx, force = false) {
-    if (checking() || this.demo || !contextUsageOn()) { this.ctxSig = null; return; }
+  syncContext(cx, force = false, workingOnly = false) {
+    if (checking() || this.demo || modOff("agent-cards") || !contextUsageOn()) { this.ctxSig = null; return; }
     const includeRemote = contextRemoteOn();
     const termMap = new Map(terminals().map((x) => [x.address, x]));
     const paneMap = new Map(panes().map((p) => [p.pane, p]));
@@ -382,13 +376,15 @@ export default class AgentCards extends View {
         return { address: a.address, app: a.app, status: a.status, turn: term?.turn ?? 0, cwd };
       });
     const sig = `${includeRemote ? 1 : 0}|${candidates.map((c) => `${c.address}:${c.status}:${c.turn}:${c.cwd ?? ""}`).join("|")}`;
-    if (sig === this.ctxSig && !force) return;
+    // A change of turn, folder or status also needs one last read for agents that just stopped.
+    if (sig !== this.ctxSig) workingOnly = false;
+    else if (!force) return;
     if (this.ctxBusy) { this.ctxSig = null; return; }
     this.ctxSig = sig;
     this.ctxBusy = true;
     cx.spawn(async (cx) => {
       let changed = false;
-      try { changed = await this.contextTracker.refresh(candidates, { includeRemote }); } catch {}
+      try { changed = await this.contextTracker.refresh(candidates, { includeRemote, workingOnly }); } catch {}
       this.ctxBusy = false;
       if (changed) cx.notify();
       if (this.ctxSig === null) this.syncContext(cx);
@@ -440,15 +436,6 @@ export default class AgentCards extends View {
         cx.notify();
       })
       .child(svg("mods/agent-cards/needs-you.svg").size(13));
-  }
-
-  // Live sub-agents of `addr`, depth first.
-  tree(all, addr, depth = 0) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
-    return kids.flatMap((k, i) => [
-      { t: k, status: kidStatus(k, this.listed), depth, last: i === kids.length - 1 },
-      ...this.tree(all, k.address, depth + 1),
-    ]);
   }
 
   track(list, now) {
@@ -1278,9 +1265,8 @@ export default class AgentCards extends View {
     this.syncContext(cx, ctxForce);
     const allAgents = this.withWaiting([...agents()]);
     this.track(allAgents, now);
-    this.listed = new Map(allAgents.map((a) => [a.address, a.status]));
     const all = terminals();
-    const subsOf = new Map(allAgents.map((a) => [a.address, this.tree(all, a.address)]));
+    const subsOf = subagents(allAgents, all);
     // A card ranks by its most urgent status, its sub-agents and due reminders included.
     const isDue = (a) => this.activeReminder(a)?.status === "due";
     const urgency = new Map(allAgents.map((a) => [a.address, Math.max(RANK[a.status] ?? 0, isDue(a) ? RANK.blocked : 0, ...subsOf.get(a.address).map((s) => RANK[s.status] ?? 0))]));

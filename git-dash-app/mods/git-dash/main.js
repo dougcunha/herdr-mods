@@ -3,6 +3,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, openOverlay, notify, home, nextCommand, closeOverlay, window } from "herdr";
+import { Discovery, progressUpdates } from "./refresh.js";
 import { findRepos, analyze, mapLimit, pending, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
 import { icon, mono, pill, searchBox, busy, filterChip, iconButton, button, smallButton, tint, dialogKeys } from "./ui.js";
 import { WtTab, WT_STR } from "./wt-view.js";
@@ -55,7 +56,6 @@ const nativePath = (p) => {
   if (h && (samePath(s) === samePath(h) || samePath(s).startsWith(`${samePath(h)}/`))) s = `~${s.slice(h.length)}`;
   return /^[A-Za-z]:[\\/]/.test(home()) ? s.replace(/\//g, "\\") : s;
 };
-const WORKERS = 12; // repositories analyzed at once
 const AUTO_MS = 5 * 60 * 1000; // a silent refresh when the data is this old
 const MAX_FILES = 12;
 
@@ -216,6 +216,7 @@ export default class GitDash extends View {
     this.wt = new WtTab(this); // the Worktrees tab
     this.rootErrors = {}; // samePath(root) -> why the folder could not be read
     this.repos = new Map(); // path -> result of analyze(), with `root`
+    this.discovery = new Discovery(findRepos);
     this.gen = 0; // bumps when a run must be ignored (a new folder was chosen)
     this.loading = false;
     this.scanning = false;
@@ -275,6 +276,11 @@ export default class GitDash extends View {
 
   // ---- data --------------------------------------------------------------
 
+  get workers() {
+    const n = shared("git-dash.workers");
+    return Number.isInteger(n) ? Math.max(1, Math.min(n, 12)) : 12;
+  }
+
   get autoRefresh() { return shared(KEY_AUTO_REFRESH) === true; }
 
   refreshActive(cx) {
@@ -292,8 +298,7 @@ export default class GitDash extends View {
       try {
         // One search per folder, at the same time. A folder that cannot be read
         // does not stop the others: it goes in rootErrors.
-        const found = await Promise.all(roots.map((root) => findRepos(root, this.depth)
-          .then((list) => ({ root, list }), (e) => ({ root, error: String(e?.message || e) }))));
+        const found = await this.discovery.scan(roots, this.depth);
         if (gen !== this.gen) return;
         const errors = {}, entries = [], seen = new Set();
         let capped = false;
@@ -313,13 +318,15 @@ export default class GitDash extends View {
         this.scanning = false;
         this.progress = { done: 0, total: entries.length };
         cx.notify();
-        await mapLimit(entries, WORKERS, async (entry) => {
+        const progress = progressUpdates(cx);
+        await mapLimit(entries, this.workers, async (entry) => {
+          if (gen !== this.gen) return;
           const r = await analyze(entry, entry.root, { fetch });
           if (gen !== this.gen) return;
           r.root = entry.root;
           this.repos.set(entry.path, r);
           this.progress.done += 1;
-          cx.notify();
+          progress();
         });
         if (gen !== this.gen) return;
         const keep = new Set(entries.map((p) => p.path));
@@ -979,7 +986,7 @@ export default class GitDash extends View {
     if (auto && this.view === "list" && this.roots.length && !this.loading &&
         !this.scanError && (!this.updated || Date.now() - this.updated >= AUTO_MS)) this.refresh(cx);
     if (auto && this.view === "worktrees" && !this.wt.loading &&
-        (this.wt.due || !this.wt.fresh || (this.wt.updated && Date.now() - this.wt.updated >= AUTO_MS))) this.wt.refresh(cx);
+        (this.wt.due || !this.wt.fresh || (this.wt.updated && Date.now() - this.wt.updated >= AUTO_MS))) this.wt.refresh(cx, AUTO_MS);
     const t = theme();
     return dialogKeys(v_flex().id("git-dash").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13), this.keys)

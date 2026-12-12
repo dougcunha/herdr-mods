@@ -11,7 +11,8 @@
 // folder that no other live terminal has.
 
 import * as fs from "fs/promises";
-import { home } from "herdr";
+import { exec, home } from "herdr";
+import { readHeaders } from "./headers.js";
 
 const NAME = /^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-([0-9a-f-]{36})\.jsonl$/i;
 const DAYS = 2; // today and yesterday
@@ -26,34 +27,21 @@ export function sameFolder(a, b) {
   return !!a && !!b && norm(a) === norm(b);
 }
 
-async function readMeta(path) {
-  if (meta.has(path)) return meta.get(path);
-  let info = null;
-  try {
-    const text = await fs.readFile(path, "utf8");
-    const nl = text.indexOf("\n");
-    const first = JSON.parse(nl < 0 ? text : text.slice(0, nl));
-    const p = first?.payload ?? {};
-    if (first?.type === "session_meta" && p.id) {
-      info = {
-        id: p.id,
-        cwd: p.cwd,
-        startMs: Date.parse(p.timestamp) || 0,
-        interactive: p.originator === "codex-tui" && (p.thread_source ?? "user") === "user",
-      };
-    }
-  } catch {
-    info = null;
-  }
-  // Cache only a complete record. A file that Codex is still writing is read again later.
-  if (info) meta.set(path, info);
-  return info;
+function remember(path, first) {
+  const p = first?.payload;
+  if (first?.type !== "session_meta" || !p?.id) return;
+  meta.set(path, {
+    id: p.id,
+    cwd: p.cwd,
+    startMs: Date.parse(p.timestamp) || 0,
+    interactive: p.originator === "codex-tui" && (p.thread_source ?? "user") === "user",
+  });
 }
 
 // The interactive Codex sessions of the last DAYS days, newest first.
 export async function codexSessions() {
   const root = `${home()}/.codex/sessions`;
-  const out = [];
+  const files = new Set();
   for (let d = 0; d < DAYS; d++) {
     const day = new Date(Date.now() - d * 86400000);
     const dir = `${root}/${day.getFullYear()}/${pad(day.getMonth() + 1)}/${pad(day.getDate())}`;
@@ -65,11 +53,13 @@ export async function codexSessions() {
     }
     for (const name of names) {
       if (!NAME.test(name)) continue;
-      const info = await readMeta(`${dir}/${name}`);
-      if (info?.interactive) out.push(info);
+      files.add(`${dir}/${name}`);
     }
   }
-  return out.sort((a, b) => b.startMs - a.startMs);
+  for (const path of meta.keys()) if (!files.has(path)) meta.delete(path);
+  // Retry incomplete files next time. Read only the first record of new rollouts.
+  await readHeaders([...files].filter((p) => !meta.has(p)), exec, fs.readFile, remember);
+  return [...meta.values()].filter((s) => s.interactive).sort((a, b) => b.startMs - a.startMs);
 }
 
 // Chooses a session for each Codex terminal. terms: [{ address, cwd, session, since, created }]

@@ -19,6 +19,17 @@
       "hint": "Load the visible tab automatically and refresh it when its data is 5 minutes old. When off, use the Refresh button."
     },
     {
+      "id": "workers",
+      "type": "number",
+      "key": "git-dash.workers",
+      "default": 12,
+      "min": 1,
+      "max": 12,
+      "step": 1,
+      "label": "Parallel repository checks",
+      "hint": "Lower this limit to reduce CPU and disk activity during the next scan."
+    },
+    {
       "id": "fetch",
       "type": "bool",
       "key": "git-dash.fetch",

@@ -374,6 +374,15 @@ test("Codex: two terminals in one folder keep their own sessions", async () => {
     await tracker.refresh(cands, { now });
     assert.equal(tracker.metrics.get("t1")?.percentage, 10);
     assert.equal(tracker.metrics.get("t2")?.percentage, 20);
+    assert.equal(tracker.headers.get(null).length, 2);
+    cands[0].status = "working";
+    writeSession(dir, A, [codexMeta(A, "/work", made + 1000), codexTokens(142500)], now + 1);
+    writeSession(dir, B, [codexMeta(B, "/work", made + 2000), codexTokens(190000)], now + 2);
+    await tracker.refresh(cands, { now: now + 3, workingOnly: true });
+    assert.equal(tracker.metrics.get("t1")?.percentage, 30);
+    assert.equal(tracker.metrics.get("t2")?.percentage, 20);
+    await tracker.refresh(cands, { now: now + 4 });
+    assert.equal(tracker.metrics.get("t2")?.percentage, 40);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

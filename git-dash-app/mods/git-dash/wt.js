@@ -7,7 +7,6 @@ import { worktrees } from "./core.js";
 const git = (cwd, args) =>
   exec("git", ["--no-optional-locks", "-c", "core.quotepath=false", ...args], { cwd });
 const HEADS = "refs/heads/";
-const WORKERS = 12;
 const DAY = 24 * 60 * 60;
 export const OLD_DAYS = 14; // a worktree without a commit for this many days is "old"
 
@@ -36,9 +35,9 @@ export const launcherHasRepos = () => candidates().length > 0;
  * is the output of listWorktrees() (the main checkout first). Only a main
  * checkout with 1 or more linked worktrees is returned.
  */
-export async function findMains(paths, onProgress = () => {}) {
+export async function findMains(paths, workers, onProgress = () => {}) {
   const mains = new Map();
-  await mapLimit(paths, WORKERS, async (p) => {
+  await mapLimit(paths, workers, async (p) => {
     const list = await listWorktrees(p).catch(() => []);
     onProgress();
     if (list.length < 2) return;

@@ -180,7 +180,7 @@ Bind a key, or run `herdr-app do git-dash.<command>`:
 | `fetch` | `true` starts with fetch on. A click on the Download button (or the mods-hub setting) wins over it. |
 | `lang` | `"en"` (default) or `"pt"`. With the `mods-hub` mod, its **Language** setting (`shared("herdr-mods.lang")`) wins over the prop. |
 
-With the `mods-hub` mod, its **Settings** tab shows the repository folders, **Automatic refresh** and **Fetch on refresh** for Git Dash. Both switches are off by default.
+With the `mods-hub` mod, its **Settings** tab shows the repository folders, **Automatic refresh** and **Fetch on refresh** for Git Dash. Both switches are off by default. **Parallel repository checks** sets the maximum number of repositories analyzed at once in each tab (1–12, default 12). Automatic Worktrees scans can reuse repository paths found in the last five minutes. Refresh searches the folders again.
 
 ## What it runs, and its limits
 

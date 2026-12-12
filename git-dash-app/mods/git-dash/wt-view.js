@@ -3,7 +3,8 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { run, panes, spaces, shared, setShared } from "herdr";
 import { candidates, findMains, readGroup, rereadGroup, rowActions, runActionSteps, showStep, dirty, isOld } from "./wt.js";
-import { samePath, findRepos } from "./git.js";
+import { progressUpdates } from "./refresh.js";
+import { samePath, mapLimit } from "./git.js";
 import { icon, mono, pill, searchBox, busy, filterChip, smallButton, tint } from "./ui.js";
 
 // The last result, for every copy: a dialog of the Dock is a new copy each time, and shows it at once.
@@ -112,12 +113,12 @@ export class WtTab {
    * The folders to look in: Repo Launcher's repositories and the repositories in the folders of Git Dash.
    * Only the folder search (findRepos) runs, not the analysis of the Repositories tab.
    */
-  async search() {
-    const found = await Promise.all(this.host.roots.map((root) => findRepos(root, this.host.depth).catch(() => [])));
-    return candidates([...this.paths(), ...found.flat().map((e) => e.path)]);
+  async search(maxAge) {
+    const found = await this.host.discovery.scan(this.host.roots, this.host.depth, maxAge);
+    return candidates([...this.paths(), ...found.flatMap((r) => r.list ?? []).map((e) => e.path)]);
   }
 
-  refresh(cx) {
+  refresh(cx, maxAge = 0) {
     if (this.loading) return;
     const gen = ++this.gen;
     this.due = false;
@@ -126,17 +127,22 @@ export class WtTab {
     this.progress = { done: 0, total: 0 };
     cx.spawn(async (cx) => {
       try {
-        const paths = await this.search();
+        const paths = await this.search(maxAge);
         if (gen !== this.gen) return;
         this.progress = { done: 0, total: paths.length };
         cx.notify();
-        const mains = await findMains(paths, () => { if (gen === this.gen) { this.progress.done += 1; cx.notify(); } });
+        const progress = progressUpdates(cx);
+        const workers = this.host.workers;
+        const mains = await findMains(paths, workers, () => {
+          if (gen === this.gen) { this.progress.done += 1; progress(); }
+        });
         if (gen !== this.gen) return;
         const next = new Map();
-        await Promise.all(mains.map(async (m) => {
+        await mapLimit(mains, workers, async (m) => {
+          if (gen !== this.gen) return;
           const g = await readGroup(m);
-          if (gen === this.gen) { next.set(samePath(g.main), g); this.groups.set(samePath(g.main), g); cx.notify(); }
-        }));
+          if (gen === this.gen) { next.set(samePath(g.main), g); this.groups.set(samePath(g.main), g); progress(); }
+        });
         if (gen !== this.gen) return;
         this.groups = next;
         this.updated = Date.now();

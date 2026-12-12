@@ -120,7 +120,7 @@ an empty name and removes the label: the tab shows the agent's own title again.
 ### What the mod runs and reads
 
 - It runs `hc get`, `hc label` and `hc send`.
-- It reads `~/.codex/sessions` (only the Codex session files).
+- It reads Codex session files in `~/.codex/sessions`. A local Node.js process reads just the first record of each new file in batches. If Node.js is unavailable, Herdr reads each new file in full.
 - The hooks run `hc get` and `hc label`. They take `hc` from the PATH. On
   Windows, when it is not on the PATH, they use the `hc.exe` of the installer
   folder, `%LOCALAPPDATA%\Programs\herdr-core`. On Windows, they read the process
