@@ -23,6 +23,7 @@ import { worktrees, maybeWorktrees, globalAgentArgs, globalAgentArgsRaw } from "
 import { ACCOUNT_AGENTS, detectAccounts, displayAccountDir, pathKey, buildAgentLaunch } from "./agent-accounts.js";
 import { JiraChecklist } from "./jira-checklist.js";
 import { issueBranches, namingAgent, aiName } from "./branch-name.js";
+import { suggestBase, dropSuggestion, baseWarning, spaceWarning } from "./hotfix-base.js";
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -149,8 +150,8 @@ export class AgentDialog extends View {
     this.kind = p.kind ?? "issue";
     // "Fix failing checks" only when a check fails.
     // "Fix stack to merge" only with the gh stack extension.
-    // "SDD flow" only for a Jira issue (/sdd-triar takes a Jira key).
-    this.modes = MODES[this.kind].filter(([id]) => (id !== "sdd" || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
+    // "SDD flow" and "SDD hotfix" only for a Jira issue (their skills take a Jira key).
+    this.modes = MODES[this.kind].filter(([id]) => ((id !== "sdd" && id !== "hotfix") || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
     // The mode the list picked (a stack row's Review or Fix), else the first.
     this.mode = this.modes.some(([id]) => id === p.mode) ? p.mode : this.modes[0][0];
     this.agents = []; this.agent = null; this.accounts = []; this.account = null; this.useGlobalArgs = true; this.busy = false; this.error = "";
@@ -393,6 +394,7 @@ export class AgentDialog extends View {
   // (Reset brings the mode's prompt back).
   pickMode(mode, cx) {
     this.mode = mode;
+    if (mode !== "hotfix") dropSuggestion(this.picker);
     const b = this.branches[mode];
     if (b && !this.typed) { this.renamed = null; this.setBranch = b; this.branch.set_value(b); }
     if (!this.edited) this.fillPrompt();
@@ -621,6 +623,12 @@ export class AgentDialog extends View {
 
     // An issue can start in any repository (a new worktree); a pull request belongs to its own.
     const pickable = this.kind === "issue" && this.target === "worktree";
+    // A hotfix starts at production: that base is picked when the repository has one production branch.
+    if (this.mode === "hotfix") suggestBase(this.picker, branch);
+    const openSpace = this.target === "space" ? this.chosenSpace() : null;
+    const hotfixWarning = this.mode !== "hotfix" ? null
+      : this.target === "worktree" ? baseWarning(this.picker?.choice(branch))
+        : openSpace ? spaceWarning(openSpace.branch) : null;
     const preview = this.prompt.value().split("\n").slice(0, 5).join("\n");
     const path = this.main ? maybeWorktrees()?.preview({ repo: this.main, branch: branch || "…" }) ?? "(PowerMods Core is not running)" : "";
     const branchStatus = { exists: "exists: reuses it", remote: "on origin", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState]
@@ -677,6 +685,8 @@ export class AgentDialog extends View {
                 .child(h_flex().gap(6).flex_wrap().children(list.map((s) => ui.chip(`space-${s.id}`, `${s.name}${s.branch ? ` · ${s.branch}` : ""}${s.active ? " (shown)" : ""}`, s.id === this.targetSpace, (cx) => this.pickSpace(s.id, cx)))))
                 .child(ui.hint(chosen ? `New tab in ${chosen.name}${chosen.branch ? ` on ${chosen.branch}` : ""}` : "Pick an open space.")), { alignTop: true });
             })(),
+        hotfixWarning ? h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
+          .child(icon("alert", t.ansi3, 13)).child(div().flex_1().min_w(0).child(hotfixWarning)) : null,
         ]))
         .child(ui.section("Task", null, [
           v_flex().gap(6)
