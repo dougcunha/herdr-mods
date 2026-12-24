@@ -787,7 +787,7 @@ export default class SpaceIssues extends View {
       const branchId = isGithub(i) ? `issue-${i.number}` : i.key;
       // A title without Latin letters or digits gives no slug: a hash takes its place.
       const branches = issueBranches(branchId, shortSlug(title) || hash(`${i.site ?? i.repo}-${branchId}`));
-      const tab = `${i.key} ${title}`.slice(0, 60);
+      const tab = `${i.key} ${title}`.slice(0, 150);
       const descMd = text(f.description) || "(no description)";
       const sp = this.fileSpace();
       const slimSpace = sp ? {
@@ -840,7 +840,7 @@ export default class SpaceIssues extends View {
         },
         // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
         // The SDD flow does the work, so it takes the branch of the work.
-        branches, branchId, tabs: { sdd: tab, work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
+        branches, branchId, tabs: { sdd: tab, work: tab, plan: `Plan ${tab}`.slice(0, 150), investigate: `Investigate ${tab}`.slice(0, 150) },
       });
     } catch (e) {
       notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
