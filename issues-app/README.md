@@ -99,7 +99,17 @@ The **Start agent** dialog of a Jira issue starts in the **SDD flow** mode. This
 /sdd-triar --jira <KEY> --modo auto
 ```
 
-The agent must have the `sdd-triar` skill. The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
+The agent must have the `sdd-triar` skill.
+
+For an urgent fix, pick **SDD hotfix**. It sends this prompt, and the agent must have the `sdd-hotfix` skill:
+
+```
+/sdd-hotfix <KEY>
+```
+
+A hotfix starts at the production branch, so unfinished work of the main branch does not go to production. The mode uses a branch of its own (`agent/hotfix-<KEY>-…`). When `origin` has exactly one `production*` branch, the dialog picks it as the base. With more than one, you pick it. The dialog shows a warning when the base is not a production branch. The skill merges into production, so the prompt does not have `--modo auto`: the skill asks when it is in doubt. To run it without questions, add `--modo auto` in **Prompts…**.
+
+The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow** or **SDD hotfix**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
 
 The name of the new branch is short: the key of the issue and the first words of the title, without accents (`agent/WIN-3523-pis-vendas-01-fundacao`). For a better name, click **Name with AI** above the **Branch** field. Claude Code (model `haiku`) writes it from the title of the issue; without Claude Code, Codex (model `gpt-6-luna`) writes it. This takes some seconds. **Default name** goes back. You can also type the name.
 

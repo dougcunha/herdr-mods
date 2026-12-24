@@ -25,7 +25,7 @@ export function shortSlug(text, words = 4, max = 32) {
 // "-" and a name after the id.
 export function issueBranches(id, name) {
   const of = (prefix) => `agent/${prefix}${id}-${name}`;
-  return { sdd: of(""), work: of(""), plan: of("plan-"), investigate: of("investigate-") };
+  return { sdd: of(""), hotfix: of("hotfix-"), work: of(""), plan: of("plan-"), investigate: of("investigate-") };
 }
 
 const MODEL = { claude: "haiku", codex: "gpt-6-luna" };

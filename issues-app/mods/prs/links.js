@@ -141,9 +141,9 @@ export function openUrl(url) {
 // Only spaces in this repository's worktree folder count (`<central folder>/<repo>/…` of PowerMods Core,
 // where Start agent puts them, or `~/.herdr/worktrees/<repo>/…`), so #12 of another repository isn't shown here.
 // Returns { issues: Map(key → [agent]), prs: Map(number → [agent]) }, agent = { id, status, mode, name }.
-// agent/<KEY>-…, agent/plan-<KEY>-…, agent/investigate-issue-12-…, agent/review-531-… (a "-2" suffix
+// agent/<KEY>-…, agent/plan-<KEY>-…, agent/hotfix-<KEY>-…, agent/investigate-issue-12-…, agent/review-531-… (a "-2" suffix
 // for a second start on the same item keeps matching).
-const AGENT_BRANCH = /^agent[/-](?:(review|fix|checks)-(\d+)|(?:(plan|investigate)-)?(?:issue-(\d+)|([A-Z][A-Z0-9_]+-\d+)))-/;
+const AGENT_BRANCH = /^agent[/-](?:(review|fix|checks)-(\d+)|(?:(plan|investigate|hotfix)-)?(?:issue-(\d+)|([A-Z][A-Z0-9_]+-\d+)))-/;
 export function agentSpaces(repoMain) {
   const issues = new Map(), prs = new Map();
   const name = (repoMain ?? "").split(/[/\\]/).filter(Boolean).pop();
