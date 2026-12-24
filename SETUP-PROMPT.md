@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 247 -->
+<!-- herdr-mods-setup-version: 248 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`
@@ -45,7 +45,7 @@ You will install, or update, my Herdr app mods. The Herdr app is already install
 10. Herdr writes some files inside mod folders by itself: `gpui-kit.d.ts`, `jsconfig.json`, hidden files and `*.error`. Ignore them when you compare, and never delete or replace them.
 11. Before you replace or change any file that exists, copy it to `~/.config/herdr-app/backups/herdr-mods-<date and time>/`, with the same relative path. That folder is outside `mods/`, so Herdr does not load it. Tell me where it is at the end.
 12. Install the required items and only the optional items that I chose (see "Choose the optional items"). Skip every step, `panels.json` entry, layout block, key and check of an item that is not installed. Every step for `layouts/kanban.json` runs only when the `kanban` layout is installed.
-13. I can turn a kit mod off in the **Mods** tab of PowerMods. Read `"herdr-mods.disabled"` in `~/.config/herdr-app/shared.json` (a list of mod names; read the file, do not edit it). A mod in that list stays off: update its files as usual, but do not add its layout blocks, do not do its "Configure" steps and skip its checks. Never remove `"hidden": true` from a block of a layout, and never put a mod back in a block where the bars put Herdr's own mod (`spaces`, `files`, `changes`): the bars of the kit do that when I turn the mod on again. The bars also leave out the buttons of an off mod, so keep its `panels.json` entry.
+13. I can turn a kit mod off in the **Mods** tab of PowerMods. Read `"herdr-mods.disabled"` in `~/.config/herdr-app/shared.json` (a list of mod names; read the file, do not edit it). A mod in that list stays off: update its files as usual, but do not add its layout blocks, do not do its "Configure" steps and skip its checks. Never remove `"hidden": true` from a block of a layout, and never put a mod back in a block where the bars put Herdr's own mod (`spaces`, `files`, `changes`): the bars of the kit do that when I turn the mod on again. The bars also leave out the buttons of an off mod, so keep its `panels.json` entry. **A third-party mod, or a mod that I installed myself, can be off too.** Then its folder has `mod.json.off` and `main.js.off` (the original files), and stubs with the text `mods-hub-stub` are in their place. Leave that folder as it is: do not update it, do not apply a patch to it, do not replace a stub and do not delete the `.off` files. If I ask for an update of a mod that is off, tell me to turn it on in PowerMods first.
 14. **The `status` block in a `status-row` has no `size`.** In a layout, the single `status` block (`workspace-status`) has `"size": { "px": 28 }`: there, 28 is its HEIGHT. When you replace it with a `status-row`, the `status-row` takes that `"size": { "px": 28 }` (the height of the bar), and the `status` block inside it gets NO `size`, so it stretches and fills the width that the other blocks leave. Never copy the `size` of the old `status` block into the row: in a row, `px` is a WIDTH, and a `status` block of 28 px makes the bar end before the right edge of the window. If a `status` block in a `status-row` of my `main-dock.json`, `kanban.json` or another layout has a `size`, remove that `size` (rule 11 first) and tell me. Every other block of the `status-row` keeps its `px` width.
 
 ## Before you start
@@ -136,7 +136,7 @@ Third-party mods (optional). Read the recipe of each one that I chose and tell m
 
 The `insights` mod uses Node. The file `mods/insights/runtime.json` holds the path of `node`. Find the path of `node` on this machine (`where node` or `which node`) and write it in that file. If the file exists and the path still works, leave it.
 
-**Esc patch for `insights`.** In a dialog of the dock, Esc must close the Insights dialog also after a click in it. The mod does not do this, so add these lines to `mods/insights/main.js`. Do it after you install the mod, and on every run when the file does not contain `herdr-mods patch` yet (also when you do not update the mod). Each added line has the comment `herdr-mods patch`, or sits in a block that starts with it.
+**Esc patch for `insights`.** In a dialog of the dock, Esc must close the Insights dialog also after a click in it. The mod does not do this, so add these lines to `mods/insights/main.js`. Do it after you install the mod, and on every run when the file does not contain `herdr-mods patch` yet (also when you do not update the mod, but not while the mod is off, see rule 13). Each added line has the comment `herdr-mods patch`, or sits in a block that starts with it.
 
 1. Add `shared, closeOverlay` to the names of the `import { … } from "herdr";` line (only the names that are not there). After that line, add:
    ```js
@@ -161,7 +161,7 @@ The `insights` mod uses Node. The file `mods/insights/runtime.json` holds the pa
 
 Then run `herdr-app check` on `~/.config/herdr-app/mods/insights`. If the code of the mod changed and one of these places is not there (no `toolbarMode`, no `insights-root`, no `showSettings`), do not guess: leave the file as it was and tell me.
 
-On an update, install a third-party mod only if it is missing. Do not update one that is installed unless I ask: tell me that I can ask. The **Mods** tab of the `mods-hub` dialog shows when GitHub has a newer version of one.
+On an update, install a third-party mod only if it is missing and not in `declined` of the record (PowerMods adds a mod to `declined` when I uninstall it). Do not update one that is installed unless I ask: tell me that I can ask. The **Mods** tab of the `mods-hub` dialog shows when GitHub has a newer version of one.
 
 ### Update a third-party mod
 

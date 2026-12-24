@@ -7,7 +7,7 @@ A Herdr mod with shared services for the other mods of the kit. The first servic
 ## What you see
 
 - **Status bar item** (`props.part: "status"`, a block of 100 px in `status-row`): right-aligned, `bg(chrome)`, top border `border`, 11.8 px text. A 12 px `worktree.svg` and `worktrees` in `dim`; `<n> setup(s)` in `working` while jobs run; `blocked` for 10 min after a failed job. Hover: `hover` background, `foreground` text. A click runs `mod.open {name: "powermods-core"}`.
-- **Dialog** (720 × 560, `mod.json` overlay, `bg(popover)`): a header with the icon (16 px, `accent`), "PowerMods Core", a line, and 2 tabs (`selected` background on the shown one).
+- **Dialog** (0.66 × 0.76 of the window, `mod.json` overlay, `bg(popover)`): a header with an icon tile (34 px, `accent`), "PowerMods Core", the buttons **Worktrees** and **Settings** (they open those pages of `mods-hub`) and a close button. Below it, 3 cards: the commands (a text area that fills the height, **Save**), the folders, and the setup of a repository. From 760 px of width the commands are at the left and the other 2 cards at the right (38%); below that, 1 column that scrolls.
   - **Worktrees:** 1 card for each job of `shared("powermods-core.jobs")` (the last 15): a 8 px dot (`working` while it runs, `blocked` failed, `done` done), the branch (or "Remove · <path>"), the repository, the state text, the age; the folder, the machine and the number of copied files; the error in `blocked`. A click opens the output of the setup (mono, max 240 px, scroll) and **Show the space**. **Clear the finished ones** at the end.
   - **Setup:** the 2 folders of the settings, a textarea (170 px, mono) for the commands of the settings with **Save**, and the format of `.herdr/worktree.json`.
 - **Trust dialog** (`props.part: "trust"`, 620 × 460): "Run the setup commands of this repository?", the repository, the commands (mono, `$ ` before each), **Skip them** and **Run them** (Enter runs, Esc skips; a close without an answer skips).
@@ -27,7 +27,7 @@ A Herdr mod with shared services for the other mods of the kit. The first servic
 
 ## Files
 
-- `mods/powermods-core/`: `mod.json` (`place: none`, `title`, overlay 720 × 560), `main.js` (the 3 views), `api.js` (`register`), `worktree.js` (queue, create, remove, list, locate), `setup.js` (repository config, copy, runner, trust), `paths.js` (settings, paths, git helpers), `daily-recorder.js` (the Daily Log recorder), `worktree.svg`, `kit.json`.
+- `mods/powermods-core/`: `mod.json` (`place: none`, `title`, overlay 0.66 × 0.76 of the window), `main.js` (the 3 views), `api.js` (`register`), `worktree.js` (queue, create, remove, list, locate), `setup.js` (repository config, copy, runner, trust), `paths.js` (settings, paths, git helpers), `daily-recorder.js` (the Daily Log recorder), `worktree.svg`, `kit.json`.
 - `client/core.js`: the client that each calling mod keeps a copy of (`node tools/sync-core-client.mjs`, `--check`).
 - `DESIGN.md`: why the API is on `globalThis`, and the request to the Herdr project.
 

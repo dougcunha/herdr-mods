@@ -14,7 +14,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { theme, props, shared, setShared, closeOverlay, openOverlay, run, nextCommand, notify } from "herdr";
+import { theme, props, shared, setShared, closeOverlay, openOverlay, run, nextCommand, notify, settings } from "herdr";
 import { register } from "./api.js";
 import { STATE, pump, leave, jobs } from "./worktree.js";
 import { pumpIssueActions, activeIssueActionCount } from "./issue-actions.js";
@@ -220,37 +220,99 @@ export default class PowerModsCore extends View {
         .child(this.button(t, "pmc-yes", "Run them", () => this.answer(true), true)));
   }
 
+  /**
+   * The dialog of the setup commands. Its size follows the window (mod.json): the commands at the left and the
+   * folders and the setup of a repository at the right, or all in 1 column in a narrow window.
+   */
   dialogView(t) {
+    const width = this.size?.width ?? 900, wide = width >= 760;
+    const commands = this.commandsCard(t, wide), side = [this.foldersCard(t), this.repositoryCard(t)];
     return v_flex().id("pmc-dialog").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
       .track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { this.closeDialog(); cx.stop_propagation(); } })
-      .child(h_flex().flex_none().gap(10).px(16).pt(14).pb(10).items_center().border_b_1().border_color(t.border)
-        .child(div().text_color(t.accent).child(svg(ICON).size(16)))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().font_medium().text_size(14).child("PowerMods Core"))
-          .child(div().text_size(11.5).text_color(t.muted).child("The setup of every new worktree. The last worktrees are in PowerMods → Worktrees.")))
-        .child(this.closeButton(t, "pmc-close-x", "Close", () => this.closeDialog())))
-      .child(this.setupView(t));
+      // The size comes with the zoom of the app; w() and h() are without it.
+      .on_size_change((size, cx) => {
+        const width = Math.round(size.width / (settings().zoom || 1));
+        if (width === this.size?.width) return;
+        this.size = { width };
+        cx.notify();
+      })
+      .child(h_flex().flex_none().gap(12).px(20).pt(16).pb(14).items_center().border_b_1().border_color(t.border)
+        .child(this.tile(t, "core", 34))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().font_medium().text_size(15).child("PowerMods Core"))
+          .child(div().truncate().text_size(12).text_color(t.dim).child("The setup of every new worktree")))
+        .child(this.button(t, "pmc-worktrees", "Worktrees", () => this.openHub({ tab: "worktrees" }), false, "branch"))
+        .child(this.button(t, "pmc-settings", "Settings", () => this.openHub({ tab: "settings", section: MOD }), false, "sliders"))
+        .child(this.closeButton(t, "pmc-close-x", "Close (Esc)", () => this.closeDialog())))
+      .child(wide
+        ? h_flex().w_full().flex_1().min_h(0).p(20).gap(14).items_start()
+          .child(commands)
+          .child(v_flex().id("pmc-side").w(Math.round(width * 0.38)).flex_none().h_full().gap(14).overflow_y_scrollbar().children(side))
+        : v_flex().id("pmc-setup").w_full().flex_1().min_h(0).p(16).gap(12).overflow_y_scrollbar().child(commands).children(side));
   }
 
-  setupView(t) {
-    return v_flex().id("pmc-setup").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12)
-      .child(v_flex().gap(4)
-        .child(div().font_medium().child("Folders"))
-        .child(div().text_size(11.5).text_color(t.muted).child(`Worktrees: ${rootSetting()}/<repository>/<branch>`))
-        .child(div().text_size(11.5).text_color(t.muted).child(`Files for every worktree (this computer): ${filesSetting()}`))
-        .child(div().text_size(11.5).text_color(t.dim).child("Change them in the Settings tab of PowerMods (section powermods-core).")))
-      .child(v_flex().gap(4)
-        .child(div().font_medium().child("Commands for every new worktree"))
-        .child(div().text_size(11.5).text_color(t.dim).child("1 command for each line. They run in a \"setup\" tab of the new space (PowerShell on Windows, sh elsewhere), before the commands of the repository's .herdr/worktree.json. A line that starts with # is a comment."))
-        .child(div().h(170).px(8).py(5).rounded(6).border_1().border_color(t.input).bg(t.background).font_family("Menlo").text_size(11.5).child(Textarea.new(this.commands)))
-        .child(h_flex().gap(8).items_center()
-          .child(this.button(t, "pmc-save", this.dirty ? "Save" : "Saved", (cx) => this.saveCommands(cx), this.dirty))
-          .when(this.dirty, (e) => e.child(div().text_size(11.5).text_color(t.ansi3).child("Not saved")))))
-      .child(v_flex().gap(4)
-        .child(div().font_medium().child("The setup of a repository"))
-        .child(div().text_size(11.5).text_color(t.muted).font_family("Menlo").child('.herdr/worktree.json: { "copy": [".env"], "run": ["npm install"], "runWindows": ["npm install"] }'))
-        .child(div().text_size(11.5).text_color(t.dim).child("copy: git-ignored files of the main checkout (globs; .worktreeinclude works too). run: its commands; the core asks you before they run, and again when the file changes.")));
+  /** Closes this dialog and opens PowerMods (mods-hub) on a page. Commands that are not saved keep the dialog open. */
+  openHub(patch) {
+    if (this.dirty) {
+      notify({ title: "Save the commands first", body: "The dialog closes when you open PowerMods.", level: "info", timeout: 4000 });
+      return;
+    }
+    const hub = shared("mods-hub");
+    this.closeDialog();
+    // PowerMods can be open under this dialog. `mod.open` would close it: a new `goTo` makes it show the page.
+    const open = Boolean(globalThis.modsHubDialog);
+    // newsSeen: without it, PowerMods opens on What's new while an update has notes that nobody saw.
+    setShared("mods-hub", { ...(hub && typeof hub === "object" ? hub : {}), newsSeen: hub?.remote, goTo: Date.now(), ...patch });
+    if (!open) run("mod.open", { name: "mods-hub" });
+  }
+
+  /** A rounded square with an icon of this mod. */
+  tile(t, name, size) {
+    return div().size(size).flex_none().flex().items_center().justify_center().rounded(Math.round(size * 0.26)).bg(`${t.accent}1f`)
+      .child(svg(`mods/${MOD}/${name}.svg`).size(Math.round(size * 0.5)).text_color(t.accent));
+  }
+
+  /** A card with an icon, a title and a hint. */
+  card(t, icon, title, hint) {
+    return v_flex().w_full().flex_none().p(14).gap(11).rounded(10).bg(t.background).border_1().border_color(t.border)
+      .child(h_flex().w_full().flex_none().gap(11).items_center()
+        .child(this.tile(t, icon, 30))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().font_medium().text_size(13).child(title))
+          .child(div().text_size(11.5).text_color(t.dim).child(hint))));
+  }
+
+  commandsCard(t, wide) {
+    const card = this.card(t, "terminal", "Commands for every new worktree", "1 command for each line. A line that starts with # is a comment.");
+    return (wide ? card.w("auto").flex_1().min_w(0).h_full() : card)
+      .child(div().w_full().when(wide, (e) => e.flex_1().min_h(0)).when(!wide, (e) => e.h(190))
+        .px(10).py(8).rounded(8).border_1().border_color(this.dirty ? t.accent : t.input).bg(t.popover).font_family("Menlo").text_size(12)
+        .child(Textarea.new(this.commands).size_full()))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child("They run in a \"setup\" tab of the new space (PowerShell on Windows, sh elsewhere), before the commands of the repository."))
+      .child(h_flex().flex_none().gap(10).items_center()
+        .child(this.button(t, "pmc-save", this.dirty ? "Save" : "Saved", (cx) => this.saveCommands(cx), this.dirty))
+        .when(this.dirty, (e) => e.child(div().text_size(11.5).text_color(t.ansi3).child("Not saved"))));
+  }
+
+  foldersCard(t) {
+    const row = (label, value) => v_flex().w_full().gap(2)
+      .child(div().text_size(11).text_color(t.dim).child(label))
+      .child(div().w_full().text_size(12).text_color(t.muted).child(value));
+    return this.card(t, "folder", "Folders", "Change them in Settings.")
+      .child(row("Worktrees", `${rootSetting()}/<repository>/<branch>`))
+      .child(row("Files for every worktree (this computer)", filesSetting()));
+  }
+
+  repositoryCard(t) {
+    const row = (icon, name, text) => h_flex().w_full().gap(9).items_start()
+      .child(div().pt(2).flex_none().child(svg(`mods/${MOD}/${icon}.svg`).size(13).text_color(t.dim)))
+      .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(`${name}: ${text}`));
+    return this.card(t, "branch", "The setup of a repository", ".herdr/worktree.json")
+      .child(div().w_full().p(10).rounded(8).bg(t.popover).border_1().border_color(t.border).font_family("Menlo").text_size(11.5).text_color(t.muted)
+        .child('{\n  "copy": [".env"],\n  "run": ["npm install"],\n  "runWindows": ["npm install"]\n}'))
+      .child(row("copy", "copy", "git-ignored files of the main checkout (globs). .worktreeinclude works too."))
+      .child(row("terminal", "run", "its commands. The core asks you before they run, and again when the file changes."));
   }
 
   /** The × at the right end of the title row of a dialog (the same look as the title row of the dock's dialogs). */
@@ -262,11 +324,12 @@ export default class PowerModsCore extends View {
       .child(svg("mods/powermods-core/close.svg").size(13).text_color(t.muted));
   }
 
-  button(t, id, text, onClick, primary = false) {
-    return div().id(id).px(10).py(5).rounded(6).cursor_pointer().text_size(12)
+  button(t, id, text, onClick, primary = false, icon = "") {
+    return h_flex().id(id).h(28).px(11).gap(7).flex_none().items_center().rounded(7).cursor_pointer().text_size(12)
       .when(primary, (e) => e.bg(t.solid).text_color(t.solid_foreground))
       .when(!primary, (e) => e.border_1().border_color(t.border).hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => onClick(cx))
+      .when(Boolean(icon), (e) => e.child(svg(`mods/${MOD}/${icon}.svg`).size(13).text_color(t.muted)))
       .child(text);
   }
 }

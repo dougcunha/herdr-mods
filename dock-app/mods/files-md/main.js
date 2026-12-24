@@ -340,6 +340,10 @@ export default class Files extends View {
     cx.timer.after(40, cx => { if (!this.file) this.filter.focus(); cx.notify(); });
     sweepImages();
     // The optional third-party reader adds a menu item when it is installed.
+    this.findReader();
+  }
+
+  findReader() {
     try { readTextFile(`${appHome()}/mods/markdown-reader/mod.json`).then(text => { this.reader = text !== null; }).catch(() => {}); } catch {}
   }
 
@@ -646,12 +650,14 @@ export default class Files extends View {
     const items = [];
     if (!this.on) {
       if (!entry.dir) items.push({ label: "Open with default app", icon: "external-link", exec: win ? ["powershell", ["-NoProfile", "-Command", "& { param($p) Invoke-Item -LiteralPath $p } " + quote(native)]] : mac ? ["open", [native]] : ["xdg-open", [native]] });
-      const off = shared("herdr-mods.disabled");
-      if (!entry.dir && isImage(entry.name) && !(Array.isArray(off) && off.includes("image-viewer"))) {
+      const list = shared("herdr-mods.disabled"), off = Array.isArray(list) ? list : [];
+      if (!entry.dir && isImage(entry.name) && !off.includes("image-viewer")) {
         const plan = this.besidePlan("image-viewer", { file: abs, fileOn: this.on });
         if (plan) items.push({ label: "Open in Image Viewer", icon: "image", cmds: plan });
       }
-      if (!entry.dir && isMarkdown(entry.name) && this.reader) {
+      // PowerMods can uninstall the reader while this panel is open: look again for the next menu.
+      this.findReader();
+      if (!entry.dir && isMarkdown(entry.name) && this.reader && !off.includes("markdown-reader")) {
         const plan = this.besidePlan("markdown-reader", { file: abs, fileOn: this.on, cwd: this.root, on: this.on, treeVisible: false });
         if (plan) items.push({ label: "Open in Markdown Reader", icon: "book-open", cmds: plan });
       }

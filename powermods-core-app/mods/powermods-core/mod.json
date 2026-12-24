@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "PowerMods Core",
-  "overlay": { "kind": "dialog", "width": 720, "height": 560 },
+  "overlay": { "kind": "dialog", "width": 0.66, "height": 0.76 },
   "palette": [
     { "title": "PowerMods Core Settings", "command": "mod.open", "args": { "name": "powermods-core" }, "group": "PowerMods", "words": "worktrees setup commands trust" },
     { "title": "Set Agent Reminder", "command": "powermods-core.remind", "group": "PowerMods", "words": "reminder timer snooze sleep follow up" },

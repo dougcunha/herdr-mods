@@ -14,7 +14,7 @@ export function ignoredFile(path) {
 
 /** Files that are not text. The check skips them, because a text read can change their bytes. */
 export function binaryFile(path) {
-  return /\.(png|jpe?g|gif|webp|ico|bmp|woff2?|ttf|otf|zip|gz)$/i.test(String(path));
+  return /\.(png|jpe?g|gif|webp|ico|bmp|woff2?|ttf|otf|zip|gz|mp3|wav|ogg|m4a)$/i.test(String(path));
 }
 
 /**

@@ -94,11 +94,18 @@ kit mod must follow it:
   (`cx.timer.every(…, (cx) => kitOff() || …)`).
 - A button that opens an other kit mod checks that mod too (see `namerOff` in
   `agent-cards`).
+- Add a row with an icon to the table in `mods-hub/icons.js` (and the SVG file to
+  `mods-hub/icons/`). Without it, the **Mods** page shows a package icon.
 - A `dock/panels.json` entry needs nothing more: the bars leave out its button
   and hide its block. A block of a layout of the kit also needs nothing: the
   bars hide it. A mod that replaces a Herdr mod in a block goes into
   `ORIGINALS` of `tabs-dock` and `kanban`.
 
+
+A third-party or manual mod does not read the list. `mods-hub` parks it: `mod.json`
+and `main.js` become `<file>.off`, and stubs with the text `mods-hub-stub` take
+their place (`mods-hub/parking.js`). A tool that reads the files of an installed
+third-party mod must read the `.off` file in place of a stub.
 
 ## Worktrees: through `powermods-core`
 

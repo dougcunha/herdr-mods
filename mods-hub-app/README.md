@@ -6,7 +6,7 @@ Before version 5 of the setup, this mod was `mods-update`. The setup prompt move
 
 ![The Update mods button in the status bar](preview-status.png)
 
-No preview of the dialog ships with this recipe: a real screenshot shows the mods and the folders of the person who takes it.
+![The Mods page of the dialog](preview-src.png)
 
 ## The status bar item
 
@@ -22,55 +22,79 @@ Open it with a click on the status bar item, with `ctrl-shift-h` (`cmd-shift-h` 
 
 The gear button of the `kanban` and `tabs-dock` bars opens a menu with **Herdr settings** and **PowerMods**. **PowerMods** opens the dialog on its **Settings** tab, on the row of that bar. The gear of the `skill-bundles` panel opens the row of Skill Bundles.
 
-The dialog has 5 tabs. When an update is available and you did not see its notes yet, it opens on **What's new**. Otherwise it opens on the last tab that you clicked, or on **Mods**.
+The dialog takes 84% of the width and 88% of the height of the window. The 5 pages are at the left, with the state of the kit below them (the version, **Check now** and, when GitHub has a newer version, **Update mods** and **Skip**). In a narrow window, the left column shows icons only, and the details of a mod take the place of the list.
+
+When an update is available and you did not see its notes yet, it opens on **What's new**. Otherwise it opens on the last page that you clicked, or on **Mods**.
 
 ### Mods
 
-The mods of `~/.config/herdr-app/mods/`, with chips that show 1 kind at a time:
+The mods of `~/.config/herdr-app/mods/`, 1 card for each mod. The buttons at the top show 1 kind at a time:
 
 - **Kit:** the mods of this repository. A mod is from the kit when its folder has a `kit.json`, or when the setup record lists it.
 - **Third-party:** `markdown-reader`, `markdown-reader-pane` and `insights`, which the setup prompt installs.
 - **Manual:** any other mod that you installed.
 - **Herdr:** the mods that Herdr installs and updates (`installed.json`).
 
-Each row has a dot: red when the folder has a `*.error` file, yellow when a kit file changed, green when the kit files are the same as the setup run, dim when there is nothing to compare. A click on a row shows:
+The search field searches the names and the descriptions of all kinds.
 
-- The description of a kit mod (from its `kit.json`).
-- The files that changed, the files that are missing, and the files that exist only on this computer. The mod compares each installed file with the hash that the setup prompt wrote in the record. The difference between CRLF and LF does not count.
+A card shows the icon, the name, the description, a switch, and its state: **Error** (the folder has a `*.error` file), **Off**, **Update**, **N changed**, **Unchanged** or **Up to date**. A click on a card shows its details at the right:
+
+- The whole description, and the buttons **Settings**, **README** (downloaded from GitHub, in the dialog; the arrow or Backspace goes back) and **GitHub**.
+- The files that changed, the files that are missing, and the files that exist only on this computer. The mod compares each installed file with the hash that the setup prompt wrote in the record. The difference between CRLF and LF does not count. Images, fonts and sounds are not compared.
 - The text of each `*.error` file.
-- **README of `<app>`**: the README of the mod, downloaded from GitHub, in the dialog. **← Back** or Backspace goes back to the list.
 
-A setup run before version 5 wrote no hashes. Then the tab tells you to run the setup again.
+A setup run before version 5 wrote no hashes. Then the page tells you to run the setup again.
 
 #### Turn a mod off
 
-Each kit mod has an on/off switch at the right of its row. A mod that is off has a dim name and an **off** pill. Nothing is deleted: turn it on again and everything comes back.
+Each mod that is not from Herdr has an on/off switch on its card. A mod that is off has a dim icon and an **Off** label. Nothing is deleted: turn it on again and everything comes back.
 
 - The list of off mods is the shared key `herdr-mods.disabled` (mod folder names).
 - The bars of the `main-dock` (`tabs-dock`) and `kanban` layouts show no button of a `dock/panels.json` entry whose mod is off. They hide the blocks of an off mod in their layout (`"hidden": true`): the sidebar section and the status bar item of `tokenhound`, the status bar items of `skill-bundles`, `repo-launcher-status` and `agent-resume`, and the side panels. A side panel or a panel dialog that shows the mod closes.
 - A replacement mod gives its block back to Herdr's own mod while it is off: `space-deck` → `spaces`, `files-md` → `files`, `git-client` → `changes`.
 - Each kit mod draws nothing while it is off, closes its dialog (a key that opens it does nothing) and skips its timed work. A block that is hidden before it shows never starts, so after a restart an off mod does no work at all.
 - Buttons of other mods follow too: the pencil of the Kanban and agent cards (`tab-namer`), the + of `space-deck` (`repo-launcher`) and **Open in Image Viewer** of `files-md` (`image-viewer`).
-- A part of another mod has no switch: it goes on and off with that mod (`"partOf"` in its `kit.json`). `repo-launcher-status` goes with `repo-launcher`, and `files-md-menu` with `files-md`.
+- A part of another mod has no switch: it goes on and off with that mod (`"partOf"` in its `kit.json`, or in `third.js`). `repo-launcher-status` goes with `repo-launcher`, `files-md-menu` with `files-md`, and `markdown-reader-pane` with `markdown-reader`.
 - `agent-cards` keeps its own setting: its switch writes `agent-cards.enabled`, the same as **Agent cards** in the Settings tab.
 - `mods-hub`, `tabs-dock` and `kanban` are always on: they draw this dialog and the bars.
 
 Only the bars of the kit edit the layouts, and each bar edits only its own layout. In another layout of yours, a block of an off mod draws nothing but keeps its place.
 
+#### Turn off a third-party or manual mod
+
+These mods do not read the off list, so the hub also **parks** their files: `mod.json` and `main.js` move to `mod.json.off` and `main.js.off`, and stubs take their place. The code of the mod does not run, its palette entries and link rules go away, and a key that opens it does nothing. An open tab or pane of the mod says that it is off. The switch puts the original files back. The other files of the folder do not change.
+
+While a mod is off, the dialog does not offer its update, and the setup prompt leaves its folder as it is.
+
+#### Uninstall a third-party or manual mod
+
+**Uninstall…** in the details of the mod asks first, and tells you what goes away with it. Then the hub:
+
+1. Removes its buttons from `dock/panels.json`, its keys from `keys.json`, and its blocks and link rules from the layouts.
+2. Moves its folder to `~/.config/herdr-app/backups/mods-hub-uninstall-<mod>-<date and time>/mods/`. A part of the mod (`markdown-reader-pane`) goes with it.
+3. Closes its open tabs and panes.
+4. Removes it from the setup record. A mod of the setup prompt goes to `declined`, so the next run does not install it again.
+
+The backup folder also has a copy of each file that changed. If a step fails (for example, a program has a file of the folder open), everything goes back to its place and a message tells you why. The data of the mod in `data/<mod>/` stays.
+
+To put a mod back, copy its folder from the backup to `~/.config/herdr-app/mods/` (`mod.json` first, `main.js` last) and copy the entries that you want from the backup files.
+
+A kit mod has no **Uninstall**: turn it off.
+
 #### Updates of third-party mods
 
 Once a day, the mod asks GitHub's public API for the last commit that changed the folder of each installed third-party mod (`GET /repos/<owner>/<repo>/commits?path=<mod folder>&per_page=1`, no token). It compares that commit with the version that the setup recorded in `third.<mod>` of `data/herdr-mods-setup.json` (`tools/record-third-party.mjs` writes it). On the **Third-party** list:
 
-- A row with a newer commit on GitHub has a blue dot and an **update** pill. The dialog opens on this list when a third-party mod has an update and the kit has none.
-- A click on a row shows the installed commit and the newest one (date and title), the files that were not as on GitHub at the setup run (the kit's Esc patches, or your changes), and the files that changed after the run.
-- **Update with an agent** opens the **Update** tab for that mod. The agent that you choose does only the section "Update a third-party mod" of the setup prompt: back up, ask before it replaces your changes, copy, apply the kit's patches again, record the new version. **Compare on GitHub** and **Open on GitHub** open the browser.
+- A card with a newer commit on GitHub has an **Update** label. The dialog opens on this list when a third-party mod has an update and the kit has none.
+- A click on a card shows the installed commit and the newest one (date and title), the files that were not as on GitHub at the setup run (the kit's Esc patches, or your changes), and the files that changed after the run.
+- **Update with an agent** opens the **Update** page for that mod. The agent that you choose does only the section "Update a third-party mod" of the setup prompt: back up, ask before it replaces your changes, copy, apply the kit's patches again, record the new version. **Compare** and **GitHub** open the browser.
 - A mod with no recorded version shows "Version not recorded" and **Update and record with an agent**. A setup run of version 9 or later records every installed third-party mod.
 
-The status item shows `↑N` in the accent color next to `mods vN` when N third-party mods have an update; its tooltip names them. The kit's **Update mods** button and toast stay for the kit only.
+The status item shows `↑N` in the accent color next to `mods vN` when N third-party mods have an update; its tooltip names them. A mod that is off does not count. The kit's **Update mods** button and toast stay for the kit only.
 
 ### Settings
 
-The settings of the kit mods in one place. At the left: **Kit** (the settings of the whole kit), then 1 row per installed kit mod with settings. At the right: the settings of the chosen row. A change is saved at once, and the mod shows it at once. The dialog opens on the last row that you chose.
+The settings of the kit mods in one place. At the left: **Kit** (the settings of the whole kit), then 1 row per installed kit mod with settings. At the right: the settings of the chosen row, 1 card for each setting, in 2 columns when the window is wide. A change is saved at once, and the mod shows it at once. The dialog opens on the last row that you chose.
 
 The filter field above the rows searches the settings of all mods. Type 1 or more words: each word must be in the name of the setting, its hint, its options or the name of its mod. The left column then shows only the mods with matches, with the number of matches. The right column shows all matches, under the name of their mod. Click a mod at the left to clear the filter and show all its settings. Click × to clear the filter.
 
@@ -100,12 +124,12 @@ The agents that are installed on this computer. When you choose an agent (a clic
 
 The prompt finds out by itself what is installed. It installs the new mods, updates the files that you did not change, and asks you about the files that you changed.
 
-### Footer
+### Check now and Skip
 
-- **Check now** downloads `SETUP-PROMPT.md` and the release notes again, and asks GitHub for the third-party mods again. On the **Mods** tab, it also reads the mods folder again.
-- **Skip version N** hides the button until a newer version comes. The dialog still opens from the dim item.
+- **Check now** downloads `SETUP-PROMPT.md` and the release notes again, and asks GitHub for the third-party mods again. On the **Mods** page, it also reads the mods folder again.
+- **Skip** hides the button until a newer version comes. The dialog still opens from the dim item.
 - `herdr-app do mods-hub.check` checks GitHub from a shell (the status item must be on screen).
-- `mods-hub.off-<mod>` and `mods-hub.on-<mod>` turn a kit mod off and on, and `mods-hub.open-<tab>` opens the dialog on a tab (`mods`, `settings`, `worktrees`, `news`, `update`). Bind them to keys in `keys.json`, or run them with `herdr-app do` (the status item must be on screen).
+- `mods-hub.off-<mod>` and `mods-hub.on-<mod>` turn a mod off and on (not a mod of Herdr), and `mods-hub.open-<tab>` opens the dialog on a tab (`mods`, `settings`, `worktrees`, `news`, `update`). Bind them to keys in `keys.json`, or run them with `herdr-app do` (the status item must be on screen).
 
 ## Install
 
@@ -137,9 +161,9 @@ The new mod reads the shared state of `mods-update` (the skipped version, the la
 ## What it runs
 
 - **Network:** 1 GET of `https://raw.githubusercontent.com/dougcunha/herdr-mods/main/SETUP-PROMPT.md` at start, every 6 hours, on **Check now** and when you choose an agent. In the dialog: 1 GET of `whats-new/<N>.md` for each version that the **What's new** tab shows (at most 10), and 1 GET of `<app>/README.md` when you open a README. Once a day and on **Check now**: 1 GET of `https://api.github.com/repos/<owner>/<repo>/commits?path=<mod folder>&per_page=1` for each installed third-party mod (4 at most; the limit without a token is 60 an hour).
-- **Files:** it reads `data/herdr-mods-setup.json`, `installed.json`, and the files of the folders in `mods/` (to list them, read their `kit.json` and compare the kit files with their hashes). It writes `data/herdr-mods-setup-prompt.md`, and `keys.json` when you change a shortcut on the **Settings** tab. All in `~/.config/herdr-app`.
+- **Files:** it reads `data/herdr-mods-setup.json`, `installed.json`, and the files of the folders in `mods/` (to list them, read their `kit.json` and compare the kit files with their hashes). It writes `data/herdr-mods-setup-prompt.md`, and `keys.json` when you change a shortcut on the **Settings** page. When you turn a third-party or manual mod off or on, it writes `mod.json`, `main.js` and their `.off` copies in the folder of that mod. When you uninstall one, it writes `dock/panels.json`, `keys.json`, the layouts that name the mod, `data/herdr-mods-setup.json` and a folder in `backups/`. All in `~/.config/herdr-app`.
 - **Settings:** the **Settings** tab writes the `shared()` keys that the `kit.json` files name (for example `kanban.density`, `agent-resume.config`, `git-dash.roots`, `herdr-mods.lang`). An object key keeps its other fields.
-- **Programs:** `explorer`, `open` or `xdg-open` only when you click **Compare on GitHub** or **Open on GitHub**. It starts the agent that you choose with the `space.new` command, with the `run` entry of that agent in Herdr's program table.
+- **Programs:** `explorer`, `open` or `xdg-open` only when you click **Compare** or **GitHub**. `powershell` (Windows) or `mv` only when you uninstall a mod: it moves the folder. It starts the agent that you choose with the `space.new` command, with the `run` entry of that agent in Herdr's program table.
 - **Shared state:** the key `mods-hub` holds the version on GitHub, the time of the last check, the version that you skipped, the version that got a toast, the last tab that you clicked, the last row of the Settings tab, and the last version whose notes the dialog showed. Its field `third` holds the last commit of each third-party mod on GitHub, the errors and the time of that check. The **Worktrees** tab reads the key `powermods-core.jobs`, and **Clear the finished ones** writes it.
 
 ## Notes

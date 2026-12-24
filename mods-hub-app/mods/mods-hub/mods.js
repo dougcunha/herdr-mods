@@ -9,6 +9,8 @@ import { hashText, ignoredFile, binaryFile } from "./hash.js";
 import { cleanFields } from "./fields.js";
 import { THIRD_PARTY, thirdUrl, thirdIgnored } from "./third.js";
 import { state, setState } from "./setup.js";
+import { isStub, isParkedFile, canPark, parkedName } from "./parking.js";
+import { modIcon } from "./icons.js";
 
 export { THIRD_PARTY };
 
@@ -82,7 +84,8 @@ export function compareUrl(name, record) {
 }
 
 const slashes = (p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "");
-export const modsDir = () => `${slashes(appHome())}/mods`;
+export const homeDir = () => slashes(appHome());
+export const modsDir = () => `${homeDir()}/mods`;
 
 async function readJson(path) {
   try {
@@ -129,7 +132,8 @@ async function listFiles(dir, prefix = "") {
 
 /**
  * The mods of `mods/`, sorted by name. Each is
- * `{ name, title, origin, app, description, readme, settings, credit, partOf, required, errors: [{file, text}] }`.
+ * `{ name, title, icon, origin, app, description, readme, settings, credit, partOf, required, parked, errors: [{file, text}] }`.
+ * `parked`: the hub turned this third-party or manual mod off (see parking.js).
  * `settings`: the valid fields of the `settings` list of kit.json (see fields.js).
  * `origin`: "kit" (the mod has a kit.json, or the setup record lists it),
  * "herdr" (Herdr installed it: installed.json), "third" (a third-party mod of
@@ -157,7 +161,8 @@ export async function scanMods(record) {
       title: typeof mod?.title === "string" && mod.title ? mod.title : "",
       origin,
       app: (typeof kit?.app === "string" && kit.app) || (item.endsWith("-app") ? item : ""),
-      description: typeof kit?.description === "string" ? kit.description : "",
+      icon: modIcon(name, origin, top.filter((e) => !e.dir).map((e) => e.name), THIRD_PARTY[name]?.icon),
+      description: typeof kit?.description === "string" ? kit.description : origin === "third" ? THIRD_PARTY[name].description ?? "" : "",
       readme: (typeof kit?.readme === "string" && kit.readme) || thirdUrl(name),
       settings: cleanFields(kit?.settings),
       // The work that the mod is based on (kit.json "credit": { text, url? }): the end of its Settings section.
@@ -165,12 +170,16 @@ export async function scanMods(record) {
         ? { text: kit.credit.text, url: typeof kit.credit.url === "string" && /^https:\/\//.test(kit.credit.url) ? kit.credit.url : "" }
         : null,
       // A part of another mod (kit.json "partOf"): it goes on and off with that mod.
-      partOf: typeof kit?.partOf === "string" ? kit.partOf : "",
+      partOf: typeof kit?.partOf === "string" ? kit.partOf : (origin === "third" && THIRD_PARTY[name].partOf) || "",
       // Other mods need it (kit.json "required": true): no on/off switch.
       required: kit?.required === true,
+      parked: top.some((e) => isParkedFile(e.name)),
       errors,
     };
   }));
+  // A third-party part whose mod is not installed stands alone: it has its own switch.
+  const names = new Set(mods.map((m) => m.name));
+  for (const m of mods) if (m.origin === "third" && !names.has(m.partOf)) m.partOf = "";
   return mods.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -183,12 +192,16 @@ export async function checkChanges(name, recorded) {
   if (!recorded || typeof recorded !== "object" || !Object.keys(recorded).length) return null;
   const dir = `${modsDir()}/${name}`;
   // A file that the setup writes for this machine (insights' runtime.json) is never compared.
-  const files = (await listFiles(dir)).filter((p) => !thirdIgnored(name, p));
+  // The copies of a mod that is off are not extra files: they are compared in place of the stubs.
+  const files = (await listFiles(dir)).filter((p) => !thirdIgnored(name, p) && !isParkedFile(p));
   const here = new Set(files);
   const changed = [], missing = [];
   for (const [path, hash] of Object.entries(recorded)) {
+    // A record of an older version has hashes of sound files: they are not text, so they never match.
+    if (binaryFile(path)) continue;
     if (!here.has(path)) { missing.push(path); continue; }
-    const text = await readTextFile(`${dir}/${path}`).catch(() => null);
+    let text = await readTextFile(`${dir}/${path}`).catch(() => null);
+    if (canPark(path) && isStub(text)) text = await readTextFile(`${dir}/${parkedName(path)}`).catch(() => null);
     if (text == null || hashText(text) !== hash) changed.push(path);
   }
   const added = files.filter((p) => !(p in recorded));

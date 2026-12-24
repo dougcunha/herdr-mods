@@ -29,7 +29,12 @@ export function bootstrapCompanionProfile(options) {
     for (const name of modules) {
       const target = path.resolve(primaryAppHome, "mods", name);
       const link = path.join(mods, name);
-      const info = fs.lstatSync(link, { throwIfNoEntry: false });
+      let info = fs.lstatSync(link, { throwIfNoEntry: false });
+      // PowerMods uninstalled this mod: its junction points at a folder that is gone.
+      if (name !== "power-dock" && info?.isSymbolicLink() && !fs.existsSync(target) && path.resolve(mods, fs.readlinkSync(link)) === target) {
+        fs.unlinkSync(link);
+        info = undefined;
+      }
       if (info && (!info.isSymbolicLink() || fs.realpathSync(link) !== fs.realpathSync(target))) return conflict;
       if (!fs.existsSync(path.join(target, "main.js"))) {
         if (name === "power-dock") return conflict;

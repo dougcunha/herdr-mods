@@ -111,6 +111,24 @@ test("profile preserves settings, limits junctions and refuses a conflicting dir
   assert.equal(bootstrapCompanionProfile(input).code, "CONFLICTING_TARGET");
 });
 
+test("profile drops the junction of a mod that PowerMods uninstalled", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pd-profile-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const primaryAppHome = path.join(root, "primary"), companionHome = path.join(root, "guest");
+  for (const name of ["power-dock", "insights"]) {
+    fs.mkdirSync(path.join(primaryAppHome, "mods", name), { recursive: true });
+    fs.writeFileSync(path.join(primaryAppHome, "mods", name, "main.js"), "");
+  }
+  fs.mkdirSync(companionHome);
+  const input = { primaryAppHome, companionHome };
+  assert.deepEqual(Object.keys(bootstrapCompanionProfile(input).capabilities.panels), ["insights"]);
+  fs.renameSync(path.join(primaryAppHome, "mods", "insights"), path.join(root, "backup"));
+  const result = bootstrapCompanionProfile(input);
+  assert.deepEqual([result.ok, Object.keys(result.capabilities?.panels ?? {})], [true, []]);
+  assert.deepEqual(fs.readdirSync(path.join(companionHome, "mods")), ["power-dock"]);
+  assert.ok(fs.existsSync(path.join(root, "backup", "main.js")));
+});
+
 test("request timers are bounded, refresh discovery once and stop when idle", async () => {
   let active = 0, calls = 0, reads = 0;
   const rpc = createRpcClient({ primaryAppHome: "C:/app",

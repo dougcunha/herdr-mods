@@ -32,6 +32,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hub = join(repoRoot, "mods-hub-app", "mods", "mods-hub");
 const { hashText, ignoredFile, binaryFile } = await import(pathToFileURL(join(hub, "hash.js")).href);
+const { isStub, isParkedFile, parkedName } = await import(pathToFileURL(join(hub, "parking.js")).href);
 const { THIRD_PARTY, thirdIgnored } = await import(pathToFileURL(join(hub, "third.js")).href);
 
 const args = process.argv.slice(2);
@@ -47,7 +48,13 @@ const installed = join(appHome, "mods", name);
 if (!existsSync(installed)) fail(`Not installed: ${installed}`);
 
 const git = (...a) => execFileSync("git", ["-C", clone, ...a], { encoding: "utf8", maxBuffer: 1 << 26 });
-const compared = (rel) => !ignoredFile(rel) && !binaryFile(rel) && !thirdIgnored(name, rel);
+const compared = (rel) => !ignoredFile(rel) && !binaryFile(rel) && !thirdIgnored(name, rel) && !isParkedFile(rel);
+
+/** The bytes of an installed file. A mod that PowerMods turned off has stubs: the original is in `<file>.off`. */
+function bytes(rel) {
+  const buf = readFileSync(join(installed, rel)), original = join(installed, parkedName(rel));
+  return isParkedFile(parkedName(rel)) && isStub(buf.toString("utf8")) && existsSync(original) ? readFileSync(original) : buf;
+}
 
 /** The files under `dir`, as paths with forward slashes relative to `dir`. */
 function files(dir, prefix = "") {
@@ -64,7 +71,7 @@ function files(dir, prefix = "") {
 // Git's hash of a file, from its bytes as they are and with CRLF made LF (a clone on Windows can have either).
 const blob = (buf) => createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
 const local = new Map(files(installed).map((rel) => {
-  const buf = readFileSync(join(installed, rel));
+  const buf = bytes(rel);
   const lf = Buffer.from(buf.toString("binary").replace(/\r\n/g, "\n"), "binary");
   return [rel, new Set([blob(buf), blob(lf)])];
 }));
@@ -95,7 +102,7 @@ const entry = {
   date: best.date,
   title: best.title,
   differs: [...best.differs].sort(),
-  files: Object.fromEntries([...local.keys()].map((rel) => [rel, hashText(readFileSync(join(installed, rel), "utf8"))])),
+  files: Object.fromEntries([...local.keys()].map((rel) => [rel, hashText(bytes(rel).toString("utf8"))])),
   recorded: new Date().toISOString(),
 };
 

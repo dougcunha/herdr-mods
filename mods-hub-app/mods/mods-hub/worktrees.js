@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { run, shared, setShared } from "herdr";
-import { textButton } from "./ui.js";
+import { emptyState, ico, textButton } from "./ui.js";
 
 const JOBS = "powermods-core.jobs";
 const RUNNING = new Set(["git", "copy", "trust", "setup"]);
@@ -39,16 +39,16 @@ const ago = (ms) => {
 export function renderWorktrees(t, view) {
   const list = jobs();
   const color = (s) => (RUNNING.has(s) ? t.working : s === "failed" ? t.blocked : t.done);
-  const box = v_flex().id("mh-wt").w_full().h(330).p(10).gap(8).rounded(6).bg(t.background).border_1().border_color(t.border)
+  const box = v_flex().id("mh-wt").w_full().flex_1().min_h(0).p(10).gap(8).rounded(10).bg(t.background).border_1().border_color(t.border)
     .overflow_y_scrollbar().text_size(12.5);
-  const empty = div().text_size(12).text_color(t.dim).child("No worktree yet. Issues, PRs, Spec Board and the Git panel make worktrees through PowerMods Core.");
-  return v_flex().w_full().gap(8)
+  const empty = emptyState(t, "branch", "No worktree yet. Issues, PRs, Spec Board and the Git panel make worktrees through PowerMods Core.");
+  return v_flex().w_full().flex_1().min_h(0).gap(12)
     .child(!list.length ? box.child(empty) : box.children(list.map((j) => {
       const open = view.openJob === j.id;
       return v_flex().id(`mh-wt-${j.id}`).flex_none().gap(6).p(10).rounded(8).bg(t.popover).border_1().border_color(open ? t.accent : t.border)
         .child(h_flex().id(`mh-wt-head-${j.id}`).gap(8).items_center().cursor_pointer()
           .on_click((_e, cx) => { view.openJob = open ? null : j.id; cx.notify(); })
-          .child(div().size(8).flex_none().rounded(4).bg(color(j.state)))
+          .child(ico(RUNNING.has(j.state) ? "clock" : j.state === "failed" ? "alert" : j.kind === "remove" ? "trash" : "branch", 14, color(j.state)))
           .child(div().min_w(0).truncate().font_medium().child(`${j.kind === "remove" ? "Remove · " : ""}${j.branch ?? j.path ?? "?"}`))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(j.repo ?? ""))
           .child(div().flex_none().text_size(11.5).text_color(color(j.state)).child(STATE_TEXT[j.state] ?? j.state))
@@ -57,7 +57,7 @@ export function renderWorktrees(t, view) {
           .child(`${j.path}${j.on ? ` · on ${j.on}` : ""}${j.copied ? ` · ${j.copied} file${j.copied > 1 ? "s" : ""} copied` : ""}`)))
         .when(Boolean(j.error), (e) => e.child(div().text_size(11.5).text_color(t.blocked).child(j.error)))
         // The whole log, not a nested scroll box: the tab box scrolls. The text can be selected and copied.
-        .when(open && Boolean(j.log), (e) => e.child(div().w_full().min_w(0).px(8).py(2).rounded(6).bg(t.background)
+        .when(open && Boolean(j.log), (e) => e.child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).w_full().min_w(0).px(8).py(2).rounded(6).bg(t.background)
           .child(TextView.markdown(`mh-wt-log-${j.id}`, `${fenceFor(j.log)}text\n${String(j.log).replace(/\s+$/, "")}\n${fenceFor(j.log)}`)
             .raw_html(false).w_full().text_size(11).text_color(t.muted).selectable(true).scrollable(false))))
         .when(open && (Boolean(j.log) || Boolean(j.error) || (Boolean(j.spaceId) && j.kind !== "remove")), (e) => e.child(h_flex().gap(8)
@@ -66,11 +66,11 @@ export function renderWorktrees(t, view) {
             view.copiedJob = j.id;
             cx.notify();
             cx.timer.after(1800, () => { if (view.copiedJob === j.id) view.copiedJob = null; cx.notify(); });
-          })))
-          .when(Boolean(j.spaceId) && j.kind !== "remove", (r) => r.child(textButton(t, `mh-wt-space-${j.id}`, "Show the space", () => run("space.select", { id: j.spaceId }))))));
+          }, { icon: "copy" })))
+          .when(Boolean(j.spaceId) && j.kind !== "remove", (r) => r.child(textButton(t, `mh-wt-space-${j.id}`, "Show the space", () => run("space.select", { id: j.spaceId }), { icon: "external" })))));
     })))
     .child(h_flex().gap(8).items_center()
-      .when(list.length > 0, (e) => e.child(textButton(t, "mh-wt-clear", "Clear the finished ones", (cx) => { clearFinished(); view.openJob = null; cx.notify(); })))
+      .when(list.length > 0, (e) => e.child(textButton(t, "mh-wt-clear", "Clear the finished ones", (cx) => { clearFinished(); view.openJob = null; cx.notify(); }, { icon: "trash" })))
       .child(div().flex_1())
-      .child(textButton(t, "mh-wt-setup", "Setup commands…", () => run("mod.open", { name: "powermods-core" }))));
+      .child(textButton(t, "mh-wt-setup", "Setup commands…", () => { view.close(); run("mod.open", { name: "powermods-core" }); }, { icon: "terminal" })));
 }

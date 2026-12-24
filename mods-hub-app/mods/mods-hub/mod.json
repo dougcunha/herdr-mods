@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "PowerMods",
-  "overlay": { "kind": "dialog", "width": 640 },
+  "overlay": { "kind": "dialog", "width": 0.84, "height": 0.88 },
   "palette": [
     { "title": "PowerMods: Hub", "command": "mod.open", "args": { "name": "mods-hub" }, "group": "PowerMods", "words": "mods hub updates" },
     { "title": "PowerMods: Settings", "command": "mods-hub.open-settings", "group": "PowerMods", "words": "preferences config options" },
