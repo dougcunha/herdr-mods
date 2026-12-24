@@ -455,7 +455,7 @@ export default class AgentCards extends View {
       ["blocked", "api-server", "Approve: run migrations?", 3, "api-server"],
       ["done", "web-app", "Fix the login redirect", 12, "web-app"],
       ["working", "herdr-mods", "Agent cards POC", 1, "herdr-mods"],
-      ["waiting", "herdr-mods", "Review the kit", 6, "herdr-mods"],
+      ["waiting", "herdr-mods", "Review the kit and the long titles of the agent cards", 6, "herdr-mods"],
       ["idle", "docs", "Release notes", 95, null],
     ].map(([status, space, tab, m, repoName], i) => {
       const address = `demo-${i}`;
@@ -467,7 +467,10 @@ export default class AgentCards extends View {
         ? [kid(1, "explore: find the panel", "working", 0, false), kid(2, "review: check the diff", "blocked", 0, false), kid(3, "test: run the check", "idle", 1, true), kid(4, "docs: notes", "working", 0, true)]
         : [];
       const repo = repoName ? { name: repoName, top: `D:\\MyProjects\\${repoName}` } : null;
-      return { a, info: { name: tab, detail: space, repo }, subs };
+      // The waiting card works in a worktree with a long name.
+      const cwd = i === 3 ? `D:\\Worktrees\\${space}\\agent-review-the-kit-and-the-long-titles` : `D:\\MyProjects\\${space}`;
+      const branch = i === 3 ? "agent/review-the-kit-and-the-long-titles" : repo ? "main" : null;
+      return { a, info: { name: tab, detail: space, cwd, branch, repo }, subs };
     }).sort((x, y) => (y.a.pinned ? 1 : 0) - (x.a.pinned ? 1 : 0));
   }
 
@@ -619,12 +622,47 @@ export default class AgentCards extends View {
       .child(div().truncate().text_size(10.5).text_color(color).child(machine));
   }
 
-  // The git repository of the agent's folder, next to the status pill. A worktree shows the name of
+  // Where the agent runs: its live folder (a worktree shows its own folder). A long path loses its
+  // start, not its end; the tooltip has the full path and the space. No folder known: the space name.
+  folderRow(t, a, info) {
+    const tip = [info.cwd, info.detail && `Space: ${info.detail}`].filter(Boolean).join(" · ");
+    return h_flex()
+      .id(`ac-folder-${a.address}`)
+      .w_full()
+      .min_w(0)
+      .px(6)
+      .gap(4)
+      .items_center()
+      .text_color(t.dim)
+      .tooltip(tip)
+      .when(Boolean(info.cwd), (el) => el.child(svg("mods/workspace-chrome/folder.svg").size(11).flex_none()))
+      .child(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_size(11.5)
+        .child(info.cwd ? shortFolder(info.cwd) : info.detail));
+  }
+
+  // The git branch of the agent's folder, next to the repo tag. A long name is cut; the tooltip has it in full.
+  branchTag(t, branch, key) {
+    return h_flex()
+      .id(`ac-branch-${key}`)
+      .flex_shrink(1)
+      .min_w(0)
+      .h(18)
+      .px(6)
+      .gap(4)
+      .rounded(9)
+      .items_center()
+      .bg(t.hover)
+      .tooltip(`Branch ${branch}`)
+      .child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none().text_color(t.dim))
+      .child(div().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(branch));
+  }
+
+  // The git repository of the agent's folder, next to the branch tag. A worktree shows the name of
   // its main repository; the tooltip has the folder.
   repoTag(t, repo, key) {
     return h_flex()
       .id(`ac-repo-${key}`)
-      .flex_shrink(1)
+      .flex_none()
       .min_w(0)
       .max_w(150)
       .h(18)
@@ -689,7 +727,7 @@ export default class AgentCards extends View {
     return div().size(7).mx(3).flex_none().rounded(4).bg(t[status] ?? t.dim);
   }
 
-  // The pin button: shown while the pointer is on the card, or always when the card is pinned.
+  // The pin button: shown while the pointer is on the card. A pinned card also has a mark on its thin line.
   pin(t, a) {
     return div()
       .id(`pin-${a.address}`)
@@ -1258,7 +1296,7 @@ export default class AgentCards extends View {
     const alertColor = t.ansi3 || t.blocked;
     const border = a.status === "blocked" ? t.blocked + "99" : due ? withAlpha(alertColor, "cc") : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
     const hovered = this.hovered === a.address;
-    return v_flex()
+    const box = v_flex()
       .id(`card-${a.address}`)
       .flex_none()
       .p(a.focused ? 7 : 8)
@@ -1274,32 +1312,56 @@ export default class AgentCards extends View {
         cx.notify();
       })
       .on_click(() => a.pane && run("pane.focus", { pane: a.pane }))
-      .child(h_flex().gap(10).items_center()
+      // The head: the scene, and the title in the same height. The scene is 64 px high: three title lines
+      // of 20 px and the thin line at the bottom. A longer title makes the head higher.
+      .child(h_flex().gap(10).items_start()
         .child(stage(t, a.status, animStyle()))
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(h_flex().gap(6).items_center()
-            .when(Boolean(icon(a.program, 14, t.foreground)), (el) => el.child(icon(a.program, 14, t.foreground)))
-            .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
-            .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
-            .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
-            .when(hovered, (el) => el.child(this.remindButton(t, a, info, rem)))
-            .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
-            .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
-            .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
-            .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
-            .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
-            .when(isHidden, (el) => el.child(this.restoreButton(t, a))))
-          .when(Boolean(info.detail) || Boolean(machine), (el) => el.child(h_flex().gap(6).items_center()
-            .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(info.detail || ""))
-            .when(Boolean(machine), (row) => row.child(this.machineChip(t, machine, a.address)))))
-          .child(h_flex().gap(6).items_center()
-            .child(this.pill(t, a.status))
-            .when(Boolean(info.repo), (el) => el.child(this.repoTag(t, info.repo, a.address)))
-            // A waiting agent tells what it waits for, next to the pill.
-            .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
-            .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address))))))
+        .child(v_flex().flex_1().min_w(0).min_h(64).justify_between().gap(3)
+          // The title wraps to show in full, and the card grows with it. The hover buttons lie over the
+          // first line, out of the flow: the title keeps its width, so the card keeps its height.
+          // The row fills the head: the title is centered in it. The hover buttons stay at the top.
+          .child(h_flex().relative().flex_1().gap(6).items_start()
+            .child(h_flex().flex_1().min_w(0).self_center().gap(6).items_start()
+              .when(Boolean(icon(a.program, 14, t.foreground)), (el) => el.child(div().flex_none().pt(3).child(icon(a.program, 14, t.foreground))))
+              .child(div().flex_1().min_w(0).whitespace_normal().line_height("20px").font_medium().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
+              // While the pointer is on the card this moves to the hover buttons; a blank keeps its place.
+              .when(isHidden, (el) => el.child(hovered ? div().flex_none().w(17) : this.restoreButton(t, a))))
+            .when(hovered, (el) => el.child(h_flex().absolute().top(machine ? 1 : -3).right(-3).p(2).gap(4).rounded(6).items_center()
+              .bg(t.background).border(1).border_color(t.border)
+              .when(Boolean(a.wait), (e) => e.child(this.notWaiting(t, a)))
+              .child(this.remindButton(t, a, info, rem))
+              .when(this.namer && !namerOff(), (e) => e.child(this.rename(t, a)))
+              .when(this.kanban && !kanbanOff(), (e) => e.child(this.duplicate(t, a)))
+              .when(!isHidden, (e) => e.child(this.hideButton(t, a)))
+              .when(Boolean(a.pane), (e) => e.child(this.close(t, a)))
+              .child(this.pin(t, a))
+              .when(isHidden, (e) => e.child(this.restoreButton(t, a))))))
+          // The thin line, with the pin mark and the time at its right end. The row is as high as the line:
+          // they go over it on both sides, and take no space from the title. The pin button is a hover button.
+          .child(h_flex().w_full().h(1).flex_none().gap(6).items_center()
+            .child(div().flex_1().h(1).bg(withAlpha(t.foreground, "1f")))
+            .when(a.pinned, (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.accent)))
+            .when(Boolean(since) && !isHidden, (el) => el.child(div().flex_none().text_size(11).line_height("14px").text_color(t.dim).child(duration(now - since)))))))
+      // Below the head, the rows take the full width of the card.
+      .child(v_flex().w_full().min_w(0).mt(7).gap(5)
+        .when(Boolean(info.cwd || info.detail), (el) => el.child(this.folderRow(t, a, info)))
+        .when(Boolean(info.repo || info.branch), (el) => el.child(h_flex().w_full().min_w(0).gap(6).items_center()
+          .when(Boolean(info.repo), (row) => row.child(this.repoTag(t, info.repo, a.address)))
+          .when(Boolean(info.branch), (row) => row.child(this.branchTag(t, info.branch, a.address)))))
+        .child(h_flex().gap(6).items_center()
+          .child(this.pill(t, a.status))
+          // A waiting agent tells what it waits for, next to the pill.
+          .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
+          .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address)))))
       .when(Boolean(rem), (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
+    if (!machine) return box;
+    // The machine chip sits on the top border, as a title. It is a sibling of the card, drawn after
+    // it: a border is painted over the children of its own element.
+    return div().id(`card-remote-${a.address}`).relative().flex_none().pt(9)
+      .child(box)
+      .child(div().absolute().top(0).right(12).max_w(180).rounded(9).bg(t.chrome)
+        .child(this.machineChip(t, machine, a.address)));
   }
 
   // The rail: a number and a status dot for each agent.
@@ -1355,7 +1417,7 @@ export default class AgentCards extends View {
     const top = (a) => (first && (a.status === "blocked" || isDue(a)) ? 1 : 0);
     allAgents.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
 
-    // Each card reads its tab (or the agent's title) as the name and its space as the detail.
+    // Each card reads its tab (or the agent's title) as the name and its folder and branch below it.
     // A tab with only a number reads the agent's program name.
     const paneList = panes();
     const leads = leadPanes(paneList);
@@ -1363,12 +1425,14 @@ export default class AgentCards extends View {
     // The repo tag: the repository of the agent's live folder, when syncRepos found one.
     const paneCwd = new Map(paneList.map((p) => [p.pane, p.cwd]));
     const termCwd = new Map(all.map((x) => [x.address, x.cwd]));
-    const repoOf = (a) => this.repos.get(machineOf(a), paneCwd.get(a.pane) ?? termCwd.get(a.address) ?? null);
+    const paneBranch = new Map(paneList.map((p) => [p.pane, p.branch]));
+    const cwdOf = (a) => paneCwd.get(a.pane) ?? termCwd.get(a.address) ?? null;
+    const repoOf = (a) => this.repos.get(machineOf(a), cwdOf(a));
     const infoOf = (a) => {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
       const title = /^\d+$/.test(tab) ? a.program?.name || tab : tab;
       const name = title || a.space_name || a.address;
-      return { name, detail: a.space_name || null, repo: repoOf(a) };
+      return { name, detail: a.space_name || null, cwd: cwdOf(a), branch: paneBranch.get(a.pane) || null, repo: repoOf(a) };
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
