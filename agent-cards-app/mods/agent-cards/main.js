@@ -14,6 +14,7 @@ import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatConte
 import { localDaemon } from "./daemon.js";
 import { syncStyleSounds } from "./sounds.js";
 import { RepoTracker } from "./repo.js";
+import { OrderHold } from "./order-hold.js";
 import {
   reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
   formatRemaining, formatOverdue, fallbackTickReminders,
@@ -223,6 +224,9 @@ export default class AgentCards extends View {
     // Cards whose sub-agents are folded.
     this.folded = new Set();
     this.hovered = null;
+    // The list does not move under the pointer. The timer draws again when a held order can settle.
+    this.hold = new OrderHold();
+    cx.timer.every(1000, (cx) => { if (window()?.visible !== false && this.hold.ready(Date.now())) cx.notify(); });
     // The pencil of a card opens the tab-namer dialog, when that mod is installed. The duplicate
     // button opens the duplicate menu of the kanban mod, when that mod is installed.
     this.namer = false;
@@ -1307,11 +1311,19 @@ export default class AgentCards extends View {
       .cursor_pointer()
       .hover((s) => s.bg(a.focused ? t.accent + "55" : t.hover))
       .on_hover((on, cx) => {
-        if (on) this.hovered = a.address;
-        else if (this.hovered === a.address) this.hovered = null;
+        if (on) { this.hovered = a.address; this.hold.touch(a.address, Date.now()); }
+        else {
+          if (this.hovered === a.address) this.hovered = null;
+          this.hold.leave(a.address, Date.now());
+        }
         cx.notify();
       })
-      .on_click(() => a.pane && run("pane.focus", { pane: a.pane }))
+      // Only the time: a redraw for each move costs too much.
+      .on_mouse_move(() => this.hold.touch(a.address, Date.now()))
+      .on_click(() => {
+        this.hold.touch(a.address, Date.now());
+        if (a.pane) run("pane.focus", { pane: a.pane });
+      })
       // The head: the scene, and the title in the same height. The scene is 64 px high: three title lines
       // of 20 px and the thin line at the bottom. A longer title makes the head higher.
       .child(h_flex().gap(10).items_start()
@@ -1385,7 +1397,12 @@ export default class AgentCards extends View {
       .gap(4)
       .when(tipParts.length > 0, (el) => el.tooltip(tipParts.join(" · ")))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_hover((on) => (on ? this.hold.touch(a.address, Date.now()) : this.hold.leave(a.address, Date.now())))
+      .on_mouse_move(() => this.hold.touch(a.address, Date.now()))
+      .on_click(() => {
+        this.hold.touch(a.address, Date.now());
+        run("pane.focus", { pane: a.pane });
+      })
       .when(Boolean(machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(remoteColor(t))))
       .child(div().flex_1().text_right().text_color(t.muted).child(String(i + 1)))
       .child(div().size(8).flex_none().rounded(4).bg(color)
@@ -1416,6 +1433,14 @@ export default class AgentCards extends View {
     const first = needsYouFirst();
     const top = (a) => (first && (a.status === "blocked" || isDue(a)) ? 1 : 0);
     allAgents.sort((x, y) => top(y) - top(x) || (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
+    const shown = this.hold.settle({
+      order: allAgents.map((a) => a.address),
+      needs: new Set(allAgents.filter((a) => a.status === "blocked" || isDue(a)).map((a) => a.address)),
+      pins: new Set(allAgents.filter((a) => a.pinned).map((a) => a.address)),
+      first,
+    }, now);
+    const place = new Map(shown.order.map((address, i) => [address, i]));
+    allAgents.sort((x, y) => place.get(x.address) - place.get(y.address));
 
     // Each card reads its tab (or the agent's title) as the name and its folder and branch below it.
     // A tab with only a number reads the agent's program name.
@@ -1475,8 +1500,10 @@ export default class AgentCards extends View {
     // "Needs you first": the blocked and due-reminder cards at the top, a space that grows, a line,
     // and the other cards at the bottom of the panel.
     const body = !first ? cards.map(draw) : (() => {
-      const needs = cards.filter((c) => c.a.status === "blocked" || isDue(c.a));
-      const rest = cards.filter((c) => c.a.status !== "blocked" && !isDue(c.a));
+      // A held order holds the two groups too. The demo cards are not in it.
+      const inNeeds = (a) => (this.demo ? a.status === "blocked" || isDue(a) : shown.needs.has(a.address));
+      const needs = cards.filter((c) => inNeeds(c.a));
+      const rest = cards.filter((c) => !inNeeds(c.a));
       return [
         ...needs.map(draw),
         div().id("ac-spacer").flex_1(),
