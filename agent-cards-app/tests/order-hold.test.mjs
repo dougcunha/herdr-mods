@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { OrderHold } from "../mods/agent-cards/order-hold.js";
+
+const w = (o, needs = "", pins = "", first = true) => ({ order: [...o], needs: new Set(needs), pins: new Set(pins), first });
+const o = (r) => r.order.join("");
+const start = () => { const h = new OrderHold(); h.settle(w("abc"), 0); return h; };
+test("click Done holds, leaves, settles after 5s", () => { const h = start(); h.touch("a", 1000);
+  assert.equal(o(h.settle(w("bca"), 1100)), "abc"); h.leave("a", 2000);
+  assert.equal(h.ready(6900), false); assert.equal(o(h.settle(w("bca"), 6900)), "abc");
+  assert.equal(h.ready(7000), true); assert.equal(o(h.settle(w("bca"), 7000)), "bca"); assert.equal(h.ready(9000), false); });
+test("resting pointer settles at 15s; moves extend it without a draw", () => { const h = start(); h.touch("a", 1000); h.settle(w("bca"), 1100);
+  h.touch("a", 9000); assert.equal(h.ready(16000), false); assert.equal(h.ready(24000), true); assert.equal(o(h.settle(w("bca"), 24000)), "bca"); });
+test("pointer away: at once", () => { const h = start(); assert.equal(o(h.settle(w("cab"), 100)), "cab"); });
+test("blocked breaks the grace time, not the hover", () => { const h = start(); h.touch("a", 1000);
+  const r = h.settle(w("cab", "c"), 1100); assert.equal(o(r), "abc"); assert.equal(r.needs.size, 0);
+  h.leave("a", 1200); const s = h.settle(w("cab", "c"), 1300); assert.equal(o(s), "cab"); assert.ok(s.needs.has("c")); });
+test("needs group holds when the agent is served", () => { const h = new OrderHold(); h.settle(w("abc", "a"), 0); h.touch("a", 1000);
+  assert.ok(h.settle(w("bca"), 1100).needs.has("a")); });
+test("pin and setting: at once", () => { const h = start(); h.touch("c", 1000); assert.equal(o(h.settle(w("cab", "", "c"), 1100)), "cab");
+  assert.equal(o(h.settle(w("bca", "", "c", false), 1200)), "bca"); });
+test("new to the end, closed out", () => { const h = start(); h.touch("a", 1000); assert.equal(o(h.settle(w("dca"), 1100)), "acd"); });
+test("next card enters before the old one leaves", () => { const h = start(); h.touch("a", 1000); h.touch("b", 1100); h.leave("a", 1101);
+  assert.equal(h.over, "b"); });
