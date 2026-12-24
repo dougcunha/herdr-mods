@@ -39,6 +39,7 @@ The [Dock](../dock-app) layout (`main-dock`) shows it in its `agents` block. Ins
   - **Context warning threshold** (`agent-cards.contextWarnAt`, default `70%`, `10`–`95%`): percentage where the meter turns amber.
   - **Context critical threshold** (`agent-cards.contextCritAt`, default `90%`, `20`–`100%`): percentage where the meter turns red.
 - **Needs you first.** Click the bell in the header to put the agents that need you at the top. The other cards go to the bottom of the panel, under the line "Other agents", so they do not move when an agent asks for you. Click the bell again to turn it off. The same switch is in PowerMods → **Settings** → **Needs you first**, and `herdr-app do agent-cards.needs-you` flips it.
+- **Compact cards** (`agent-cards.compact`, default off). PowerMods → **Settings** → **Compact cards** shows smaller cards, all of the same height, for a small screen or a long list. The title is on one line, the space name takes the place of the folder, the branch does not show, and the time gives its place to the buttons under the pointer. `herdr-app do agent-cards.compact` flips the same setting.
 - **Animation styles.** PowerMods → **Settings** → **Animation** sets the style of the scene on each card:
   - **Robot** (default): the robot of the table above.
   - **Retro (8-bit)**: a pixel robot on a small old screen with scan lines. It moves in hard steps: the eyes blink, the hands type over a loading bar, the "z" letters come one by one, a pixel `!` blinks, and pixel sparks show in turn.
