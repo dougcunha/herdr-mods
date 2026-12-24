@@ -27,6 +27,14 @@
       ]
     },
     {
+      "id": "compact",
+      "type": "bool",
+      "key": "agent-cards.compact",
+      "default": false,
+      "label": "Compact cards",
+      "hint": "Show smaller cards, all of the same height: the title on one line, the space instead of the folder, and no branch. Off: the title shows in full, with the folder and the branch."
+    },
+    {
       "id": "needsYouFirst",
       "type": "bool",
       "key": "agent-cards.needsYouFirst",

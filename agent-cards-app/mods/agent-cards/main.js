@@ -28,6 +28,10 @@ const animStyle = () => { const v = shared(KEY_STYLE); return STYLES.includes(v)
 // and the other cards go to the bottom of the panel, under a line.
 const KEY_NEEDS_YOU = "agent-cards.needsYouFirst";
 const needsYouFirst = () => shared(KEY_NEEDS_YOU) === true;
+// "Compact cards": the small card, with one line for each row. Off when the key is absent.
+const KEY_COMPACT = "agent-cards.compact";
+const compactCards = () => shared(KEY_COMPACT) === true;
+
 // Context window usage meter settings (read on every render / timer tick for instant hub updates).
 const KEY_CONTEXT = "agent-cards.contextUsage";
 const KEY_CONTEXT_REMOTE = "agent-cards.contextRemote";
@@ -307,6 +311,7 @@ export default class AgentCards extends View {
           }
         }
         if (c === "needs-you") setShared(KEY_NEEDS_YOU, !needsYouFirst());
+        if (c === "compact") setShared(KEY_COMPACT, !compactCards());
         if (c === "style") setShared(KEY_STYLE, STYLES[(STYLES.indexOf(animStyle()) + 1) % STYLES.length]);
         if (c === "tab") {
           const order = ["agents", "terminals", "hidden"];
@@ -1291,43 +1296,13 @@ export default class AgentCards extends View {
       .when(open, (el) => el.children(subs.map(row)));
   }
 
-  card(t, a, info, now, subs = [], isHidden = false) {
-    const since = this.changed[a.address]?.at;
-    const machine = machineOf(a);
-    const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
-    const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
-    const rem = this.activeReminder(a);
-    const due = rem?.status === "due";
-    const alertColor = t.ansi3 || t.blocked;
-    const border = a.status === "blocked" ? t.blocked + "99" : due ? withAlpha(alertColor, "cc") : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
-    const hovered = this.hovered === a.address;
-    const box = v_flex()
-      .id(`card-${a.address}`)
-      .flex_none()
-      .p(a.focused ? 7 : 8)
-      .rounded(12)
-      .bg(a.focused ? t.accent + "40" : t.surface)
-      .border(a.focused ? 2 : 1)
-      .border_color(border)
-      .cursor_pointer()
-      .hover((s) => s.bg(a.focused ? t.accent + "55" : t.hover))
-      .on_hover((on, cx) => {
-        if (on) { this.hovered = a.address; this.hold.touch(a.address, Date.now()); }
-        else {
-          if (this.hovered === a.address) this.hovered = null;
-          this.hold.leave(a.address, Date.now());
-        }
-        cx.notify();
-      })
-      // Only the time: a redraw for each move costs too much.
-      .on_mouse_move(() => this.hold.touch(a.address, Date.now()))
-      .on_click(() => {
-        this.hold.touch(a.address, Date.now());
-        if (a.pane) run("pane.focus", { pane: a.pane });
-      })
+  // The large card: the title in full, then the folder, the repository and branch, and the status in
+  // rows of their own.
+  fullBody(t, a, info, { since, now, ctx, rem, machine, hovered, isHidden }) {
+    return [
       // The head: the scene, and the title in the same height. The scene is 64 px high: three title lines
       // of 20 px and the thin line at the bottom. A longer title makes the head higher.
-      .child(h_flex().gap(10).items_start()
+      h_flex().gap(10).items_start()
         .child(stage(t, a.status, animStyle()))
         .child(v_flex().flex_1().min_w(0).min_h(64).justify_between().gap(3)
           // The title wraps to show in full, and the card grows with it. The hover buttons lie over the
@@ -1354,9 +1329,9 @@ export default class AgentCards extends View {
           .child(h_flex().w_full().h(1).flex_none().gap(6).items_center()
             .child(div().flex_1().h(1).bg(withAlpha(t.foreground, "1f")))
             .when(a.pinned, (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.accent)))
-            .when(Boolean(since) && !isHidden, (el) => el.child(div().flex_none().text_size(11).line_height("14px").text_color(t.dim).child(duration(now - since)))))))
+            .when(Boolean(since) && !isHidden, (el) => el.child(div().flex_none().text_size(11).line_height("14px").text_color(t.dim).child(duration(now - since)))))),
       // Below the head, the rows take the full width of the card.
-      .child(v_flex().w_full().min_w(0).mt(7).gap(5)
+      v_flex().w_full().min_w(0).mt(7).gap(5)
         .when(Boolean(info.cwd || info.detail), (el) => el.child(this.folderRow(t, a, info)))
         .when(Boolean(info.repo || info.branch), (el) => el.child(h_flex().w_full().min_w(0).gap(6).items_center()
           .when(Boolean(info.repo), (row) => row.child(this.repoTag(t, info.repo, a.address, Boolean(info.branch))))
@@ -1365,10 +1340,80 @@ export default class AgentCards extends View {
           .child(this.pill(t, a.status))
           // A waiting agent tells what it waits for, next to the pill.
           .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
-          .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address)))))
+          .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address)))),
+    ];
+  }
+
+  // The small card ("Compact cards"): everything next to the scene, one line for each row, so all the
+  // cards have the same height. The time gives its place to the buttons under the pointer.
+  compactBody(t, a, info, { since, now, ctx, rem, machine, hovered, isHidden }) {
+    return h_flex().gap(10).items_center()
+      .child(stage(t, a.status, animStyle()))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(h_flex().gap(6).items_center()
+          .when(Boolean(icon(a.program, 14, t.foreground)), (el) => el.child(icon(a.program, 14, t.foreground)))
+          .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
+          .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
+          .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
+          .when(hovered, (el) => el.child(this.remindButton(t, a, info, rem)))
+          .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
+          .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
+          .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
+          .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
+          .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
+          .when(isHidden, (el) => el.child(this.restoreButton(t, a))))
+        .when(Boolean(info.detail) || Boolean(machine), (el) => el.child(h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(info.detail || ""))
+          .when(Boolean(machine), (row) => row.child(this.machineChip(t, machine, a.address)))))
+        .child(h_flex().gap(6).items_center()
+          .child(this.pill(t, a.status))
+          // The tag can shrink here: the pill and the context meter share its row.
+          .when(Boolean(info.repo), (el) => el.child(this.repoTag(t, info.repo, a.address, false).flex_shrink(1).max_w(150)))
+          .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
+          .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address)))));
+  }
+
+  card(t, a, info, now, subs = [], isHidden = false) {
+    const since = this.changed[a.address]?.at;
+    const machine = machineOf(a);
+    const showCtx = contextUsageOn() && (!machine || contextRemoteOn());
+    const ctx = showCtx ? (a.demo ? a.ctx ?? null : this.contextTracker.metrics.get(a.address) ?? null) : null;
+    const rem = this.activeReminder(a);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    const border = a.status === "blocked" ? t.blocked + "99" : due ? withAlpha(alertColor, "cc") : a.focused ? t.accent : machine ? remoteColor(t) + "88" : t.border;
+    const hovered = this.hovered === a.address;
+    const compact = compactCards();
+    const parts = { since, now, ctx, rem, machine, hovered, isHidden };
+    const box = v_flex()
+      .id(`card-${a.address}`)
+      .flex_none()
+      .p(a.focused ? 7 : 8)
+      .rounded(12)
+      .bg(a.focused ? t.accent + "40" : t.surface)
+      .border(a.focused ? 2 : 1)
+      .border_color(border)
+      .cursor_pointer()
+      .hover((s) => s.bg(a.focused ? t.accent + "55" : t.hover))
+      .on_hover((on, cx) => {
+        if (on) { this.hovered = a.address; this.hold.touch(a.address, Date.now()); }
+        else {
+          if (this.hovered === a.address) this.hovered = null;
+          this.hold.leave(a.address, Date.now());
+        }
+        cx.notify();
+      })
+      // Only the time: a redraw for each move costs too much.
+      .on_mouse_move(() => this.hold.touch(a.address, Date.now()))
+      .on_click(() => {
+        this.hold.touch(a.address, Date.now());
+        if (a.pane) run("pane.focus", { pane: a.pane });
+      })
+      .children(compact ? [this.compactBody(t, a, info, parts)] : this.fullBody(t, a, info, parts))
       .when(Boolean(rem), (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
-    if (!machine) return box;
+    // The small card has the machine chip in its second row.
+    if (!machine || compact) return box;
     // The machine chip sits on the top border, as a title. It is a sibling of the card, drawn after
     // it: a border is painted over the children of its own element.
     return div().id(`card-remote-${a.address}`).relative().flex_none().pt(9)
