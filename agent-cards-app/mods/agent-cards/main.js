@@ -472,7 +472,7 @@ export default class AgentCards extends View {
         : [];
       const repo = repoName ? { name: repoName, top: `D:\\MyProjects\\${repoName}` } : null;
       // The waiting card works in a worktree with a long name.
-      const cwd = i === 3 ? `D:\\Worktrees\\${space}\\agent-review-the-kit-and-the-long-titles` : `D:\\MyProjects\\${space}`;
+      const cwd = i === 3 ? `D:\\MyProjects\\worktrees\\${space}\\agent-review-the-kit-and-the-long-titles` : `D:\\MyProjects\\${space}`;
       const branch = i === 3 ? "agent/review-the-kit-and-the-long-titles" : repo ? "main" : null;
       return { a, info: { name: tab, detail: space, cwd, branch, repo }, subs };
     }).sort((x, y) => (y.a.pinned ? 1 : 0) - (x.a.pinned ? 1 : 0));
@@ -662,13 +662,14 @@ export default class AgentCards extends View {
   }
 
   // The git repository of the agent's folder, next to the branch tag. A worktree shows the name of
-  // its main repository; the tooltip has the folder.
-  repoTag(t, repo, key) {
+  // its main repository; the tooltip has the folder. A long branch must not push it away, so it does not
+  // shrink; its limit is a part of the row, so both tags fit on a narrow card.
+  repoTag(t, repo, key, shared) {
     return h_flex()
       .id(`ac-repo-${key}`)
       .flex_none()
       .min_w(0)
-      .max_w(150)
+      .max_w(shared ? "55%" : "100%")
       .h(18)
       .px(6)
       .gap(4)
@@ -677,7 +678,7 @@ export default class AgentCards extends View {
       .bg(t.hover)
       .tooltip(`Repository ${repo.name} · ${repo.top}`)
       .child(svg("mods/agent-cards/repo.svg").size(11).flex_none().text_color(t.dim))
-      .child(div().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(repo.name));
+      .child(div().min_w(0).max_w(123).truncate().text_size(10.5).text_color(t.muted).child(repo.name));
   }
 
   pill(t, status) {
@@ -1358,7 +1359,7 @@ export default class AgentCards extends View {
       .child(v_flex().w_full().min_w(0).mt(7).gap(5)
         .when(Boolean(info.cwd || info.detail), (el) => el.child(this.folderRow(t, a, info)))
         .when(Boolean(info.repo || info.branch), (el) => el.child(h_flex().w_full().min_w(0).gap(6).items_center()
-          .when(Boolean(info.repo), (row) => row.child(this.repoTag(t, info.repo, a.address)))
+          .when(Boolean(info.repo), (row) => row.child(this.repoTag(t, info.repo, a.address, Boolean(info.branch))))
           .when(Boolean(info.branch), (row) => row.child(this.branchTag(t, info.branch, a.address)))))
         .child(h_flex().gap(6).items_center()
           .child(this.pill(t, a.status))
