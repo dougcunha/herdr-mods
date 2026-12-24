@@ -24,6 +24,8 @@ const ssl = (c) => (c.ssl === "off" || !c.ssl ? false : { rejectUnauthorized: c.
 function pgError(e, partial) {
   const code = ["28P01", "28000"].includes(e.code) ? "LOGIN" : /^[0-9A-Z]{5}$/.test(e.code ?? "") ? "SQL" : "CONNECT";
   const text = [e.message || e.code || String(e), e.detail, e.hint && `Hint: ${e.hint}`].filter(Boolean).join("\n");
+  // Before the login ends, a server on Windows writes its messages in the code page of Windows, not in UTF-8.
+  if (code === "LOGIN" && text.includes("\uFFFD")) return fail(`The server refused the user or the password (${e.code}).`, code, { number: e.code });
   return fail(text, code, { position: Number(e.position) || undefined, number: e.code, partial });
 }
 

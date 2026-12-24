@@ -62,6 +62,7 @@ Dock uses its own copy of Herdr’s `main` layout. Changes to the built-in layou
 | [Space Deck](space-deck-app/README.md) | Pin spaces, add notes, check Git status, and reopen recent projects from the sidebar. |
 | [Repo Launcher](repo-launcher-app/README.md) | Press `Ctrl+P` to find a repository and open a terminal or agent on the selected machine. |
 | [GitHub Clone](github-clone-app/README.md) | Press `Alt+G` to search GitHub and clone a repository into a new space on a local or remote machine. |
+| [Database](db-client-app/README.md) | Press `Alt+B` to browse and query SQL Server, PostgreSQL, and SQLite, edit rows, and ask an agent for SQL. |
 | [Agent Resume](agent-resume-app/README.md) | Resume Claude Code, Codex, Antigravity, and OpenCode sessions after a restart. |
 | [Tab Namer](tab-namer-app/README.md) | Press `F2` to rename a tab or ask an agent to suggest a name from the session. |
 | [TokenHound](tokenhound-app/README.md) | Check provider quotas and reset times. Requires Windows and [TokenHound](https://github.com/dougcunha/TokenHound) 0.1.16 or later. |

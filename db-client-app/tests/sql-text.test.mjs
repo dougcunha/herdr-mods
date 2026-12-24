@@ -30,6 +30,7 @@ test("statementAt finds the statement of the cursor", () => {
   assert.equal(statementAt("  ", 1, PG), null);
 });
 test("dangers finds writes without WHERE and drops", () => {
+  assert.equal(dangers("DELETE FROM a; SELECT 1", PG)[0].text, "DELETE FROM a");
   assert.deepEqual(kinds("delete from a"), ["delete-all"]);
   assert.deepEqual(kinds("delete from a where id=1; update a set b=1"), ["update-all"]);
   assert.deepEqual(kinds("update a set b=(select 1 where 1=1)"), ["update-all"]);

@@ -53,5 +53,7 @@ test("SQL Server", { skip: !address || !packages, timeout: 60_000 }, async (t) =
     await admin.close();
   }
 });
+test("tedious reaches the server, and a login that fails says so", { skip: !address || !packages, timeout: 20_000 }, () =>
+  assert.rejects(driver.connect({ address, login: "sql", user: "no_such_user_herdr", password: "x", timeout: 5 }, { load: (n) => { if (n === "msnodesqlv8") throw Object.assign(new Error("no"), { code: "NO_PACKAGE" }); return load(n); } }), (e) => e.code === "LOGIN" && /no_such_user_herdr/.test(e.message)));
 test("a login that fails says so", { skip: !address || !packages, timeout: 20_000 }, () =>
   assert.rejects(driver.connect({ address, login: "sql", user: "no_such_user_herdr", password: "x;y}z", timeout: 5 }, { load }), (e) => e.code === "LOGIN"));

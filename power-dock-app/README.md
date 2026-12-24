@@ -1,6 +1,6 @@
 # PowerDock
 
-Keep the terminal on one display and put your panels on another: Files, Specs, Git, CI, Cleanup Dash, Pull requests, Issues, Quota, Skills, Automations, Daily, Insights and Visual Review. PowerDock follows the active terminal of the main window. All panels work with local Windows folders and with projects on another machine over SSH. For WSL or an unknown folder, Files, Specs and Git pause and show a notice.
+Keep the terminal on one display and put your panels on another: Files, Specs, Git, CI, Cleanup Dash, Pull requests, Issues, Quota, Skills, Automations, Daily, Insights, Visual Review and Database. PowerDock follows the active terminal of the main window. All panels work with local Windows folders and with projects on another machine over SSH. For WSL or an unknown folder, Files, Specs and Git pause and show a notice.
 
 ![Files and Git in PowerDock](preview.png)
 

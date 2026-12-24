@@ -110,6 +110,19 @@ for (const [driver, e] of Object.entries(ENGINES)) test(`API: ${driver}`, { skip
       fs.writeFileSync(file, "\uFEFFSELECT 1 AS a;\nSELECT 2 AS b;");
       assert.equal((await run("", { file })).sets.length, 2);
     });
+    if (driver === "postgres" && process.env.DB_CLIENT_PG_TOOLS) await t.test("backup and restore with pg_dump", async () => {
+      await api["conn.save"]({ connection: { ...c, values: { ...c.values, tools: process.env.DB_CLIENT_PG_TOOLS } }, password: e.password });
+      const file = path.join(dir, "b.dump"), count = (db) => api["data.count"]({ ...at, database: db, columns: cols });
+      await task(api["backup.start"]({ connection, database, file }));
+      assert.throws(() => api["backup.start"]({ connection, database, file }), code("EXISTS"));
+      await task(api["backup.restore"]({ connection, database: `${database}_r`, file, create: true }));
+      assert.equal((await count(`${database}_r`)).count, 3);
+      await api["data.apply"]({ ...at, columns: cols, changes: [{ kind: "delete", key: { id: 1 } }] });
+      assert.throws(() => api["backup.restore"]({ connection, database, file }), code("CONFIRM"));
+      await task(api["backup.restore"]({ connection, database, file, confirm: true }));
+      assert.equal((await count(database)).count, 3);
+      await api["db.drop"]({ connection, name: `${database}_r`, force: true, confirm: true });
+    });
     if (driver === "sqlite") await t.test("backup", async () => { await task(api["backup.start"]({ connection, database, file: path.join(dir, "b.db") })); assert.ok(fs.statSync(path.join(dir, "b.db")).size > 0); });
     await t.test("rename and drop", async () => {
       const to = driver === "sqlite" ? "y.db" : `${name}_b`;

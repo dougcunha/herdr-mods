@@ -129,7 +129,11 @@ const PART = new Set(["ON", "FOR", "AFTER", "BEFORE", "OF", "OR", "THEN", "DO", 
 /** The dangerous statements: [{ kind, text }]. kind: "drop", "truncate", "delete-all", "update-all", "drop-database". */
 export function dangers(sql, dialect = {}) {
   const toks = tokens(sql, dialect).filter((t) => t.type !== "comment"), out = [];
-  const add = (kind, t, k) => out.push({ kind, text: sql.slice(t.start, toks[Math.min(toks.length - 1, k + 5)].end).replace(/\s+/g, " ").slice(0, 90) });
+  const add = (kind, t, k) => {
+    let last = k;
+    while (last < k + 5 && toks[last + 1] && toks[last + 1].text !== ";") last++;
+    out.push({ kind, text: sql.slice(t.start, toks[last].end).replace(/\s+/g, " ").slice(0, 90) });
+  };
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k], w = up(t), before = toks[k - 1], prev = up(before) || before?.text;
     if (prev === "." || prev === "AS") continue;

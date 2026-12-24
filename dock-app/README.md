@@ -100,6 +100,7 @@ The **Agents** list of the sidebar is the [Agent Cards](../agent-cards-app) mod 
 | `mod` | The folder in `mods/` to show. It must exist. |
 | `props` | Optional. Given to the mod as its `props()`. |
 | `opens` | `"panel"` (default): a block in the side panel. `"tab"`: a tab per space with the mod as its only pane. `"command"`: a button that runs a Herdr command (no `mod`). |
+| `place` | Only with `opens: "tab"`. `"mod"`: the button runs `mod.open`, and the mod chooses its place (Database: a modal, a window or a tab). |
 | `name` | For `"tab"`: the tab name. |
 | `run`, `args` | For `"command"`: the command and its arguments, for example `"run": "layout.switch", "args": { "name": "kanban" }`. |
 | `group` | Optional. The entries with the same group share one button. `"git"` places the `repos` and `prs` panel entries in the **Git** panel. A group of 1 command entry is a plain button. |

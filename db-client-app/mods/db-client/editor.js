@@ -148,19 +148,19 @@ export const editorMethods = {
   renderSql(t, x) {
     const c = connection(x.connection), run = S.runs.get(x.id), busy = run?.state === "running", state = this.editors.get(x.id), h = this.paneH ?? 600;
     if (!c) return empty(t, "server", "The connection of this tab does not exist any more", "Copy the SQL to an other editor.");
-    const color = envColor(t, c.environment), many = driverOf(x.connection)?.features?.databases !== false;
+    const wide = (this.width ?? 1000) - S.treeWidth > 860, color = envColor(t, c.environment), many = driverOf(x.connection)?.features?.databases !== false;
     const bar = h_flex().w_full().h(38).flex_none().px(8).gap(6).items_center().border_b(1).border_color(t.border)
       .child(busy ? button(t, "run-stop", "Cancel", (cx) => this.cancelRun(x, cx), { symbol: "stop", small: true, danger: true, tooltip: "Cancel the query (Esc)" })
         : button(t, "run", "Run", (cx) => this.runSql(x, "here", cx), { symbol: "play", small: true, primary: true, tooltip: "Run the selection or the statement at the cursor (Ctrl+Enter)" }))
       .child(button(t, "run-all", "Run all", (cx) => this.runSql(x, "all", cx), { small: true, disabled: busy, tooltip: "Run the whole text (Ctrl+Shift+Enter)" }))
-      .child(h_flex().id("sql-db").h(24).max_w(300).px(8).gap(6).items_center().rounded(7).border_1().border_color(t.border).bg(t.raised).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Choose the connection and the database")
+      .child(h_flex().id("sql-db").h(24).min_w(0).flex_shrink_1().px(8).gap(6).items_center().rounded(7).border_1().border_color(t.border).bg(t.raised).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Choose the connection and the database")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((e, cx) => this.openMenu(e, this.databaseMenu(x), cx))
         .child(div().size(7).flex_none().rounded(4).bg(color)).child(div().min_w(0).truncate().child(`${c.name}${many && x.database ? ` · ${x.database}` : ""}`)).child(div().text_size(9).text_color(t.dim).child("▼")))
-      .when(c.environment === "production", (e) => e.child(pill(t, "Production", color))).when(c.readOnly, (e) => e.child(pill(t, "Read-only")))
+      .when(wide && c.environment === "production", (e) => e.child(pill(t, "Production", color))).when(wide && c.readOnly, (e) => e.child(pill(t, "Read-only")))
       .child(div().flex_1())
-      .when(Boolean(run?.tx), (e) => e.child(pill(t, "Open transaction", t.ansi3))
+      .when(Boolean(run?.tx), (e) => e.when(wide, (b) => b.child(pill(t, "Open transaction", t.ansi3)))
         .child(button(t, "tx-commit", "Commit", (cx) => this.endTx(x, true, cx), { small: true, symbol: "check", disabled: busy })).child(button(t, "tx-rollback", "Rollback", (cx) => this.endTx(x, false, cx), { small: true, symbol: "back", disabled: busy })))
-      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted).child("Auto commit").child(toggle(t, "sql-auto", x.autoCommit !== false, (cx) => {
+      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted).child(wide ? "Auto commit" : "Auto").child(toggle(t, "sql-auto", x.autoCommit !== false, (cx) => {
         if (x.autoCommit === false && run?.tx) return void notify({ title: "Commit or roll back the open transaction first", level: "warning", timeout: 3500 });
         x.autoCommit = x.autoCommit === false; this.persist(cx); cx.notify();
       })))

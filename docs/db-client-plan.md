@@ -1,6 +1,8 @@
 # Plan: the `db-client` mod
 
-Status: design from the grilling session of 2026-12-24 (3 rounds). Not started.
+Status: design from the grilling session of 2026-12-24 (3 rounds). All 5 phases
+built on 2026-12-24 (setup version 251), in 1 version. The section "Changes during
+the build" has the decisions that the person has not confirmed yet.
 
 ## Goal
 
@@ -90,6 +92,21 @@ Each phase ends with a usable version, 1 local commit and a new setup version.
   Windows authentication. `msnodesqlv8` is a native module.
 - `mods-hub` has no field type for a list of plugins (`fields.js`).
 - `pg_dump` and `psql` are not in the PATH of the main computer.
+
+## Changes during the build
+
+- **1 setup version, not 5.** The person asked for the whole work with no stops.
+- **SQL Server driver.** `msnodesqlv8` is first for both logins, because it keeps
+  decimals exact. `tedious` is only for a computer with no ODBC driver.
+- **SQLite sessions are processes.** Node cannot stop a running SQLite query, so a
+  cancel ends the process, and an open transaction rolls back.
+- **Keys.** The editor keeps `Tab` and writes a new line at `Ctrl+Enter`; the mod
+  detects both. Herdr uses `Alt+↑↓`, so `Ctrl+J` and `Ctrl+K` change the suggestion.
+- **Herdr closes:** the rollback comes about 1 minute later. The PowerDock window can
+  start the helper, and its end must not stop the main window.
+- **PowerDock:** Database is a guest panel. The bars got `"place": "mod"`.
+- **Key** `Alt+B`, and a row limit of 10,000 for a query (a setting).
+- **Restore over a database** in PostgreSQL uses `--clean`. It is not 1 transaction.
 
 ## Risks to test first
 

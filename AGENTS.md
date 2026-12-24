@@ -83,6 +83,11 @@ credit here, not in a menu of the mod.
   items).
 - When a mod reads `props.lang`, read `shared("herdr-mods.lang")` first.
 
+A setting of the type `plugin-list` shows the plugins of a mod that has a local Node
+helper (`db-client`). `helper-client.js` of `mods-hub` is a copy of the file of
+`db-client`: change the file in `db-client` first, then copy it
+(`db-client-app/tests/client-copy.test.mjs` compares them).
+
 ### On and off
 
 The **Mods** tab of `mods-hub` turns a kit mod off with the shared key
