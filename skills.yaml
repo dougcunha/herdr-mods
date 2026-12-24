@@ -2,3 +2,5 @@ catalog: dougcunha/agent-skills
 
 bundles:
   - core
+  - sdd
+  - ts
