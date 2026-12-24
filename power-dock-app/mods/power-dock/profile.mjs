@@ -9,7 +9,7 @@ const modules = ["power-dock", "files-md", "files-md-menu", "image-viewer", "spe
 // Data folders of guest panels: both windows read and write the same files. Herdr writes through a junction with
 // writeTextFile, but not with fs: Visual Review writes its cache with fs, so it keeps a cache for each window.
 const dataFolders = { issues: "issues-app", prs: "issues-app", "daily-log": "daily-log",
-  insights: "insights" };
+  insights: "insights", "db-client": "db-client" };
 const conflict = { ok: false, code: "CONFLICTING_TARGET" };
 
 export function bootstrapCompanionProfile(options) {

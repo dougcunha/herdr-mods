@@ -10,6 +10,9 @@
 //   text        placeholder?
 //   folder-list (an array of folders with forward slashes)
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field
+//   plugin-list the plugins of a mod that has a local Node helper: a switch, Update and Remove for each one, and Add.
+//               helper: { data, server } (see helper-client.js). The helper answers plugins.list, plugins.inspect,
+//               plugins.install, plugins.discard, plugins.enable and plugins.remove. It has no shared() key.
 //   key         action: the keys.json action ("mod.open:mods-hub")
 //   action      command, args?, button: the text of the button
 //               overlay?: openOverlay options ({ mod, width, height, props }). The button then opens that
@@ -17,7 +20,7 @@
 
 import { shared, setShared } from "herdr";
 
-export const TYPES = ["bool", "enum", "number", "text", "folder-list", "folder-map", "key", "action"];
+export const TYPES = ["bool", "enum", "number", "text", "folder-list", "folder-map", "key", "action", "plugin-list"];
 
 /** The valid fields of a `settings` list. Unknown types and fields without a key are left out. */
 export function cleanFields(list) {
@@ -25,6 +28,7 @@ export function cleanFields(list) {
   return list.filter((f) => f && typeof f === "object" && TYPES.includes(f.type) && typeof f.label === "string"
     && (f.type === "key" ? typeof f.action === "string"
       : f.type === "action" ? typeof f.command === "string"
+      : f.type === "plugin-list" ? typeof f.helper?.data === "string" && /^mods\/[\w-]+\/[\w/-]+\.mjs$/.test(f.helper.server ?? "")
       : typeof f.key === "string" && f.key));
 }
 

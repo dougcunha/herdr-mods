@@ -13,6 +13,7 @@ import { createPrimaryController } from "./primary-controller.js";
 // Entry: { id, label, icon, mod, props?, opens?: "panel" | "tab", name?, group? }
 //   opens "panel" (default): a block of the side panel, `mod` with `props`.
 //   opens "tab": a tab per space with `mod` as its only pane (focus it, or make it).
+//     With "place": "mod", the button runs mod.open, and the mod chooses its place (Database).
 //   opens "command": a button that runs a Herdr command: { run: "layout.switch", args: { name: "kanban" } }.
 //     A layout.switch first saves the shown layout in shared("layout.previous"), so the
 //     target layout can offer a button back (the Kanban layout does).
@@ -514,7 +515,7 @@ export default class Tabs extends View {
           entries.push({ id: raw.id, label: raw.label, icon: raw.icon, mod: raw.mod, props: raw.props, group: raw.group,
             section: typeof raw.section === "string" ? raw.section : undefined,
             run: command ? raw.run : undefined, args: command && raw.args && typeof raw.args === "object" ? raw.args : {},
-            opens: command ? "command" : raw.opens === "tab" ? "tab" : "panel", name: typeof raw.name === "string" ? raw.name : raw.label });
+            opens: command ? "command" : raw.opens === "tab" ? "tab" : "panel", place: raw.place === "mod" ? "mod" : undefined, name: typeof raw.name === "string" ? raw.name : raw.label });
         }
         this.entries = entries;
       } else this.entries = [];
@@ -599,7 +600,8 @@ export default class Tabs extends View {
       if (!gitTab && !tab && open.panel === id && liveDialogs().has(open.id)) return;
     }
     // Views (opens: "tab") always open in their tab, independent of the panel Side/Modal mode.
-    if (tab) return showTab(tab.mod, tab.name);
+    // An entry with "place": "mod" has a mod that chooses its own place (a modal, a window or a tab).
+    if (tab) return tab.place === "mod" ? run("mod.open", { name: tab.mod }) : showTab(tab.mod, tab.name);
     // A panel that shows in the side panel now (also one moved there from a dialog) closes, in every mode.
     if (!gitTab && node && !panel.hidden && body.active === id) return run("layout.hide", { id: "panel" });
     if (this.dialogNow()) return this.openDialog(id, node, null, gitTab);

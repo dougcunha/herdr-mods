@@ -1,0 +1,72 @@
+// The checks that every driver must pass. The packages come from $DB_CLIENT_PACKAGES (a folder with node_modules).
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { quoteName, quotePath } from "../mods/db-client/sql-text.js";
+
+export const packages = process.env.DB_CLIENT_PACKAGES;
+export const load = async (name) => createRequire(join(packages, "package.json"))(name);
+export const TEST_DB = `herdr_dbclient_test_${process.pid}`;
+export const first = (r) => r.sets[0].rows[0];
+
+/** Tables, a view, a trigger, keys, transactions, errors and the row limit, in the session `s`. */
+export async function checkDriver(t, driver, s, { ddl, schema }) {
+  const d = driver.dialect;
+  for (const sql of ddl) await s.run(sql);
+  await t.test("objects", async () => {
+    const list = await driver.objects(s);
+    assert.ok(list.some((o) => o.kind === "table" && o.name === "parent" && o.schema === schema));
+    assert.ok(list.some((o) => o.kind === "view" && o.name === "v_child"));
+  });
+  await t.test("columns of all tables", async () => {
+    const list = (await driver.columns(s)).filter((c) => c.table === "child");
+    assert.deepEqual(list.map((c) => c.name), ["id", "parent_id", "odd ]\"name"]);
+  });
+  await t.test("the structure of a table", async () => {
+    const i = await driver.table(s, { schema, name: "child" });
+    assert.deepEqual(i.columns.map((c) => c.pk), [true, false, false]);
+    assert.deepEqual(i.columns.map((c) => c.nullable), [false, true, true]);
+    assert.ok(i.indexes.some((x) => x.name === "ix_child" && !x.unique));
+    const f = i.keys.find((k) => k.kind === "foreign");
+    assert.equal(f.refTable, "parent");
+    assert.equal(i.triggers.length, 1);
+    await assert.rejects(driver.table(s, { schema, name: "missing" }), /missing/);
+  });
+  await t.test("the source of a view", async () => assert.match(await driver.source(s, (await driver.objects(s)).find((o) => o.name === "v_child")), /v_child[\s\S]*parent_id/i));
+  await t.test("names with quotes", async () => {
+    const r = await s.run(`SELECT ${quoteName('odd ]"name', d)} FROM ${quotePath([schema, "child"], d)} ORDER BY id`);
+    assert.deepEqual(r.sets[0].columns.map((c) => c.name), ['odd ]"name']);
+    assert.equal(first(r)[0], "it's");
+  });
+  await t.test("the row limit", async () => {
+    const r = await s.run(`SELECT id FROM ${quotePath([schema, "child"], d)} ORDER BY id`, { maxRows: 1, stopAtMax: true });
+    assert.equal(r.sets[0].rows.length, 1);
+    assert.equal(r.sets[0].truncated, true);
+    assert.equal((await s.run("SELECT 7")).sets[0].rows[0][0], 7);
+  });
+  await t.test("errors keep the session", async () => {
+    await assert.rejects(s.run("SELECT * FROM no_such_table"), (e) => e.code === "SQL" && /no_such_table/.test(e.message));
+    assert.equal(first(await s.run("SELECT 1"))[0], 1);
+  });
+  await t.test("transactions", async () => {
+    const count = async () => Number(first(await s.run(`SELECT count(*) FROM ${quotePath([schema, "parent"], d)}`))[0]);
+    const before = await count();
+    assert.equal(await s.transaction(), false);
+    await s.run(d.tx.begin);
+    const r = await s.run(`DELETE FROM ${quotePath([schema, "child"], d)}`);
+    assert.deepEqual(r.affected, [2]);
+    assert.equal(await s.transaction(), true);
+    await s.run(d.tx.rollback);
+    assert.equal(await s.transaction(), false);
+    assert.equal(await count(), before);
+  });
+}
+
+/** A query that takes seconds stops soon after cancel(). */
+export async function checkCancel(s, sql) {
+  const started = Date.now(), run = s.run(sql);
+  setTimeout(() => s.cancel(), 300);
+  await assert.rejects(run, (e) => e.code === "CANCELLED");
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(first(await s.run("SELECT 1"))[0], 1);
+}

@@ -1,0 +1,25 @@
+{
+  "app": "db-client-app",
+  "description": "A client for SQL Server, PostgreSQL and SQLite: a tree of the objects, SQL editors with suggestions and manual or auto commit, a grid that edits rows, and tools to create, rename, drop, back up, import and export. Driver plugins add other databases. Uses a local Node helper.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/db-client-app",
+  "credit": { "text": "The look of the tree follows DBX by t8y2 (Apache-2.0).", "url": "https://github.com/t8y2/dbx" },
+  "settings": [
+    { "id": "key", "type": "key", "action": "mod.open:db-client", "label": "Shortcut", "hint": "Opens Database. Saved in keys.json." },
+    {
+      "id": "place", "type": "enum", "key": "db-client.place", "default": "modal", "label": "Where Database opens",
+      "hint": "Window uses PowerDock when it is installed and on, else a floating window. The button at the top right of Database moves it to another place.",
+      "options": [{ "value": "modal", "label": "Modal" }, { "value": "window", "label": "Window" }, { "value": "tab", "label": "Tab" }]
+    },
+    {
+      "id": "agent", "type": "enum", "key": "db-client.agent", "default": null, "label": "Agent that writes SQL",
+      "hint": "Automatic uses Claude Code when it is installed, else Codex. The agent gets the names and types of the tables and columns, never rows or passwords.",
+      "options": [{ "value": null, "label": "Automatic" }, { "value": "claude", "label": "Claude Code" }, { "value": "codex", "label": "Codex" }]
+    },
+    { "id": "rows", "type": "number", "key": "db-client.maxRows", "default": 10000, "min": 1000, "max": 200000, "step": 1000, "label": "Row limit of a query", "hint": "A query reads this number of rows at most. The table view reads pages of 500 rows." },
+    {
+      "id": "drivers", "type": "plugin-list", "label": "Database drivers", "placeholder": "Folder or Git URL of a driver plugin",
+      "hint": "Turn a driver off to hide it, or add a driver plugin for another database.",
+      "helper": { "data": "db-client", "server": "mods/db-client/helper/server.mjs" }
+    }
+  ]
+}

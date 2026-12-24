@@ -16,6 +16,7 @@ export const GUEST_PANELS = {
   "daily-log": "daily-log",
   insights: "insights",
   "visual-review": "visual-review",
+  database: "db-client",
 };
 
 export const MOD_BY_PANEL_ID = {
@@ -41,7 +42,7 @@ export const hasDrafts = id => PANEL_CAPABILITIES[id]?.drafts === 1;
 // The shared keys that both windows keep in step for the guest panels. Runner state, jobs and one-shot
 // actions stay in the window that owns them: a copy of them could run the same work twice.
 const SYNC_PREFIXES = ["ci-dash.", "git-dash.", "issues.", "prs.", "tokenhound.", "skill-bundles.", "automations.",
-  "daily-log.", "insights.", "visual-review.", "powermods-core."];
+  "daily-log.", "insights.", "visual-review.", "db-client.", "powermods-core."];
 const SYNC_KEYS = new Set(["jira-sites", "space-links", "mod-badges", "mod-settings", "trusted-prompts",
   "trusted-issue-actions", "git-client.changed", "git-client.agents", "repo-launcher.agents", "repo-launcher.cache",
   "repo-launcher.settings", "herdr-mods.lang"]);

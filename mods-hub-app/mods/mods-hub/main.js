@@ -15,6 +15,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, InputState } from "gpui-base";
 import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, settings } from "herdr";
+import { loadPlugins } from "./plugins.js";
 import { tint } from "./ui.js";
 import { actionOf, chordOf, bindKey } from "./keys.js";
 import { readField, writeField, sameFolder, normFolder } from "./fields.js";
@@ -484,6 +485,7 @@ export default class ModsUpdate extends View {
     if (this.query) this.clearFilter(cx);
     setState({ section: id });
     this.prepareInputs();
+    this.sections().find((s) => s.id === id)?.fields.forEach((f, i) => { if (f.type === "plugin-list") loadPlugins(this, this.fieldId(id, f, i), f, cx); });
     cx.notify();
   }
 
@@ -517,7 +519,7 @@ export default class ModsUpdate extends View {
   prepareInputs() {
     for (const s of this.sections()) {
       s.fields.forEach((f, i) => {
-        if (f.type !== "text" && f.type !== "folder-map") return;
+        if (!["text", "folder-map", "plugin-list"].includes(f.type)) return;
         const id = this.fieldId(s.id, f, i);
         if (this.inputs.has(id)) return;
         // The field of a folder-map holds the name of the next row: "Add folder…" reads it.

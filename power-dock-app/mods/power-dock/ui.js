@@ -10,6 +10,7 @@ const panels = {
   issues: ["Issues", "issues/issue"], quota: ["Quota", "tokenhound/gauge"], skills: ["Skills", "skill-bundles/bundles"],
   automations: ["Automations", "automations/zap"], "daily-log": ["Daily", "daily-log/calendar"],
   insights: ["Insights", "insights/insights"], "visual-review": ["Visual Review", "visual-review/icons/graph"],
+  database: ["Database", "db-client/icons/database"],
 };
 const labels = Object.fromEntries(Object.entries(panels).map(([id, [label]]) => [id, label]));
 const panelIcon = id => "mods/" + (panels[id]?.[1] || "power-dock/dock") + ".svg";

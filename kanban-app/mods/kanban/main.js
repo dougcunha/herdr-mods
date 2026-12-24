@@ -824,7 +824,7 @@ export default class Kanban extends View {
           entries.push({ id: raw.id, label: raw.label, icon: raw.icon, mod: raw.mod, props: raw.props, group: raw.group,
             section: typeof raw.section === "string" ? raw.section : undefined,
             run: command ? raw.run : undefined, args: command && raw.args && typeof raw.args === "object" ? raw.args : {},
-            opens: command ? "command" : raw.opens === "tab" ? "tab" : "panel", name: typeof raw.name === "string" ? raw.name : raw.label });
+            opens: command ? "command" : raw.opens === "tab" ? "tab" : "panel", place: raw.place === "mod" ? "mod" : undefined, name: typeof raw.name === "string" ? raw.name : raw.label });
         }
         this.entries = entries;
       }
@@ -940,6 +940,8 @@ export default class Kanban extends View {
 
   /** A button of dock/panels.json that is not a side panel: a tab or a command. */
   runEntry(entry) {
+    // The mod chooses its own place (a modal, a window or a tab).
+    if (entry.place === "mod") return run("mod.open", { name: entry.mod });
     if (entry.opens === "tab") {
       showTab(entry.mod, entry.name);
       run("layout.select", { stack: "view", child: "tabs-view" }); // the tab shows in the Terminals view

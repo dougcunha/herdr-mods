@@ -5,6 +5,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { appHome, notify, openOverlay, playSound, run } from "herdr";
 import { boundKeys, prettyKeys } from "./keys.js";
+import { renderPlugins } from "./plugins.js";
 import { readField, writeField, sameFolder } from "./fields.js";
 import { emptyState, ico, kbd, keepFocus, searchBox, segmented, stepper, textButton, tint, toggle } from "./ui.js";
 
@@ -68,7 +69,7 @@ function grid(cards, columns) {
 /** 1 field: the label and the hint at the left, the control at the right (or below, for the wide ones). */
 function fieldCard(t, view, section, f, i) {
   const id = view.fieldId(section, f, i);
-  const wide = ["folder-list", "folder-map", "key", "text", "enum"].includes(f.type);
+  const wide = ["plugin-list", "folder-list", "folder-map", "key", "text", "enum"].includes(f.type);
   const control = fieldControl(t, view, id, f);
   return v_flex().w_full().flex_none().p(12).gap(9).rounded(10).bg(t.background).border_1().border_color(t.border)
     .child(h_flex().w_full().gap(12).items_center()
@@ -107,6 +108,7 @@ function fieldControl(t, view, id, f) {
         .border_color(t.input).cursor_text().on_mouse_down("left", keepFocus)
         .child(Input.new(input).h_full().flex_1().min_w(0).text_size(12));
     }
+    case "plugin-list": return renderPlugins(t, view, id, f);
     case "folder-list": {
       const list = readField(f);
       return v_flex().w_full().gap(4)

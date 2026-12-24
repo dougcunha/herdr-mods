@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Database",
+  "overlay": { "kind": "dialog", "width": 1240, "height": 780 },
+  "palette": [
+    { "title": "Database", "command": "mod.open", "args": { "name": "db-client" }, "group": "PowerMods", "words": "sql server postgres sqlite query table database" }
+  ]
+}
