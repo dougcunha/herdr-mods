@@ -23,7 +23,7 @@ import { worktrees, maybeWorktrees, globalAgentArgs, globalAgentArgsRaw } from "
 import { ACCOUNT_AGENTS, detectAccounts, displayAccountDir, pathKey, buildAgentLaunch } from "./agent-accounts.js";
 import { JiraChecklist } from "./jira-checklist.js";
 import { issueBranches, namingAgent, aiName } from "./branch-name.js";
-import { suggestBase, dropSuggestion, baseWarning } from "./hotfix-base.js";
+import { suggestBase, dropSuggestion, baseWarning, spaceWarning } from "./hotfix-base.js";
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -625,7 +625,10 @@ export class AgentDialog extends View {
     const pickable = this.kind === "issue" && this.target === "worktree";
     // A hotfix starts at production: that base is picked when the repository has one production branch.
     if (this.mode === "hotfix") suggestBase(this.picker, branch);
-    const hotfixWarning = this.mode === "hotfix" ? baseWarning(this.picker?.choice(branch)) : null;
+    const openSpace = this.target === "space" ? this.chosenSpace() : null;
+    const hotfixWarning = this.mode !== "hotfix" ? null
+      : this.target === "worktree" ? baseWarning(this.picker?.choice(branch))
+        : openSpace ? spaceWarning(openSpace.branch) : null;
     const preview = this.prompt.value().split("\n").slice(0, 5).join("\n");
     const path = this.main ? maybeWorktrees()?.preview({ repo: this.main, branch: branch || "…" }) ?? "(PowerMods Core is not running)" : "";
     const branchStatus = { exists: "exists: reuses it", remote: "on origin", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState]
@@ -676,14 +679,14 @@ export class AgentDialog extends View {
                   .child(ui.button("branch-ai", this.naming ? "Naming…" : "Name with AI", "link", !this.naming, (cx) => this.nameWithAi(cx)))))
               .when(Boolean(this.nameError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(this.nameError))), { alignTop: true }))
             .when(Boolean(this.picker), (e) => e.child(ui.field("Base", this.picker.render(t, branch, this.busy), { alignTop: true })))
-            .when(Boolean(hotfixWarning), (e) => e.child(h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
-              .child(icon("alert", t.ansi3, 13)).child(div().flex_1().min_w(0).child(hotfixWarning))))
             : (() => {
               const list = this.openSpaces(), chosen = this.chosenSpace();
               return ui.field("Space", v_flex().gap(4)
                 .child(h_flex().gap(6).flex_wrap().children(list.map((s) => ui.chip(`space-${s.id}`, `${s.name}${s.branch ? ` · ${s.branch}` : ""}${s.active ? " (shown)" : ""}`, s.id === this.targetSpace, (cx) => this.pickSpace(s.id, cx)))))
                 .child(ui.hint(chosen ? `New tab in ${chosen.name}${chosen.branch ? ` on ${chosen.branch}` : ""}` : "Pick an open space.")), { alignTop: true });
             })(),
+        hotfixWarning ? h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
+          .child(icon("alert", t.ansi3, 13)).child(div().flex_1().min_w(0).child(hotfixWarning)) : null,
         ]))
         .child(ui.section("Task", null, [
           v_flex().gap(6)

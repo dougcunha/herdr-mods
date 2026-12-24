@@ -1,8 +1,16 @@
 {
   "app": "dock-app",
-  "description": "A Files panel that previews Markdown rendered, code with syntax colors and images, with an icon for each file type and a fuzzy filter for all files. Right-click to make, rename, move, delete, or edit remote files in a terminal editor.",
+  "description": "A Files panel that previews Markdown rendered, code with syntax colors and images, with an icon for each file type and a fuzzy filter for all files. A dialog or a tab shows 2 panes: the tree, and the preview or the files of the folder. The arrows or h j k l move as in yazi. Right-click to make, rename, move, delete, or edit remote files in a terminal editor.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/dock-app",
   "settings": [
+    {
+      "id": "twoPanes",
+      "type": "bool",
+      "label": "Two panes in a wide space",
+      "hint": "In a dialog, a tab or PowerDock, show the tree at the left and the preview or the files of the folder at the right.",
+      "key": "files-md.twoPanes",
+      "default": true
+    },
     {
       "id": "remoteEditor",
       "type": "enum",

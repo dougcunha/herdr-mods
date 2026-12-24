@@ -35,3 +35,10 @@ export function baseWarning(choice) {
   if (choice.mode === "continue") return "This branch exists already: make sure that it started at the production branch.";
   return isProduction(choice.name) ? null : `${choice.remote ? `${choice.remote}/` : ""}${choice.name} is not a production branch: unfinished work in it can go to production.`;
 }
+
+// The same for "Open space": the agent starts on the branch that the space has now.
+export function spaceWarning(branch) {
+  if (isProduction(branch)) return null;
+  const now = branch ? `The space is on ${branch}, not a production branch` : "The branch of the space is unknown";
+  return `${now}: unfinished work in it can go to production.`;
+}

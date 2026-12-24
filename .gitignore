@@ -10,3 +10,19 @@ Thumbs.db
 # Local agent skills and settings of this machine.
 .agents/
 .claude/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# >>> context-brake (managed by `context-brake init`; do not edit) >>>
+/.claude/hooks/context-brake.mjs
+/.claude/settings.local.json
+/.context-brake/.gitignore
+/.context-brake/claude-mod/.claude-plugin/marketplace.json
+/.context-brake/claude-mod/context-brake-restart/.claude-plugin/plugin.json
+/.context-brake/claude-mod/context-brake-restart/hooks/hooks.json
+/.context-brake/claude-mod/context-brake-restart/hooks/register.mjs
+/.context-brake/manifest.json
+/.context-brake/runtime/claude-mod-install.json
+/context-brake.config.json
+# <<< context-brake <<<

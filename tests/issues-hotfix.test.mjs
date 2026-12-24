@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isProduction, productionBase, suggestBase, dropSuggestion, baseWarning } from "../issues-app/mods/issues/hotfix-base.js";
+import { isProduction, productionBase, suggestBase, dropSuggestion, baseWarning, spaceWarning } from "../issues-app/mods/issues/hotfix-base.js";
 
 const at = (remote, name, more = {}) => ({ remote, name, ref: remote ? `refs/remotes/${remote}/${name}` : `refs/heads/${name}`, ...more });
 const master = at("origin", "master"), production = at("origin", "production"), scripts = at("origin", "production-scripts");
@@ -49,3 +49,10 @@ test("the warning names a base that is not production", () => {
   assert.match(baseWarning({ ...master, mode: "new" }), /^origin\/master is not/);
   assert.match(baseWarning({ ...production, mode: "continue" }), /exists already/);
 });
+
+test("an open space warns unless it is on a production branch", () => {
+  assert.equal(spaceWarning("production-scripts"), null);
+  assert.match(spaceWarning("master"), /on master/);
+  assert.match(spaceWarning(null), /unknown/);
+});
+
