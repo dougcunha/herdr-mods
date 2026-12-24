@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 248 -->
+<!-- herdr-mods-setup-version: 249 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`
@@ -99,7 +99,7 @@ An item that I do not choose is skipped (rule 12). Keep my answer for "Record th
 
 For each item, read the `README.md` and the `RECIPE.md` of its folder before you copy anything. A mod copies as a whole folder (`<app>/mods/<name>/` to `~/.config/herdr-app/mods/<name>/`), a layout as a file (`<app>/layouts/<name>.json` and its `.svg`, if any, to `~/.config/herdr-app/layouts/`).
 
-1. `dock-app`: the `main-dock` layout and the mods `tabs-dock`, `files-md` and `files-md-menu`. Install `agent-cards` (item 13) before `tabs-dock` and the layout: the layout's `agents` block shows it, and the tab bar switches that block to `agent-cards` unless the setting **Agent cards** of PowerMods is off (`shared("agent-cards.enabled")` is `false`). Do not set that key yourself. The `files-md` mod shows Markdown rendered and code with syntax colors in its own panel, with an icon for each file type, and opens images in `image-viewer`, so install that one as well. Its Changes panel is the `git-client` mod (item 5). Its right-click menu runs `powershell`, `explorer`, `open` or `xdg-open` on the file you choose, and shows "Open in Markdown Reader" when `markdown-reader` is installed.
+1. `dock-app`: the `main-dock` layout and the mods `tabs-dock`, `files-md` and `files-md-menu`. Install `agent-cards` (item 13) before `tabs-dock` and the layout: the layout's `agents` block shows it, and the tab bar switches that block to `agent-cards` unless the setting **Agent cards** of PowerMods is off (`shared("agent-cards.enabled")` is `false`). Do not set that key yourself. The `files-md` mod shows Markdown rendered and code with syntax colors in its own panel, with an icon for each file type. In a wide space (a dialog, a tab, PowerDock) it shows 2 panes: the tree, and the preview or the files of the folder. It opens images in `image-viewer`, so install that one as well. Its Changes panel is the `git-client` mod (item 5). It lists folders with `cmd`, `powershell` or `sh`. Its right-click menu runs `powershell`, `explorer`, `open` or `xdg-open` on the file you choose, and shows "Open in Markdown Reader" when `markdown-reader` is installed.
 2. `ci-dash-app`: the `ci-dash` mod.
 3. `git-dash-app`: the `git-dash` mod. It keeps a list of base folders in `shared("git-dash.roots")`. On its first start it fills the list from the folder that I chose before, else from the `root` prop of its `panels.json` entry. Do not edit `shared.json` for it. Its **Worktrees** tab reads the repository list of `repo-launcher` (`shared("repo-launcher.cache")`), merges a worktree branch into the default branch only after I confirm it, and runs `gh pr view` or `gh pr create --web` for a pull request.
 4. `image-viewer-app`: the `image-viewer` mod.

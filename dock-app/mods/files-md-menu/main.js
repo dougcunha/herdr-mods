@@ -35,6 +35,12 @@ export default class FilesMenu extends View {
     this.handle.focus();
   }
 
+  // Opened with the keyboard (props.back): the command gives the keyboard back to the panel.
+  async close() {
+    const back = props()?.back;
+    if (back) run(back);
+  }
+
   choose(i, cx) {
     const items = props()?.items ?? [], it = items[i];
     if (!it) return;
