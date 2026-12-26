@@ -13,7 +13,8 @@ import { checking, closeOverlay, knownAgents, machines, nextCommand, notify, pic
 import { BasePicker } from "./base-picker.js";
 import { detectAccounts } from "./accounts.js";
 import { SOURCES, engine, make, openFile, readInfo, sourceOf } from "./source.js";
-import { MODELS, homeOf, spacesOf, startSession } from "./launch.js";
+import { MODELS, startSession } from "./launch.js";
+import { homeOf, spacesOf } from "./places.js";
 import { MOD, jevSettings, slash, writerSettings } from "./settings.js";
 import { ago, baseName, button, chip, count, field, iconButton, input, notice, section } from "./ui.js";
 import { DEMO } from "./demo.js";

@@ -21,6 +21,17 @@ export function renderCall(call, result) {
   return `**Tool: ${call.tool}**${input}${output}\n`;
 }
 
+// The inputs that say the most about a call come first in its line.
+const FIRST = ["file_path", "path", "Path", "command", "cmd", "pattern", "description"];
+
+/** A call that did not stay, as 1 line: what ran, and whether it failed. */
+export function renderLine(call, isError) {
+  const rank = (k) => (FIRST.includes(k) ? FIRST.indexOf(k) : FIRST.length);
+  const input = Object.entries(call.input ?? {}).sort(([a], [b]) => rank(a) - rank(b))
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" ").replace(/\s+/g, " ").replace(/`/g, "'");
+  return `- ${call.tool}${isError ? " (error)" : ""}: \`${input.length > 160 ? `${input.slice(0, 159)}…` : input}\`\n`;
+}
+
 /** The conversation as markdown. A result stands under its call, not in a message of its own. */
 export function renderConversation(messages) {
   const results = new Map(messages.flatMap((m) => (m.toolResults ?? []).map((r) => [r.tool_use_id, r])));
@@ -31,7 +42,7 @@ export function renderConversation(messages) {
     // Steps of one reply without a text between them share a heading.
     if (m.text) parts.push(renderText(m));
     else if (last !== m.role) parts.push(`${heading(m.role)}\n`);
-    for (const t of m.toolUses) parts.push(renderCall(t, results.get(t.tool_use_id)));
+    for (const t of m.toolUses) parts.push(t.line ? renderLine(t, t.isError) : renderCall(t, results.get(t.tool_use_id)));
     last = m.role;
   }
   return parts.join("\n");
@@ -55,8 +66,8 @@ function facts(meta) {
 export function jevDocument(meta, messages) {
   return `# Handoff from an earlier session
 
-This is the history of the earlier session. The texts are the original texts. Tool calls and results
-that no longer matter are left out, and some results are cut.
+This is the history of the earlier session. The texts are the original texts. A tool call that no
+longer matters is 1 line without its result, and some results are cut.
 
 ${facts(meta)}
 

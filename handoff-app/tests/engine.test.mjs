@@ -146,13 +146,13 @@ function talk(n, size) {
 const fake = (scoreOf) => async (_state, questions) => Object.fromEntries(Object.keys(questions).map((k) => { const [, kind, n] = k.match(/^(call|result)_t(\d+)$/); return [k, { noul: scoreOf(kind, Number(n)) }]; }));
 const resultOf = (messages, id) => messages.flatMap((m) => m.toolResults ?? []).find((r) => r.tool_use_id === id)?.text;
 
-test("Jev: a low score drops the call, a call score keeps a cut result, a result score keeps all", async () => {
+test("Jev: a low score leaves 1 line of the call, a call score keeps a cut result, a result score keeps all", async () => {
   const messages = talk(5, 2000);
   const r = await pruneWithJev(messages, fake((kind, n) => (n === 1 ? 0 : n === 2 ? (kind === "call" ? 0.9 : 0.1) : 0.9)), { preserveRecent: 1 });
   assert.equal(resultOf(r.messages, "u1"), undefined);
   assert.match(resultOf(r.messages, "u2"), /characters cut/);
   assert.equal(resultOf(r.messages, "u3").length, resultOf(messages, "u3").length);
-  assert.deepEqual([r.stats.dropped, r.stats.keptCut, r.stats.keptFull], [1, 1, 3]);
+  assert.deepEqual([r.stats.lines, r.stats.keptCut, r.stats.keptFull, r.stats.dropped], [1, 1, 3, 0]);
   assert.equal(r.messages.filter((m) => m.role === "assistant" && m.text).length, 6, "every text stays");
 });
 
@@ -166,8 +166,18 @@ test("Jev: the size limit keeps the best scores", async () => {
 test("Jev: when the text alone is over the limit, all the text stays and the stats say so", async () => {
   const r = await pruneWithJev(talk(5, 2000), fake(() => 1), { maxTokens: 10 });
   assert.equal(r.stats.overLimit, true);
-  assert.equal(r.stats.keptFull + r.stats.keptCut, 0);
+  assert.equal(r.stats.dropped, 5);
   assert.equal(r.messages.filter((m) => m.text).length, 7);
+});
+
+test("Jev: when all the scores are low, the document still says which files changed", async () => {
+  const messages = talk(3, 2000);
+  messages[1].toolUses[0] = { tool_use_id: "u1", tool: "Edit", input: { new_string: "x".repeat(5000), file_path: "D:/repo/a.js" } };
+  messages[2].toolResults[0].isError = true;
+  const r = await pruneWithJev(messages, fake(() => 0.02), { preserveRecent: 1 });
+  const text = renderConversation(r.messages);
+  assert.match(text, /- Edit \(error\): `file_path=D:\/repo\/a\.js new_string=x+…`/);
+  assert.ok(text.length < 1000, "no result and no long input");
 });
 
 test("Jev: no call to judge means no request", async () => {

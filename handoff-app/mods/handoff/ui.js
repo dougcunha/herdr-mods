@@ -2,8 +2,9 @@
 
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import { MOD } from "./settings.js";
 
-const icon = (name) => `mods/handoff/${name}.svg`;
+const icon = (name) => `mods/${MOD}/${name}.svg`;
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
 const press = (e, onClick) => e.cursor_pointer()
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

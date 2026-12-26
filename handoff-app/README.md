@@ -24,7 +24,7 @@ earlier session does not change and stays open.
 
 | Choice | What it is |
 |---|---|
-| **New with Jev** | The history itself. All the texts stay as they are. Jev gives a score to each tool call, and the best ones stay, up to a size limit (40,000 tokens by default). |
+| **New with Jev** | The history itself. All the texts stay as they are. Jev gives a score to each tool call. The ones that still matter stay with their result, up to a size limit (40,000 tokens by default). The others stay as 1 line. |
 | **New with an agent** | A document with the goal, the state, the decisions, the open points and the next step. Claude Code or Codex writes it, without a terminal. |
 | **Saved** / **Made** | A document of this session that exists already. A warning tells you when the session changed after it. |
 

@@ -1,12 +1,13 @@
 // Reads one agent session from the store of its agent, on the machine where this file runs.
 // Node 22.5+ built-ins only (node:sqlite). It never writes to a store.
 //
-// readSession({ agent, id, home? }) returns { meta, messages }:
-//   meta     = { agent, id, title, cwd, branch, model, configDir, contextTokens, updatedAt }
+// readSession({ agent, id, home?, all? }) returns { meta, messages }:
+//   meta     = { agent, id, title, cwd, branch, model, configDir, contextTokens, createdAt, updatedAt, headless }
 //   messages = [{ role: "user" | "assistant", text, toolUses: [{ tool_use_id, tool, input }],
 //                toolResults?: [{ tool_use_id, text, isError }] }]
 // Text that the agent program put into the conversation (instructions, reminders, notifications)
 // is left out: only what the person typed and what the model wrote stays.
+// all: also the messages from before a compaction (for a search).
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -16,11 +17,11 @@ export const AGENTS = ["claude", "codex", "agy", "opencode"];
 
 const SAFE_ID = /^[A-Za-z0-9_-]{6,80}$/;
 
-export async function readSession({ agent, id, home = homedir() }) {
+export async function readSession({ agent, id, home = homedir(), all = false }) {
   if (!SAFE_ID.test(String(id ?? ""))) throw new Error("The session id is not valid.");
   const read = { claude: readClaude, codex: readCodex, agy: readAgy, opencode: readOpencode }[agent];
   if (!read) throw new Error(`Unknown agent: ${agent}`);
-  const session = await read(home, id);
+  const session = await read(home, id, all);
   session.messages = tidy(session.messages);
   return session;
 }
@@ -96,7 +97,7 @@ export function claudeUserText(text) {
   return t;
 }
 
-function readClaude(home, id) {
+function readClaude(home, id, all) {
   let file = null, configDir = null;
   for (const dir of claudeConfigDirs(home)) {
     for (const project of list(join(dir, "projects"))) {
@@ -106,8 +107,10 @@ function readClaude(home, id) {
   }
   if (!file) throw missing("Claude Code", id);
   const rows = records(file);
-  const meta = { agent: "claude", id, title: "", cwd: "", branch: "", model: "", configDir, contextTokens: null, updatedAt: statSync(file).mtimeMs };
+  const meta = { agent: "claude", id, title: "", cwd: "", branch: "", model: "", configDir, contextTokens: null, createdAt: null, updatedAt: statSync(file).mtimeMs, headless: false };
   for (const r of rows) {
+    if (r.timestamp && !meta.createdAt) meta.createdAt = Date.parse(r.timestamp) || null;
+    if (String(r.entrypoint ?? "").startsWith("sdk")) meta.headless = true; // claude -p, or a program
     if (r.cwd && !meta.cwd) meta.cwd = r.cwd; // the first folder: Claude Code finds the session by it
     if (r.gitBranch) meta.branch = r.gitBranch;
     if (r.type === "ai-title" || r.type === "custom-title") meta.title = r.customTitle ?? r.aiTitle ?? r.title ?? meta.title;
@@ -118,7 +121,7 @@ function readClaude(home, id) {
     }
   }
   // After a compaction the agent itself sees only the summary and the newer messages.
-  const boundary = rows.findLastIndex((r) => r.type === "system" && r.subtype === "compact_boundary");
+  const boundary = all ? -1 : rows.findLastIndex((r) => r.type === "system" && r.subtype === "compact_boundary");
   const messages = [];
   const byId = new Map(); // one reply is written as several entries with the same message id
   for (const r of rows.slice(boundary + 1)) {
@@ -169,7 +172,7 @@ function codexTyped(part, kind) {
 }
 
 async function readCodex(home, id) {
-  const meta = { agent: "codex", id, title: "", cwd: "", branch: "", model: "", configDir: join(home, ".codex"), contextTokens: null, updatedAt: null };
+  const meta = { agent: "codex", id, title: "", cwd: "", branch: "", model: "", configDir: join(home, ".codex"), contextTokens: null, createdAt: null, updatedAt: null, headless: false };
   let file = null;
   const state = codexStateDb(home);
   if (state) {
@@ -191,7 +194,11 @@ async function readCodex(home, id) {
   const reply = () => { if (!turn) { turn = newMessage("assistant"); messages.push(turn); } return turn; };
   for (const r of records(file)) {
     const p = r.payload ?? {};
-    if (r.type === "session_meta" && !meta.cwd) meta.cwd = p.cwd ?? "";
+    if (r.type === "session_meta") {
+      meta.cwd ||= p.cwd ?? "";
+      meta.createdAt ??= Date.parse(p.timestamp ?? r.timestamp) || null;
+      meta.headless = p.originator === "codex_exec" || p.source === "exec" || typeof p.source === "object";
+    }
     if (r.type === "event_msg" && p.type === "token_count") meta.contextTokens = p.info?.last_token_usage?.total_tokens ?? meta.contextTokens;
     if (r.type !== "response_item") continue;
     if (p.type === "message" && p.role === "assistant") {
@@ -232,7 +239,7 @@ async function readAgy(home, id) {
   const logs = join(dir, "brain", id, ".system_generated", "logs");
   const file = ["transcript_full.jsonl", "transcript.jsonl"].map((n) => join(logs, n)).find((p) => existsSync(p));
   if (!file) throw missing("Antigravity", id);
-  const meta = { agent: "agy", id, title: "", cwd: "", branch: "", model: "", configDir: dir, contextTokens: null, updatedAt: statSync(file).mtimeMs };
+  const meta = { agent: "agy", id, title: "", cwd: "", branch: "", model: "", configDir: dir, contextTokens: null, createdAt: null, updatedAt: statSync(file).mtimeMs, headless: false };
   const summaries = join(dir, "conversation_summaries.db");
   if (existsSync(summaries)) {
     const db = await openDb(summaries);
@@ -244,6 +251,7 @@ async function readAgy(home, id) {
   const messages = [];
   const waiting = []; // agy gives no call id: the results come in the order of the calls
   for (const r of records(file)) {
+    if (r.created_at) meta.createdAt ??= Date.parse(r.created_at) || null;
     if (r.type === "USER_INPUT") {
       const text = String(r.content ?? "");
       waiting.length = 0;
@@ -270,14 +278,14 @@ async function readAgy(home, id) {
 
 export const opencodeDb = (home = homedir()) => join(home, ".local", "share", "opencode", "opencode.db");
 
-async function readOpencode(home, id) {
+async function readOpencode(home, id, all) {
   const file = opencodeDb(home);
   if (!existsSync(file)) throw missing("OpenCode", id);
   const db = await openDb(file);
   try {
     const s = db.prepare("select * from session_v2 where id = ?").get(id);
     if (!s) throw missing("OpenCode", id);
-    const meta = { agent: "opencode", id, title: s.title ?? "", cwd: s.directory ?? "", branch: "", model: parse(s.model, {})?.id ?? "", configDir: null, contextTokens: null, updatedAt: s.time_updated };
+    const meta = { agent: "opencode", id, title: s.title ?? "", cwd: s.directory ?? "", branch: "", model: parse(s.model, {})?.id ?? "", configDir: null, contextTokens: null, createdAt: s.time_created ?? null, updatedAt: s.time_updated, headless: Boolean(s.parent_id) };
     const rows = db.prepare("select id, type, data from session_message where session_id = ? order by seq").all(id).map((r) => ({ id: r.id, type: r.type, data: parse(r.data, {}) }));
     // Newer versions keep the content of a message in session_part.
     const parts = new Map();
@@ -288,7 +296,7 @@ async function readOpencode(home, id) {
       }
     }
     // After a compaction the agent sees its summary and the messages from keepID.
-    const last = rows.findLastIndex((r) => r.type === "compaction" && r.data.status === "completed" && r.data.summary);
+    const last = all ? -1 : rows.findLastIndex((r) => r.type === "compaction" && r.data.status === "completed" && r.data.summary);
     const messages = [];
     let from = 0;
     if (last >= 0) {

@@ -3,7 +3,7 @@
 // limit is ours: the best scores fill the document until it is full.
 
 import { collectToolCalls, estimateTokens, fitState } from "./state.mjs";
-import { renderCall, renderText } from "./document.mjs";
+import { renderCall, renderLine, renderText } from "./document.mjs";
 
 export const DEFAULTS = {
   keepThreshold: 0.5, // the lowest score that keeps a call or a result
@@ -84,9 +84,11 @@ export function cutResult(text, headChars) {
 
 /**
  * Chooses what stays, inside the size limit. The texts always stay. Then the calls enter with a cut
- * result, the best score first; then the results that Jev wants complete, the best score first.
+ * result, the best score first; then the results that Jev wants complete, the best score first. Every
+ * other call leaves 1 line, the newest first: Jev gives low scores to all the calls of a finished
+ * piece of work, and without the lines the document does not say which files changed.
  * calls: from collectToolCalls. scores: Map of call id -> { call, result } (a pinned call has 1 and 1).
- * Returns { actions: Map of tool_use_id -> "full" | "cut", tokens, textTokens }.
+ * Returns { actions: Map of tool_use_id -> "full" | "cut" | "line", tokens, textTokens }.
  */
 export function fitCalls(messages, calls, scores, options) {
   const o = { ...DEFAULTS, ...options };
@@ -113,15 +115,23 @@ export function fitCalls(messages, calls, scores, options) {
     tokens += it.full - it.cut;
     actions.set(it.call.tool_use_id, "full");
   }
+  for (const { call } of items.filter((x) => !actions.has(x.call.tool_use_id)).sort((a, b) => b.call.callIndex - a.call.callIndex)) {
+    const cost = estimateTokens(renderLine(call, call.isError)) + 3; // 3: the heading of its message
+    if (tokens + cost > o.maxTokens) break;
+    tokens += cost;
+    actions.set(call.tool_use_id, "line");
+  }
   return { actions, tokens, textTokens };
 }
 
 /** The messages with only the calls and results that stay. */
 export function applyActions(messages, actions, headChars) {
+  const failed = new Set(messages.flatMap((m) => (m.toolResults ?? []).filter((r) => r.isError).map((r) => r.tool_use_id)));
   const out = [];
   for (const m of messages) {
-    const toolUses = m.toolUses.filter((t) => actions.has(t.tool_use_id));
-    const toolResults = (m.toolResults ?? []).filter((r) => actions.has(r.tool_use_id))
+    const toolUses = m.toolUses.filter((t) => actions.has(t.tool_use_id))
+      .map((t) => (actions.get(t.tool_use_id) === "line" ? { ...t, line: true, isError: failed.has(t.tool_use_id) } : t));
+    const toolResults = (m.toolResults ?? []).filter((r) => actions.has(r.tool_use_id) && actions.get(r.tool_use_id) !== "line")
       .map((r) => (actions.get(r.tool_use_id) === "full" ? r : { ...r, text: cutResult(r.text, headChars) }));
     if (!m.text && !toolUses.length && !toolResults.length) continue;
     out.push({ role: m.role, text: m.text, toolUses, ...(toolResults.length ? { toolResults } : {}) });
@@ -145,10 +155,10 @@ export async function pruneWithJev(messages, ask, options = {}) {
     }));
   }
   const { actions, tokens, textTokens } = fitCalls(messages, calls, scores, o);
-  const full = [...actions.values()].filter((a) => a === "full").length;
+  const number = (action) => [...actions.values()].filter((a) => a === action).length;
   return {
     messages: applyActions(messages, actions, o.headChars),
-    stats: { calls: calls.length, keptFull: full, keptCut: actions.size - full, dropped: calls.length - actions.size, requests: batches.length, tokens, textTokens, maxTokens: o.maxTokens, overLimit: textTokens > o.maxTokens },
+    stats: { calls: calls.length, keptFull: number("full"), keptCut: number("cut"), lines: number("line"), dropped: calls.length - actions.size, requests: batches.length, tokens, textTokens, maxTokens: o.maxTokens, overLimit: textTokens > o.maxTokens },
   };
 }
 

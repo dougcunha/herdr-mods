@@ -1,8 +1,9 @@
 // Starts the new session: the first prompt, the flags of the agent and the place.
 
-import { exec, home, panes, run, spaces } from "herdr";
+import { run, spaces } from "herdr";
 import { buildAgentLaunch } from "./accounts.js";
 import { globalAgentArgs, worktrees } from "./core.js";
+import { homeOf, native, spacesOf } from "./places.js";
 import { sendFile } from "./source.js";
 import { slash } from "./settings.js";
 
@@ -21,35 +22,6 @@ export function firstPrompt(file, nextStep) {
   return `Read the complete file ${file}. It is a handoff: it holds the work of an earlier session that you continue now. `
     + (step ? `After you read it, do this: ${step}` : "After you read it, say in 1 line that you know the context, in the language of the handoff, and wait for my next message.");
 }
-
-/** The home folder of a machine (null: this computer), or an Error. */
-export async function homeOf(on) {
-  if (!on) return slash(home());
-  // Git Bash on Windows says /c/Users/x: cygpath turns it into C:/Users/x.
-  const r = await exec("sh", ["-c", 'h=$HOME; command -v cygpath >/dev/null 2>&1 && h=$(cygpath -m "$h"); printf %s "$h"'], { on }).catch(() => null);
-  const h = r?.code === 0 ? r.stdout.trim() : "";
-  if (!/^(\/|[A-Za-z]:\/)/.test(h)) throw new Error(`Cannot read the home folder of ${on}.`);
-  return h;
-}
-
-const key = (path) => (/^[A-Za-z]:/.test(slash(path)) ? slash(path).toLowerCase() : slash(path));
-
-/** The open spaces of a machine that work in a folder now, the best one first. */
-export function spacesOf(folder, machine, allSpaces = spaces(), allPanes = panes()) {
-  if (!folder) return [];
-  const want = key(folder);
-  const score = (s) => {
-    const tabs = new Set(s.tabs.map((t) => t.id));
-    const cwds = allPanes.filter((p) => p.terminal && p.cwd && tabs.has(p.tab)).map((p) => key(p.cwd));
-    if (cwds.includes(want)) return s.active ? 4 : 3;
-    if (cwds.some((c) => c.startsWith(`${want}/`))) return s.active ? 2 : 1;
-    return 0;
-  };
-  return allSpaces.filter((s) => (s.machine ?? null) === (machine ?? null)).map((s) => ({ s, n: score(s) })).filter((x) => x.n).sort((a, b) => b.n - a.n).map((x) => x.s);
-}
-
-/** The folder with the slashes of its machine. */
-const native = (folder) => (/^[A-Za-z]:/.test(folder) ? folder.replace(/\//g, "\\") : folder);
 
 /**
  * Starts an agent with a handoff.
