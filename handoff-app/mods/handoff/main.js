@@ -49,8 +49,7 @@ export default class Handoff extends View {
     cx.timer.after(40, () => this.handle.focus());
 
     if (checking()) return;
-    try { this.source = sourceOf(props()); } catch (e) { this.error = message(e); }
-    if (this.source) this.load(cx);
+    this.findSource(cx, 10);
 
     // For tests and the preview: `herdr-app do handoff.<command>` while the dialog is open.
     cx.spawn(async (cx) => {
@@ -75,6 +74,19 @@ export default class Handoff extends View {
   }
 
   // ---- data
+
+  /** Finds the session. Right after a start, Herdr does not know the terminals and their labels yet: it tries again. */
+  findSource(cx, tries) {
+    try {
+      this.source = sourceOf(props());
+      this.error = "";
+      this.load(cx);
+    } catch (e) {
+      this.error = message(e);
+      if (tries > 0) cx.timer.after(500, (cx) => this.findSource(cx, tries - 1));
+    }
+    cx.notify();
+  }
 
   load(cx) {
     const { machine } = this.source;

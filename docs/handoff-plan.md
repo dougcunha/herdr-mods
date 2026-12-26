@@ -92,4 +92,4 @@ Each phase ends with a commit (no push).
 
 - The quality of the Jev cut on a real session. This sends a conversation to
   the provider: ask the person first.
-- Node on `notebook` and `pop-os` (both were off on 2026-12-26).
+- Node on `notebook` (it was off on 2026-12-26; `pop-os` has Node 24 and `ubuntu` Node 26).

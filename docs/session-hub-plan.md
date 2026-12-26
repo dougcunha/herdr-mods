@@ -76,4 +76,4 @@ otherwise.
 
 ## Open points
 
-- Node on `notebook` and `pop-os` (both were off on 2026-12-26).
+- Node on `notebook` (it was off on 2026-12-26; `pop-os` has Node 24 and `ubuntu` Node 26).
