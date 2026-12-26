@@ -2,9 +2,14 @@
 
 import { rpc } from "./client.js";
 import { isCut, lineOf, moveColumn, pickedRows, shownColumns } from "./grid.js";
-import { S, PLACES, connection, driver, driverOf, hasRows, homeDatabase, objectName, place } from "./state.js";
+import { S, PLACES, connection, driver, driverOf, hasRows, homeDatabase, objectName, place, snapshotLabel, snapshotOf } from "./state.js";
+import { quotePath } from "./sql-text.js";
 import { objectId } from "./tree.js";
 
+const schemaOf = (name) => ({ kind: "schema", schema: name, name });
+const line = (items) => (items.length ? ["-", ...items] : []);
+/** The group of the tree -> the item of scripts.js that makes a new object for it. */
+const NEW_LABEL = { table: "Table…", view: "View…", "materialized view": "Materialized view…", procedure: "Procedure…", function: "Function…", sequence: "Sequence…", type: "Type…", synonym: "Synonym…", indexes: "Index…", keys: "Foreign key…", triggers: "Trigger…" };
 const PLACE_LABEL = { modal: "Modal", window: "Window", tab: "Tab" };
 
 export const menuMethods = {
@@ -13,6 +18,7 @@ export const menuMethods = {
     return [
       { label: "Find connections in the project…", symbol: "search", run: (cx) => this.openDetect(cx) },
       "-",
+      { label: "Search in the source code…", symbol: "search", key: "Ctrl+Shift+F", disabled: !target || !f.searchSource, run: (cx) => this.openCodeSearch(target, cx) },
       { label: "Run a .sql file…", symbol: "play", disabled: !target, run: (cx) => this.runFile(target, cx) },
       { label: "Backup…", symbol: "download", disabled: !target || !f.backup, run: (cx) => this.openBackup(target, cx) },
       { label: "Restore…", symbol: "upload", disabled: !db || !f.backup || f.databases === false, run: (cx) => this.openRestore(target, cx) },
@@ -23,6 +29,14 @@ export const menuMethods = {
   },
   placeMenu() { const now = this.place; return PLACES.map((p) => ({ label: `Open in: ${PLACE_LABEL[p]}`, symbol: { modal: "panel", window: "window", tab: "tab" }[p], on: p === now, run: (cx) => this.moveTo(p, cx) })).concat(["-", { label: `Always open in: ${PLACE_LABEL[now]}`, disabled: place() === now, run: (cx) => this.keepPlace(now, cx) }]); },
 
+  /** Create, restore and drop, for a database and each of its snapshots. */
+  snapshotMenu(at, c) {
+    const list = (S.data.get(at.connection) ?? []).filter((d) => d.snapshotOf === at.database), act = (d, what) => (cx) => this.openSnapshotAction({ connection: at.connection, database: d.name }, at.database, what, cx);
+    return [
+      { label: "Create a snapshot…", symbol: "camera", disabled: c.readOnly, run: (cx) => this.openSnapshot(at, cx) },
+      ...(list.length ? ["-", ...list.map((d) => ({ label: `Restore from ${snapshotLabel(d)}`, symbol: "upload", danger: true, disabled: c.readOnly || d.offline, run: act(d, "restore") })), "-", ...list.map((d) => ({ label: `Drop ${snapshotLabel(d)}`, symbol: "trash", danger: true, disabled: c.readOnly, run: act(d, "drop") }))] : []),
+    ];
+  },
   rowMenu(r) {
     const refresh = { label: "Refresh", symbol: "refresh", key: "F5", run: (cx) => this.refreshRow(r, cx) }, c = connection(r.connection), f = driver(c?.driver)?.features ?? {}, single = f.databases === false;
     if (r.kind === "connection") {
@@ -30,7 +44,7 @@ export const menuMethods = {
       return [
         ...(c.connected ? [{ label: "Close the connection", symbol: "plug", run: (cx) => this.disconnect([r.id], cx) }] : [{ label: "Open the connection", symbol: "plug", run: (cx) => { S.open.add(r.id); this.loadConnection(cx, r.id, true); } }]),
         { label: "New SQL editor", symbol: "sql", key: "Ctrl+T", run: (cx) => this.newSql(at, cx) }, refresh, "-",
-        ...(single ? [{ label: "Backup…", symbol: "download", run: (cx) => this.openBackup(at, cx) }, { label: "Rename the file…", symbol: "pencil", disabled: c.readOnly, run: (cx) => this.openRename({ connection: r.id, database: (S.data.get(r.id) ?? [])[0]?.name ?? String(c.values.file).split(/[\\/]/).at(-1) }, cx) }]
+        ...(single ? [...this.sub("New", "plus", this.scripts(at, { kind: "schema", schema: "", name: "" }, "new")), ...(f.searchSource ? [{ label: "Search in the source code…", symbol: "search", run: (cx) => this.openCodeSearch(at, cx) }] : []), { label: "Backup…", symbol: "download", run: (cx) => this.openBackup(at, cx) }, { label: "Rename the file…", symbol: "pencil", disabled: c.readOnly, run: (cx) => this.openRename({ connection: r.id, database: (S.data.get(r.id) ?? [])[0]?.name ?? String(c.values.file).split(/[\\/]/).at(-1) }, cx) }]
           : [{ label: "Create a database…", symbol: "database-plus", disabled: c.readOnly, run: (cx) => this.openCreate(r.id, cx) }]), "-",
         { label: "Edit the connection…", symbol: "pencil", run: (cx) => this.openConnection(c, cx) },
         { label: "Duplicate…", symbol: "copy", run: (cx) => this.openConnection({ ...c, id: null, name: `${c.name} copy` }, cx) },
@@ -39,9 +53,16 @@ export const menuMethods = {
       ];
     }
     if (r.kind === "database") {
-      const at = { connection: r.connection, database: r.database }, fixed = c.readOnly || r.system;
+      const at = { connection: r.connection, database: r.database }, fixed = c.readOnly || r.system, of = snapshotOf(r.connection, r.database);
+      if (of) return [
+        { label: "New SQL editor", symbol: "sql", disabled: r.offline, run: (cx) => this.newSql(at, cx) }, refresh, { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.database) }, "-",
+        { label: `Restore ${of} from it…`, symbol: "upload", danger: true, disabled: c.readOnly, run: (cx) => this.openSnapshotAction(at, of, "restore", cx) },
+        { label: "Drop the snapshot…", symbol: "trash", danger: true, disabled: c.readOnly, run: (cx) => this.openSnapshotAction(at, of, "drop", cx) },
+      ];
       return [
-        { label: "New SQL editor", symbol: "sql", disabled: r.offline, run: (cx) => this.newSql(at, cx) }, { label: "Write SQL with an agent…", symbol: "sparkles", disabled: r.offline || !S.agents.length, run: (cx) => { this.newSql(at, cx); this.openAgent(this.active(), cx); } }, refresh, "-",
+        { label: "New SQL editor", symbol: "sql", disabled: r.offline, run: (cx) => this.newSql(at, cx) }, { label: "Write SQL with an agent…", symbol: "sparkles", disabled: r.offline || !S.agents.length, run: (cx) => { this.newSql(at, cx); this.openAgent(this.active(), cx); } }, ...(r.offline ? [] : this.sub("New", "plus", this.scripts(at, { kind: "database", name: r.database, schemas: f.schemas }, "new"))), refresh,
+        ...(f.searchSource ? [{ label: "Search in the source code…", symbol: "search", disabled: r.offline, run: (cx) => this.openCodeSearch(at, cx) }] : []), "-",
+        ...(f.snapshots && !r.system && !r.offline ? this.sub("Snapshots", "camera", this.snapshotMenu(at, c)) : []),
         ...(f.backup ? [{ label: "Backup…", symbol: "download", disabled: r.offline, run: (cx) => this.openBackup(at, cx) }, { label: "Restore…", symbol: "upload", disabled: fixed, run: (cx) => this.openRestore(at, cx) }] : []),
         { label: "Send the structure to an agent…", symbol: "external", disabled: r.offline, run: (cx) => this.sendSchema(at, cx) }, "-",
         { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.database) },
@@ -49,19 +70,28 @@ export const menuMethods = {
         { label: "Drop the database…", symbol: "trash", danger: true, disabled: fixed, run: (cx) => this.openDrop(at, cx) },
       ];
     }
-    if (r.kind === "schema") return [{ label: "New SQL editor", symbol: "sql", run: (cx) => this.newSql({ connection: r.connection, database: r.database }, cx) }, refresh, "-", { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) }];
-    if (r.kind === "group") return r.connection ? [refresh] : [];
-    if (r.kind !== "object") return r.kind === "column" ? [{ label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) }, { label: "Insert in the editor", symbol: "sql", disabled: this.active()?.kind !== "sql", run: (cx) => this.insertText(r.label, cx) }] : [];
-    const o = r.object, data = hasRows(o), id = objectId(r.connection, r.database, o), pinned = S.favorites.some((x) => objectId(x.connection, x.database, x.object) === id);
+    if (r.kind === "schema") return [{ label: "New SQL editor", symbol: "sql", run: (cx) => this.newSql({ connection: r.connection, database: r.database }, cx) }, ...this.sub("New", "plus", this.scripts(r, schemaOf(r.label), "new")), refresh, "-", { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) },
+      ...this.scripts(r, schemaOf(r.label), "change"), ...line(this.scripts(r, schemaOf(r.label), "drop"))];
+    if (r.kind === "group" && r.snapshots) return [...this.snapshotMenu({ connection: r.connection, database: r.database }, c), "-", { ...refresh, run: (cx) => this.loadConnection(cx, r.connection, true) }];
+    if (r.kind === "group") return r.connection ? [...this.scripts(r, schemaOf(r.schema), "new").filter((x) => x.label === NEW_LABEL[r.of]).map((x) => ({ ...x, label: `New ${x.label.toLowerCase()}` })), refresh] : r.object ? this.scripts({ connection: r.at, database: r.base }, r.object, "new").filter((x) => x.label === NEW_LABEL[r.of]).map((x) => ({ ...x, label: `New ${x.label.toLowerCase()}` })) : [];
+    if (r.part) return [
+      { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) }, ...(r.kind === "column" ? [{ label: "Insert in the editor", symbol: "sql", disabled: this.active()?.kind !== "sql", run: (cx) => this.insertText(r.label, cx) }] : []),
+      ...this.scripts(r, r.object, "sql", r.part), ...line(this.scripts(r, r.object, "change", r.part)), ...line(this.scripts(r, r.object, "drop", r.part)),
+    ];
+    if (r.kind !== "object") return [];
+    const o = r.object, data = hasRows(o), id = objectId(r.connection, r.database, o), pinned = S.favorites.some((x) => objectId(x.connection, x.database, x.object) === id), of = r.favorite || r.found;
     return [
       ...(data ? [{ label: "Show the data", symbol: "table", key: "Enter", run: (cx) => this.openData(r, cx) }, { label: "SELECT in an editor", symbol: "sql", run: (cx) => this.newSelect(r, cx) }] : []),
-      { label: o.kind === "table" ? "Show the CREATE TABLE" : "Show the source", symbol: "eraser", run: (cx) => this.openSource(r, cx) },
-      ...(r.favorite ? [] : [refresh]), "-",
+      { label: o.kind === "table" ? "Show the CREATE TABLE" : "Show the source", symbol: "eraser", ...(data ? {} : { key: "Enter" }), run: (cx) => this.openSource(r, cx) },
+      ...this.scripts(r, o, "run"), ...this.sub("Generate SQL", "sql", this.scripts(r, o, "sql")), ...this.sub("New", "plus", this.scripts(r, o, "new")), ...this.sub("Change", "pencil", this.scripts(r, o, "change")),
+      ...(f.dependencies ? [{ label: "Dependencies…", symbol: "compare", run: (cx) => this.openDependencies(r, cx) }] : []),
+      ...(of ? [{ label: "Show in the tree", symbol: "list", run: (cx) => this.reveal(r, o, cx) }] : [refresh]), "-",
       { label: pinned ? "Remove from the favorites" : "Add to the favorites", symbol: pinned ? "star-fill" : "star", run: (cx) => this.pin(r, !pinned, cx) },
       { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(objectName(o)) },
+      { label: "Insert in the editor", symbol: "sql", disabled: this.active()?.kind !== "sql", run: (cx) => this.insertText(quotePath([o.schema, o.name], driverOf(r.connection)?.dialect), cx) },
       ...(data ? ["-", { label: "Export…", symbol: "download", run: (cx) => this.exportObject(r, cx) }] : []),
       ...(o.kind === "table" ? [{ label: "Import a CSV file…", symbol: "upload", disabled: c.readOnly, run: (cx) => this.openImport(r, cx) }] : []),
-      ...(c.readOnly ? [] : ["-", ...(o.kind === "table" ? [{ label: "Truncate…", symbol: "eraser", danger: true, run: (cx) => this.dropObject(r, "TRUNCATE TABLE", cx) }] : []), { label: `Drop the ${o.kind}…`, symbol: "trash", danger: true, run: (cx) => this.dropObject(r, "DROP", cx) }]),
+      ...line(this.scripts(r, o, "drop")),
     ];
   },
 

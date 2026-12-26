@@ -2,8 +2,9 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import { notify } from "herdr";
 import { rpc } from "./client.js";
-import { S, activeTab, connection, dbKey, driver, driverOf, hasRows, homeDatabase, objectName } from "./state.js";
+import { S, activeTab, connection, dbKey, driver, driverOf, hasRows, homeDatabase, objectName, snapshotLabel, snapshotOf } from "./state.js";
 import { CLEAR, ENV_LABEL, button, chip, envColor, ico, iconButton, plural, field, spinner, tint, zoom } from "./ui.js";
 
 const ROW = 25;
@@ -36,7 +37,7 @@ export function treeRows({ query, type, onlyConnected }) {
         const items = part.filter((o) => o.kind === kind);
         if (!items.length) continue;
         const gid = `g|${sid}|${kind}`, open = words.length > 0 || S.open.has(gid);
-        rows.push({ id: gid, depth: at, kind: "group", label, detail: items.length.toLocaleString("en-US"), symbol, open, connection: c.id, database });
+        rows.push({ id: gid, depth: at, kind: "group", label, detail: items.length.toLocaleString("en-US"), symbol, open, connection: c.id, database, schema: part[0].schema, of: kind });
         if (!open) continue;
         for (const o of items) {
           const oid = objectId(c.id, database, o), oOpen = hasRows(o) ? S.open.has(oid) : null;
@@ -45,13 +46,17 @@ export function treeRows({ query, type, onlyConnected }) {
           state(oid, at + 2);
           const info = S.data.get(oid);
           if (!info) continue;
-          for (const col of info.columns) rows.push({ id: `${oid}|c|${col.name}`, depth: at + 2, kind: "column", label: col.name, detail: `${col.type}${col.nullable ? "" : " · not null"}`, symbol: col.pk ? "key" : "column", pk: col.pk, open: null, connection: c.id, database, object: o });
+          for (const col of info.columns) rows.push({ id: `${oid}|c|${col.name}`, depth: at + 2, kind: "column", label: col.name, detail: `${col.type}${col.nullable ? "" : " · not null"}`, symbol: col.pk ? "key" : "column", pk: col.pk, open: null, connection: c.id, database, object: o, part: { what: "column", ...col } });
           for (const [what, title, sym] of [["indexes", "Indexes", "index"], ["keys", "Keys", "key"], ["triggers", "Triggers", "zap"]]) {
             if (!info[what].length) continue;
             const wid = `${oid}|${what}`, wOpen = S.open.has(wid);
-            rows.push({ id: wid, depth: at + 2, kind: "group", label: title, detail: String(info[what].length), symbol: sym, open: wOpen });
-            if (wOpen) for (const x of info[what]) rows.push({ id: `${wid}|${x.name}`, depth: at + 3, kind: "part", label: x.name, symbol: sym, open: null,
+            rows.push({ id: wid, depth: at + 2, kind: "group", label: title, detail: String(info[what].length), symbol: sym, open: wOpen, of: what, object: o, at: c.id, base: database });
+            if (wOpen) for (const x of info[what]) {
+              const trigger = what === "triggers" && list.find((y) => y.kind === "trigger" && y.schema === o.schema && y.name === x.name && y.detail === o.name);
+              if (trigger) rows.push({ id: `${wid}|${x.name}`, depth: at + 3, kind: "object", label: x.name, detail: "", symbol: sym, open: null, connection: c.id, database, object: trigger });
+              else rows.push({ connection: c.id, database, object: o, part: { ...x, what: { indexes: "index", keys: "key" }[what] ?? "trigger" }, id: `${wid}|${x.name}`, depth: at + 3, kind: "part", label: x.name, symbol: sym, open: null,
               detail: what === "indexes" ? `${x.columns.join(", ")}${x.unique ? " · unique" : ""}` : what === "keys" ? (x.refTable ? `${x.columns?.join(", ") ?? ""} → ${x.refTable}` : x.definition ?? x.kind) : "" });
+            }
           }
         }
       }
@@ -78,13 +83,26 @@ export function treeRows({ query, type, onlyConnected }) {
     rows.push({ id, depth: 0, kind: "connection", label: c.name, detail: driver(c.driver)?.name ?? `${c.driver} (off)`, symbol: "server", open, connection: id, env: c.environment, connected: c.connected, readOnly: c.readOnly });
     if (open) {
       state(id, 1);
-      if (driver(c.driver)?.features?.databases === false) { if (S.data.has(id)) inside(c, null, 1); } else for (const d of S.data.get(id) ?? []) {
-        const did = `d|${dbKey(id, d.name)}`, dOpen = S.open.has(did);
-        if (words.length && !S.data.has(did) && !hit(d.name)) continue;
-        const mark = rows.length;
-        rows.push({ id: did, depth: 1, kind: "database", label: d.name, detail: d.detail || (d.system ? "system" : ""), symbol: "database", open: d.offline ? null : dOpen, connection: id, database: d.name, system: d.system, offline: d.offline });
-        if (dOpen || (words.length && S.data.has(did))) inside(c, d.name, 2);
-        if (words.length && rows.length === mark + 1 && !hit(d.name)) rows.pop();
+      if (driver(c.driver)?.features?.databases === false) { if (S.data.has(id)) inside(c, null, 1); } else {
+        const all = S.data.get(id) ?? [], snapshots = new Map();
+        for (const d of all) if (d.snapshotOf && all.some((x) => x.name === d.snapshotOf)) snapshots.set(d.snapshotOf, [...(snapshots.get(d.snapshotOf) ?? []), d]);
+        const database = (d, depth) => {
+          const did = `d|${dbKey(id, d.name)}`, dOpen = S.open.has(did);
+          const own = snapshots.get(d.name) ?? [];
+          if (words.length && !S.data.has(did) && !hit(d.name) && !own.some((x) => hit(x.name))) return;
+          const mark = rows.length;
+          rows.push({ id: did, depth, kind: "database", label: depth > 1 ? snapshotLabel(d) : d.name, detail: d.detail || (d.system ? "system" : ""), symbol: d.snapshotOf ? "camera" : "database", open: d.offline ? null : dOpen, connection: id, database: d.name, system: d.system, offline: d.offline });
+          // The snapshots of a database are inside of it.
+          if (own.length && (dOpen || words.length)) {
+            const gid = `snapshots|${dbKey(id, d.name)}`, open = words.length > 0 || S.open.has(gid), from = rows.length;
+            rows.push({ id: gid, depth: depth + 1, kind: "group", label: "Snapshots", detail: String(own.length), symbol: "camera", open, connection: id, database: d.name, snapshots: true });
+            if (open) for (const x of own) database(x, depth + 2);
+            if (words.length && rows.length === from + 1) rows.pop();
+          }
+          if (dOpen || (words.length && S.data.has(did))) inside(c, d.name, depth + 1);
+          if (words.length && rows.length === mark + 1 && !hit(d.name)) rows.pop();
+        };
+        for (const d of all) if (!snapshots.get(d.snapshotOf)) database(d, 1);
       }
     }
     if (words.length && rows.length === at + 1 && !hit(c.name)) rows.pop();
@@ -134,6 +152,8 @@ export const treeMethods = {
       // The list of the objects has the schemas in use, so the tree works without this one.
       const schemas = await rpc(cx, "tree.schemas", { connection: id, database }).catch(() => []), names = new Set([...schemas, ...list.map((o) => o.schema)]);
       S.data.set(`schemas|${key}`, schemas);
+      // After a change, the open tables show their new columns.
+      for (const k of [...S.data.keys()].filter((x) => x.startsWith(`o|${key}|`))) { const o = S.open.has(k) && list.find((x) => objectId(id, database, x) === k); if (o) this.loadTable(cx, { connection: id, database, object: o }, true); else S.data.delete(k); }
       if (first && names.size === 1) S.open.add(`s|${key}|${[...names][0]}`);
       return list;
     }, force);
@@ -180,8 +200,25 @@ export const treeMethods = {
       for (const d of S.data.get(r.id) ?? []) if (S.open.has(`d|${dbKey(r.id, d.name)}`)) await this.loadObjects(cx, r.id, d.name, true);
     });
     // An object with no columns has nothing of its own to read: the list of the database has it.
-    if (r.connection && (["database", "schema", "group"].includes(r.kind) || (r.kind === "object" && !hasRows(r.object)))) { for (const k of [...S.data.keys()]) if (k.startsWith(`o|${dbKey(r.connection, r.database)}|`)) { S.data.delete(k); S.open.delete(k); } return this.loadObjects(cx, r.connection, r.database, true); }
+    if (r.connection && (["database", "schema", "group"].includes(r.kind) || (r.kind === "object" && !hasRows(r.object)))) return r.snapshots ? this.loadConnection(cx, r.connection, true) : this.loadObjects(cx, r.connection, r.database, true);
     if (r.kind === "object") return this.loadTable(cx, r, true);
+  },
+
+  /** Opens the tree at an object, and selects it. */
+  reveal({ connection: id, database }, o, cx) {
+    const key = dbKey(id, database), oid = objectId(id, database, o), of = snapshotOf(id, database), sid = `s|${key}|${o.schema}`;
+    this.search.set_value(""); this.query = ""; S.search = null; this.typeFilter = "all"; this.onlyConnected = false;
+    for (const k of [id, `d|${key}`, sid, `g|${sid}|${o.kind}`, ...(of ? [`d|${dbKey(id, of)}`, `snapshots|${dbKey(id, of)}`] : [])]) S.open.add(k);
+    this.act(cx, async (cx) => {
+      await this.loadConnection(cx, id);
+      if (of) this.loadObjects(cx, id, of);
+      await this.loadObjects(cx, id, database);
+      const rows = treeRows({ query: "", type: "all", onlyConnected: false }), at = rows.findIndex((r) => r.id === oid);
+      if (at < 0) return void notify({ title: `${objectName(o)} is not in the tree`, level: "warning", timeout: 3000 });
+      this.treeAt = rows[at];
+      this.treeTop = Math.max(0, at * ROW - (this.treeH ?? 300) / 2);
+      this.later((cx) => this.focusTree(cx));
+    });
   },
 
   /** The database that the toolbox acts on: of the selected row, else of the open tab, else of the only connection. */
@@ -225,7 +262,7 @@ export const treeMethods = {
 
     let rows, foot = null;
     if (S.search) {
-      rows = S.search.found.map((r) => ({ ...r, id: `q|${objectId(r.connection, r.database, r.object)}`, depth: 0, kind: "object", label: objectName(r.object), detail: [connection(r.connection)?.name, r.database].filter(Boolean).join(" · "), symbol: objectIcon(r.object.kind), open: null }));
+      rows = S.search.found.map((r) => ({ ...r, id: `q|${objectId(r.connection, r.database, r.object)}`, depth: 0, kind: "object", found: true, label: objectName(r.object), detail: [connection(r.connection)?.name, r.database].filter(Boolean).join(" · "), symbol: objectIcon(r.object.kind), open: null }));
       foot = h_flex().w_full().px(8).py(6).gap(8).items_center().text_size(11.5).text_color(t.muted).border_t(1).border_color(t.border).when(S.search.busy, (e) => e.child(spinner(t, 12)))
         .child(div().flex_1().min_w(0).child(`${plural(rows.length, "object")} in all databases${S.search.skipped.length ? `. Not read: ${S.search.skipped.slice(0, 3).join(", ")}` : ""}`))
         .child(button(t, "q-back", "Back", (cx) => { S.search = null; this.query = ""; this.search.set_value(""); cx.notify(); }, { small: true }));

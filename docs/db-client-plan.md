@@ -109,6 +109,9 @@ Each phase ends with a usable version, 1 local commit and a new setup version.
 - **Schemas (version 252).** The tree always has the schema level, also with 1 schema or an empty schema.
   The only schema of a database opens by itself. Triggers, sequences, types, synonyms and
   materialized views have their own groups.
+- **Menus write scripts (version 253).** Compared with SSMS, DBeaver and DataGrip. An action of the tree
+  opens an editor with the SQL, as the person asked. Drop and Truncate do that too: they do not run by themselves
+  any more. Snapshots use dialogs, because a restore must close sessions and leave the single user mode.
 - **Restore over a database** in PostgreSQL uses `--clean`. It is not 1 transaction.
 
 ## Risks to test first

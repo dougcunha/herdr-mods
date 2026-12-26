@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { around, finder, mentions } from "../deps.mjs";
 import { fail } from "../values.mjs";
 
 const lit = (s) => (s == null ? "NULL" : `'${String(s).replace(/'/g, "''")}'`);
@@ -69,6 +70,20 @@ export default {
   async objects(s) {
     const r = await s.run("SELECT type, name, CASE type WHEN 'trigger' THEN tbl_name END FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name", { maxRows: 100_000 });
     return r.sets[0].rows.map(([kind, name, detail]) => ({ kind, schema: "", name, rows: null, ...(detail && { detail }) }));
+  },
+
+  async dependencies(s, object) {
+    const r = await s.run("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name; SELECT m.name, f.\"table\" FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table'", { maxRows: 200_000 });
+    const rows = r.sets[0].rows, list = rows.map(([kind, name, table]) => ({ key: `${kind}|${name}`, object: { kind, schema: "", name, ...(kind === "trigger" && { detail: table }) } })), find = finder(list, this.dialect);
+    const links = r.sets[1].rows.flatMap(([from, to]) => find("", to, "", ["table"]).map((x) => [`table|${from}`, x.key]));
+    // SQLite has no list of the links: the text of a view or a trigger has them.
+    for (const [kind, name, table, sql] of rows) if (kind !== "table") for (const to of [...mentions(sql, find, "", this.dialect), ...(kind === "trigger" ? find("", table, "").map((x) => x.key) : [])]) links.push([`${kind}|${name}`, to]);
+    return around(list, links, `${object.kind}|${object.name}`);
+  },
+  /** The objects with `text` in their source: [{ object, text }]. */
+  async searchSource(s, text) {
+    const r = await s.run(`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('view','trigger') AND instr(lower(sql), lower(${lit(text)})) > 0 ORDER BY name`, { maxRows: 300 });
+    return r.sets[0].rows.map(([kind, name, table, sql]) => ({ object: { kind, schema: "", name, ...(kind === "trigger" && { detail: table }) }, text: sql }));
   },
 
   async columns(s) {

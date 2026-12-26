@@ -67,6 +67,10 @@ _Avoid_: Extension, add-on
 The whole screen of the mod, with the tree, the toolbox and the inner tabs; it opens in a modal, a window or a tab.
 _Avoid_: Panel, dashboard
 
+**Snapshot** (Database):
+A read-only copy of a SQL Server database at one moment, on the same server; the database can go back to it.
+_Avoid_: Backup (that is a file that works without the database)
+
 **Environment** (Database):
 The label of a Connection (dev, test or production) that sets its color and how strongly the mod asks before a dangerous statement.
 _Avoid_: Stage, tag

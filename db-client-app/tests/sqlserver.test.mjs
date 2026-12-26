@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import driver from "../mods/db-client/helper/drivers/sqlserver.mjs";
 import { quoteName } from "../mods/db-client/sql-text.js";
-import { checkCancel, checkDriver, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
+import { checkCancel, checkDriver, checkScripts, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
 
 const address = process.env.DB_CLIENT_MSSQL, q = (n) => quoteName(n, driver.dialect);
 const open = (database) => driver.connect({ address, login: "windows", database, timeout: 5 }, { load });
@@ -28,6 +28,38 @@ test("SQL Server", { skip: !address || !packages, timeout: 60_000 }, async (t) =
       for (const sql of ["CREATE SEQUENCE sq AS decimal(18,0) START WITH 5 INCREMENT BY 2 CACHE 10", "CREATE TYPE [empty one].code FROM nvarchar(20) NOT NULL", "CREATE SYNONYM syn FOR dbo.parent",
         "CREATE TYPE lines AS TABLE (id int NOT NULL PRIMARY KEY, [a ]] b] decimal(9,2) NULL DEFAULT 1, n int CHECK (n > 0), INDEX ix_n (n DESC))"]) await s.run(sql);
       await checkSources(driver, s, [["trigger", "tr_child", "child"], ["sequence", "sq"], ["type", "code"], ["synonym", "syn", "[dbo].[parent]"], ["type", "lines", "table type"]]);
+    });
+    await t.test("parameters, links and the search in the source", async () => {
+      for (const sql of ["CREATE PROCEDURE p_child @id int, @name [empty one].code = N'x', @total decimal(9,2) OUTPUT AS SELECT @total = count(*) FROM child WHERE id = @id", "CREATE FUNCTION f_rows(@id int) RETURNS TABLE AS RETURN SELECT * FROM dbo.v_child WHERE id = @id",
+        "CREATE FUNCTION f_one(@id int) RETURNS int AS BEGIN RETURN @id END", "CREATE PROCEDURE p_far AS SELECT * FROM otherdb.dbo.things; EXEC p_child 1, N'a', NULL"]) await s.run(sql);
+      const p = (await driver.objects(s)).find((o) => o.name === "p_child");
+      assert.deepEqual(await driver.parameters(s, p), [{ name: "@id", type: "int", mode: "in" }, { name: "@name", type: "[empty one].[code]", mode: "in" }, { name: "@total", type: "decimal(9,2)", mode: "out" }]);
+      const links = async (kind, name) => { const o = (await driver.objects(s)).find((x) => x.kind === kind && x.name === name), r = await driver.dependencies(s, o); return [r.usedBy, r.uses].map((l) => l.map((x) => x.name)); };
+      assert.deepEqual(await links("table", "child"), [["p_child", "tr_child", "v_child"], ["parent"]]);
+      assert.deepEqual(await links("procedure", "p_far"), [[], ["p_child", "things"]]);
+      assert.deepEqual((await links("table", "parent"))[0], ["child", "syn"]);
+      assert.deepEqual((await driver.searchSource(s, "FROM CHILD")).map((x) => x.object.name), ["p_child", "v_child"]);
+    });
+    await t.test("the scripts of the menus", async () => {
+      const seen = await checkScripts(driver, s, { may: [[/^(insert|upsert) /, /NULL/], [/^move /, /new_schema/], [/^new-key /, /./], [/^new-trigger child/, /tr_child/], [/^column-(drop|type|null) /, /./], [/^(truncate|drop) parent/, /FOREIGN KEY/], [/^index-constraint PK__parent/, /./], [/^drop code/, /./], [/^schema-drop dbo/, /dbo/], [/^execute p_far/, /otherdb/]] });
+      assert.ok(["execute", "modify", "disable", "enable", "rename", "restart", "index-drop", "key-drop", "new table", "new schema"].every((x) => seen.has(x)));
+    });
+    await t.test("snapshots", async () => {
+      const snap = `${name}_ss`, count = async () => Number(first(await s.run("SELECT count(*) FROM child"))[0]);
+      try {
+        await driver.createSnapshot(admin, { database: name, name: snap });
+        assert.equal((await driver.databases(admin)).find((d) => d.name === snap).snapshotOf, name);
+        await driver.createSnapshot(admin, { database: name, name: `${snap}2` });
+        await assert.rejects(driver.restoreSnapshot(admin, { database: name, snapshot: snap }), /other snapshots/);
+        for (const sql of driver.dropSql(`${snap}2`, q, false)) await admin.run(sql);
+        await s.run("DELETE FROM child");
+        assert.equal(await count(), 0);
+        await s.close();
+        await driver.restoreSnapshot(admin, { database: name, snapshot: snap });
+        s = await open(name);
+        assert.equal(await count(), 2);
+        assert.equal(first(await admin.run(`SELECT user_access_desc FROM sys.databases WHERE name = '${name}'`))[0], "MULTI_USER");
+      } finally { for (const n of [snap, `${snap}2`]) await admin.run(`IF DB_ID('${n}') IS NOT NULL DROP DATABASE [${n}]`); }
     });
     await t.test("exact values", async () => {
       const r = await s.run(`SELECT CAST(9007199254740993 AS bigint), CAST(1.10 AS decimal(9,2)), CAST('2024-01-02 03:04:05.1234567' AS datetime2), CAST('2024-01-02' AS date), CAST('03:04:05' AS time(0)), 0x01FF, CAST(1 AS bit), CAST(NULL AS int), REPLICATE(CAST('x' AS varchar(max)), 9000)`);

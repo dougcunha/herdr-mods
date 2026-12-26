@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { quotePath } from "../../sql-text.js";
+import { around, finder, mentions } from "../deps.mjs";
 import { fail } from "../values.mjs";
 
 const lit = (s) => (s == null ? "NULL" : `'${String(s).replace(/'/g, "''")}'`);
@@ -58,6 +59,24 @@ function runTool(name, args, config, ctx) {
     p.on("error", (e) => reject(e.code === "ENOENT" ? fail(`${name} was not found. Write the folder of the PostgreSQL programs in the connection.`, "NO_TOOL") : e));
     p.on("close", (code) => (code === 0 ? resolve(err.trim().split(/\r?\n/).filter(Boolean)) : reject(fail(err.trim() || `${name} ended with code ${code}.`))));
   });
+}
+
+const USER = "n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'";
+/** The objects with their ids: [{ key, object }]. The first letter of the key is the catalog of the id. */
+async function listAll(s) {
+  const r = await s.run(`SELECT CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' ELSE 'table' END k, n.nspname s, c.relname o, CASE WHEN c.relkind IN ('r','p') THEN greatest(c.reltuples, 0)::bigint END r, NULL a, c.oid::bigint i, CASE c.relkind WHEN 'f' THEN 'foreign' END e
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f','S') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+      AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'i'))
+    UNION ALL SELECT CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, n.nspname, p.proname, NULL, pg_get_function_identity_arguments(p.oid), p.oid::bigint, CASE WHEN p.prorettype = 'trigger'::regtype THEN 'trigger' END
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind IN ('f','p','w') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype IN ('e', 'i'))
+    UNION ALL SELECT 'trigger', n.nspname, t.tgname, NULL, NULL, t.oid::bigint, c.relname
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+    UNION ALL SELECT 'type', n.nspname, t.typname, NULL, NULL, t.oid::bigint, CASE t.typtype WHEN 'e' THEN 'enum' WHEN 'd' THEN 'domain' WHEN 'r' THEN 'range' ELSE 'composite' END
+      FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace LEFT JOIN pg_class c ON c.oid = t.typrelid WHERE (t.typtype IN ('e','d','r') OR (t.typtype = 'c' AND c.relkind = 'c')) AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 2, 3`, { maxRows: 200_000 });
+  // reltuples is an estimate, and it is -1 (here 0) before the first ANALYZE.
+  return r.sets[0].rows.map(([kind, schema, name, rows, args, oid, detail]) => ({ key: `${{ function: "p", procedure: "p", trigger: "t", type: "y" }[kind] ?? "c"}${oid}`, object: { kind, schema, name, rows: rows || null, estimate: true, ...(args != null && { args, oid }), ...(/^(trigger|type)$/.test(kind) && { oid }), ...(kind === "trigger" && { on: detail }), ...(detail && { detail }) } }));
 }
 
 export default {
@@ -157,20 +176,37 @@ export default {
     return r.sets[0].rows.map(([name]) => name);
   },
 
-  async objects(s) {
-    const r = await s.run(`SELECT CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' ELSE 'table' END k, n.nspname s, c.relname o, CASE WHEN c.relkind IN ('r','p') THEN greatest(c.reltuples, 0)::bigint END r, NULL a, c.oid::bigint i, CASE c.relkind WHEN 'f' THEN 'foreign' END e
-        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f','S') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-        AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'i'))
-      UNION ALL SELECT CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, n.nspname, p.proname, NULL, pg_get_function_identity_arguments(p.oid), p.oid::bigint, NULL
-        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind IN ('f','p','w') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
-      UNION ALL SELECT 'trigger', n.nspname, t.tgname, NULL, NULL, t.oid::bigint, c.relname
-        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-      UNION ALL SELECT 'type', n.nspname, t.typname, NULL, NULL, t.oid::bigint, CASE t.typtype WHEN 'e' THEN 'enum' WHEN 'd' THEN 'domain' WHEN 'r' THEN 'range' ELSE 'composite' END
-        FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace LEFT JOIN pg_class c ON c.oid = t.typrelid WHERE (t.typtype IN ('e','d','r') OR (t.typtype = 'c' AND c.relkind = 'c')) AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 2, 3`, { maxRows: 200_000 });
-    // reltuples is an estimate, and it is -1 (here 0) before the first ANALYZE.
-    return r.sets[0].rows.map(([kind, schema, name, rows, args, oid, detail]) => ({ kind, schema, name, rows: rows || null, estimate: true, ...(args != null && { args, oid }), ...(/^(trigger|type)$/.test(kind) && { oid }), ...(kind === "trigger" && { on: detail }), ...(detail && { detail }) }));
+  objects: async (s) => (await listAll(s)).map((x) => x.object),
+
+  /** The parameters of a routine: [{ name, type, mode }]. The columns that a function gives back are not parameters. */
+  async parameters(s, { kind, oid }) {
+    const r = await s.run(`SELECT coalesce(p.proargnames[a.n], ''), format_type(a.t, NULL), coalesce(p.proargmodes[a.n], 'i')::text FROM pg_proc p, unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY a(t, n) WHERE p.oid = ${Number(oid)} ORDER BY a.n`);
+    return r.sets[0].rows.map(([name, type, m]) => ({ name, type, mode: { i: "in", v: "in", o: "out", b: "inout" }[m] ?? "table" })).filter((x) => x.mode !== "table" && !(kind === "function" && x.mode === "out"));
+  },
+
+  async dependencies(s, object) {
+    const list = await listAll(s), find = finder(list, this.dialect);
+    const r = await s.run(`SELECT 'c' || r.ev_class, CASE d.refclassid WHEN 'pg_class'::regclass THEN 'c' WHEN 'pg_proc'::regclass THEN 'p' ELSE 'y' END || d.refobjid FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid IN ('pg_class'::regclass, 'pg_proc'::regclass, 'pg_type'::regclass)
+      UNION SELECT 'p' || d.objid, CASE d.refclassid WHEN 'pg_class'::regclass THEN 'c' WHEN 'pg_proc'::regclass THEN 'p' ELSE 'y' END || d.refobjid FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.refclassid IN ('pg_class'::regclass, 'pg_proc'::regclass, 'pg_type'::regclass)
+      UNION SELECT 'c' || a.adrelid, CASE d.refclassid WHEN 'pg_class'::regclass THEN 'c' ELSE 'p' END || d.refobjid FROM pg_depend d JOIN pg_attrdef a ON a.oid = d.objid WHERE d.classid = 'pg_attrdef'::regclass AND d.refclassid IN ('pg_class'::regclass, 'pg_proc'::regclass)
+      UNION SELECT 'c' || conrelid, 'c' || confrelid FROM pg_constraint WHERE contype = 'f'
+      UNION SELECT 't' || oid, 'c' || tgrelid FROM pg_trigger WHERE NOT tgisinternal UNION SELECT 't' || oid, 'p' || tgfoid FROM pg_trigger WHERE NOT tgisinternal
+      UNION SELECT 'c' || a.attrelid, 'y' || CASE WHEN t.typcategory = 'A' THEN t.typelem ELSE t.oid END FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid WHERE a.attnum > 0 AND NOT a.attisdropped;
+      SELECT 'p' || p.oid, n.nspname, p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang WHERE l.lanname NOT IN ('c', 'internal') AND ${USER}`, { maxRows: 500_000 });
+    const links = r.sets[0].rows.map(([a, b]) => [a, b]);
+    // The server does not read the body of most routines: their text says what they use.
+    for (const [key, schema, text] of r.sets[1].rows) for (const to of mentions(text, find, schema, this.dialect)) links.push([key, to]);
+    return around(list, links, list.find((x) => x.object.kind === object.kind && x.object.schema === object.schema && x.object.name === object.name && (object.oid == null || String(x.object.oid) === String(object.oid)))?.key);
+  },
+
+  /** The objects with `text` in their source: [{ object, text }]. */
+  async searchSource(s, text) {
+    const has = (x) => `position(lower(${lit(text)}) IN lower(${x})) > 0`;
+    const r = await s.run(`SELECT CASE WHEN p.prokind = 'p' THEN 'procedure' ELSE 'function' END, n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), p.oid::bigint, pg_get_functiondef(p.oid)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind IN ('f','p','w') AND ${USER} AND ${has("p.prosrc")} AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype IN ('e', 'i'))
+      UNION ALL SELECT CASE c.relkind WHEN 'm' THEN 'materialized view' ELSE 'view' END, n.nspname, c.relname, NULL, NULL, E'\\n' || pg_get_viewdef(c.oid, true) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v','m') AND ${USER} AND ${has("pg_get_viewdef(c.oid, true)")}
+      ORDER BY 2, 3`, { maxRows: 300 });
+    return r.sets[0].rows.map(([kind, schema, name, args, oid, source]) => ({ object: { kind, schema, name, ...(args != null && { args, oid }) }, text: source }));
   },
 
   async columns(s) {

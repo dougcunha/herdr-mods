@@ -4,8 +4,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ACTIONS, PARTS, scriptText } from "../scripts.js";
 import { dangers, quoteName, writes } from "../sql-text.js";
 import { agents, askAgent, promptOf, schemaText } from "./agent.mjs";
+import { hits } from "./deps.mjs";
 import { detect } from "./detect.mjs";
 import { condition, countSql, editSql, format, literal, parseCsv, selectSql, tableDdl } from "./dml.mjs";
 import { createDrivers } from "./drivers.mjs";
@@ -18,7 +20,7 @@ import { fail, short } from "./values.mjs";
 import * as vault from "./vault.mjs";
 
 const EXPORT_MAX = 500_000, CLIP_MAX = 5_000_000;
-const clean = (d) => ({ id: d.id, name: d.name, fields: d.fields, dialect: d.dialect, features: d.features ?? {} });
+const clean = (d) => ({ id: d.id, name: d.name, fields: d.fields, dialect: d.dialect, features: { ...d.features, dependencies: Boolean(d.dependencies), searchSource: Boolean(d.searchSource), snapshots: Boolean(d.createSnapshot) } });
 const expand = (p) => path.resolve(String(p ?? "").trim().replace(/^~(?=[\\/]|$)/, os.homedir()));
 
 export async function createApi(dir) {
@@ -104,12 +106,26 @@ export async function createApi(dir) {
       if (object.kind !== "table") return { sql: await meta(connection, database, (s, d) => d.source(s, object)) };
       return { sql: tableDdl(object, await structure(connection, database, object), driver.dialect) };
     },
+    /** The SQL of an action of the menus (scripts.js). It does not run. part: a column, an index or a key of the table. */
+    "tree.script": async ({ connection, database, action, object, part = null }) => {
+      const { driver } = conn(connection), needs = (part ? PARTS : ACTIONS)[action]?.needs, context = { id: driver.id, d: driver.dialect, o: object, p: part };
+      if (needs === "table") context.info = await structure(connection, database, object);
+      if (needs === "source") context.source = await meta(connection, database, (s, d) => d.source(s, object));
+      if (needs === "parameters") context.params = await meta(connection, database, (s, d) => d.parameters(s, object));
+      return { sql: scriptText(action, context) };
+    },
+    "tree.dependencies": ({ connection, database, object }) => meta(connection, database, (s, d) => d.dependencies(s, object)),
+    /** Looks for `text` in the source of the views, routines and triggers of a database: [{ object, hits: [{ line, text }] }]. */
+    "tree.searchSource": async ({ connection, database, text }) => {
+      if (!String(text ?? "").trim()) return [];
+      return (await meta(connection, database, (s, d) => d.searchSource(s, text))).map((x) => ({ object: x.object, hits: hits(x.text, text) }));
+    },
     /** Objects with `text` in the name, in every database of the connection. A database that cannot be read is in `skipped`. */
     async "tree.search"({ connection, text, limit = 300 }) {
       const words = String(text).toLowerCase().split(/\s+/).filter(Boolean), found = [], skipped = [];
       if (!words.length) return { found, skipped };
       for (const db of await meta(connection, null, (s, d) => d.databases(s))) {
-        if (db.offline || (db.system && !/^(master|postgres)$/.test(db.name))) continue;
+        if (db.offline || db.snapshotOf || (db.system && !/^(master|postgres)$/.test(db.name))) continue;
         const before = sessions.live.has(`meta:${connection}:${db.name}`);
         try {
           for (const o of await meta(connection, db.name, (s, d) => d.objects(s))) if (words.every((w) => `${o.schema}.${o.name}`.toLowerCase().includes(w))) found.push({ ...o, database: db.name });
@@ -163,6 +179,38 @@ export async function createApi(dir) {
         await admin(connection, name, (s) => runAll(s, driver.dropSql(name, q, force), force ? driver.dropUndo?.(name, q) : null));
       }
       favorite(connection, name, null);
+    },
+
+    // ---- snapshots of a database
+    async "snapshot.create"({ connection, database, name }) {
+      const { c, driver } = conn(connection);
+      canWrite(c);
+      name = String(name ?? "").trim();
+      if (!name) throw fail("Write a name.");
+      if (!driver.createSnapshot) throw fail(`${driver.name} has no snapshots.`);
+      await admin(connection, database, (s, d) => d.createSnapshot(s, { database, name }));
+      return { name };
+    },
+    async "snapshot.restore"({ connection, database, snapshot, confirm }) {
+      const { c, driver } = conn(connection);
+      canWrite(c);
+      if (!driver.restoreSnapshot) throw fail(`${driver.name} has no snapshots.`);
+      needsConfirm(c, database, confirm);
+      return tasks.start("restore", `Restore of ${database}`, async () => {
+        await sessions.closeWhere((s) => s.connection === connection && [database, snapshot].includes(s.config.database));
+        await admin(connection, database, (s, d) => d.restoreSnapshot(s, { database, snapshot }));
+        return { database };
+      });
+    },
+    async "snapshot.drop"({ connection, snapshot, confirm }) {
+      const { c, driver } = conn(connection);
+      canWrite(c);
+      needsConfirm(c, snapshot, confirm);
+      const db = (await admin(connection, snapshot, (s, d) => d.databases(s))).find((x) => x.name === snapshot);
+      if (!db?.snapshotOf) throw fail(`${snapshot} is not a snapshot.`);
+      await sessions.closeWhere((s) => s.connection === connection && s.config.database === snapshot);
+      await admin(connection, snapshot, (s) => runAll(s, driver.dropSql(snapshot, (n) => quoteName(n, driver.dialect), false)));
+      favorite(connection, snapshot, null);
     },
 
     // ---- running SQL

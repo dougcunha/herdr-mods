@@ -49,4 +49,9 @@ test("writes finds what a read-only connection must block", () => {
   for (const q of ["insert into a values(1)", "with x as (delete from a returning *) select * from x", "select * into b from a", "exec sp_who", "set default_transaction_read_only=off", "pragma user_version=2", "begin read write", "copy a from '/x'", "select 1; do $$ begin end $$"]) assert.equal(writes(q, PG), true, q);
   for (const q of ["select 1", "select replace(a,'x','y') from t", "explain select 1", "with x as (select 1) select * from x", "select t.update from t", "pragma user_version", "select 'delete'", "show all"]) assert.equal(writes(q, PG), false, q);
 });
+test("a routine of SQL Server is 1 statement, also with ; in it", () => {
+  const body = "CREATE OR ALTER PROC p AS\nSELECT 1;\nSELECT 2;";
+  assert.equal(statementAt(`${body}\nGO\nSELECT 3; SELECT 4`, 40, MS).text, body);
+  assert.equal(statementAt("SELECT 3; SELECT 4", 14, MS).text, "SELECT 4");
+});
 test("quotePath escapes the closing quote", () => assert.equal(quotePath(["a", "", "b]c"], MS), "[a].[b]]c]"));

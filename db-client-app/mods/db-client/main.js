@@ -10,13 +10,14 @@ import { h_flex, v_flex, InputState } from "gpui-base";
 import { appHome, checking, closeOverlay, nextCommand, notify, openOverlay, panes, props, run, setShared, shared, spaces, theme } from "herdr";
 import { rpc } from "./client.js";
 import { editorMethods } from "./editor.js";
+import { exploreMethods } from "./explore.js";
 import { moveCell, pickedRows } from "./grid.js";
 import { menuMethods } from "./menus.js";
 import { sheetMethods } from "./sheets.js";
 import { MOD, S, activeTab, connection, dialectOf, driver, homeDatabase, objectName, place, setPlace, uid } from "./state.js";
 import { changeCount, tableMethods } from "./table.js";
 import { treeMethods } from "./tree.js";
-import { dropSql, quotePath } from "./sql-text.js";
+import { quotePath } from "./sql-text.js";
 import { CLEAR, button, empty, envColor, ico, iconButton, kbd, spinner, tint, zoom } from "./ui.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled"). Then it draws nothing and closes its overlay.
@@ -177,21 +178,8 @@ export default class Database extends View {
     const d = dialectOf(r.connection), path = quotePath([r.object.schema, r.object.name], d);
     this.newSql(r, cx, { sql: d.paging === "fetch" ? `SELECT TOP 100 *\nFROM ${path};\n` : `SELECT *\nFROM ${path}\nLIMIT 100;\n` });
   }
-  openSource(r, cx) { this.act(cx, async (cx) => { const { sql } = await this.guard(cx, r.connection, () => rpc(cx, "tree.ddl", { connection: r.connection, database: r.database, object: r.object })); this.later((cx) => this.newSql(r, cx, { sql, title: r.object.name })); }); }
-  dropObject(r, verb, cx) {
-    this.act(cx, async (cx) => {
-      const c = connection(r.connection), o = r.object, production = c.environment === "production", drop = verb === "DROP", sql = drop ? dropSql(o, dialectOf(c.id)) : `${verb} ${quotePath([o.schema, o.name], dialectOf(c.id))}`;
-      const text = drop || c.driver !== "sqlite" ? sql : `DELETE FROM ${quotePath([o.schema, o.name], dialectOf(c.id))}`;
-      if (!(await this.confirm(cx, { title: `${drop ? "Drop" : "Truncate"} ${objectName(o)}`, text: `${c.name}${r.database ? ` · ${r.database}` : ""}. You cannot undo it.`, list: text, danger: true, label: drop ? "Drop" : "Truncate", word: production ? o.name : null }))) return;
-      const tab = `drop-${uid()}`, { job } = await rpc(cx, "run.start", { tab, connection: c.id, database: r.database, sql: text, confirmed: true });
-      let s;
-      do s = await rpc(cx, "run.poll", { job, wait: 1000 }); while (s.state === "running");
-      await rpc(cx, "tab.close", { tab });
-      if (s.error) throw new Error(s.error.message);
-      this.toast(`${objectName(o)} ${drop ? "dropped" : "truncated"}`, cx);
-      this.loadObjects(cx, c.id, r.database ?? null, true);
-    });
-  }
+  /** line: where the cursor goes, from 1. */
+  openSource(r, cx, line = 0) { this.act(cx, async (cx) => { const { sql } = await this.guard(cx, r.connection, () => rpc(cx, "tree.ddl", { connection: r.connection, database: r.database, object: r.object })); this.later((cx) => { const x = this.newSql(r, cx, { sql, title: r.object.name }); if (!line || !x) return; let at = 0; for (let n = 1; n < line; n++) at = sql.indexOf("\n", at) + 1; this.editors.get(x.id).set_selected_range({ start: at, end: at }); }); }); }
   closeTab(id, cx) {
     const x = S.tabs.find((y) => y.id === id), n = x?.kind === "data" ? changeCount(S.tables.get(id)) : 0, tx = S.runs.get(id)?.tx, busy = S.runs.get(id)?.state === "running";
     const go = (cx) => {
@@ -239,7 +227,15 @@ export default class Database extends View {
     cx.timer.after(40, () => { if (this.menu) this.handle.focus(); });
     cx.notify();
   }
-  pickItem(i, cx) { const m = this.menu.items[i]; if (!m || m === "-" || m.disabled) return; this.menu = null; m.run(cx); cx.notify(); }
+  pickItem(i, cx) {
+    const m = this.menu.items[i], old = this.menu;
+    if (!m || m === "-" || m.disabled) return;
+    if (m.items) { this.menu = { ...old, items: [{ label: m.label, symbol: "back", up: old }, "-", ...m.items], at: 2 }; return cx.notify(); }
+    if (m.up) { this.menu = m.up; return cx.notify(); }
+    this.menu = null;
+    m.run(cx);
+    cx.notify();
+  }
   startDrag(d) { this.drag = d; }
   focusGrid(g, src, on, cx) { if (this.cellEdit) this.endEdit(true, cx); this.grid = { g, src, on: on ?? this.dataOn }; this.inTree = false; this.strip = null; this.handle.focus(); cx.timer.after(40, () => { if (this.grid) this.handle.focus(); }); }
   focusTree(cx) { this.grid = null; this.inTree = true; this.strip = null; this.handle.focus(); cx.timer.after(40, () => { if (this.inTree) this.handle.focus(); }); }
@@ -248,7 +244,7 @@ export default class Database extends View {
     const m = e.modifiers ?? {}, ctrl = m.control || m.platform, k = e.key, x = this.active(), done = () => { cx.stop_propagation(); cx.notify(); };
     if (this.menu) {
       const n = this.menu.items.length, step = (d) => { let i = this.menu.at; do i = (i + d + n) % n; while (this.menu.items[i] === "-" || this.menu.items[i].disabled); this.menu.at = i; };
-      if (k === "escape") this.menu = null; else if (k === "down") step(1); else if (k === "up") step(-1); else if (k === "enter") this.pickItem(this.menu.at, cx);
+      if (k === "escape") this.menu = null; else if (k === "down") step(1); else if (k === "up") step(-1); else if (k === "enter" || (k === "right" && this.menu.items[this.menu.at]?.items)) this.pickItem(this.menu.at, cx); else if (k === "left" && this.menu.items[0].up) this.pickItem(0, cx);
       return done();
     }
     if (this.sheet) { if (k === "escape") { this.closeSheet(cx); done(); } else if (k === "enter" && !e.is_held) { if (this.sheet.submit) this.submitSheet(cx); else this.closeSheet(cx); done(); } return; }
@@ -265,6 +261,7 @@ export default class Database extends View {
     if (ctrl && k === "h") { this.openHistory(cx); return done(); }
     if (ctrl && k === "i" && x?.kind === "sql") { this.openAgent(x, cx); return done(); }
     if (ctrl && k === "s" && x) { if (x.kind === "sql") this.openSaveQuery(x, cx); else this.saveChanges(x, cx); return done(); }
+    if (ctrl && m.shift && k === "f") { this.openCodeSearch(this.target(), cx); return done(); }
     if (ctrl && k === "f" && !this.grid) { this.search.focus(); return done(); }
     if (k === "f5") { if (this.inTree && this.treeAt) this.refreshRow(this.treeAt, cx); else if (x?.kind === "data") this.readPage(x, {}, cx); else if (x) this.runSql(x, "here", cx); return done(); }
     if (k === "escape") {
@@ -288,7 +285,7 @@ export default class Database extends View {
     const name = String(c), r = this.rows?.[this.rows.findIndex((y) => y.id === this.treeAt?.id)];
     if (name === "focus") this.handle.focus();
     else if (name === "new") this.openConnection(null, cx); else if (name === "sql") this.newSql(null, cx); else if (name === "run") { if (this.active()?.kind === "sql") this.runSql(this.active(), "all", cx); } else if (name === "history") this.openHistory(cx); else if (name === "detect") this.openDetect(cx); else if (name === "agent") { if (this.active()?.kind === "sql") this.openAgent(this.active(), cx); } else if (name === "esc") this.onKey({ key: "escape" }, { stop_propagation() {}, notify() {}, timer: cx.timer, spawn: (f) => cx.spawn(f) });
-    else if (["down", "up", "left", "right", "enter"].includes(name)) this.treeKey({ key: name }, cx); else if (name === "menu" && r) this.openMenu({ position: { x: 200, y: 200 } }, this.rowMenu(r), cx);
+    else if (["down", "up", "left", "right", "enter"].includes(name)) this.treeKey({ key: name }, cx); else if (name === "menu" && r) this.openMenu({ position: { x: 200, y: 200 } }, this.rowMenu(r), cx); else if (/^pick-\d+$/.test(name) && this.menu) this.pickItem(Number(name.slice(5)), cx); else if (name === "code") this.openCodeSearch(this.target(), cx);
     else if (["modal", "window", "tab"].includes(name)) this.moveTo(name, cx);
   }
 
@@ -335,7 +332,7 @@ export default class Database extends View {
   renderStart(t) {
     const line = (keys, label) => h_flex().w(270).gap(8).items_center().text_size(12).text_color(t.muted).child(div().flex_1().child(label)).children(keys.map((k) => kbd(t, k)));
     return v_flex().size_full().items_center().justify_center().gap(9).child(h_flex().size(52).mb(6).rounded(26).items_center().justify_center().bg(tint(t.accent, "1a")).child(ico("database", 24, t.accent)))
-      .child(line(["Ctrl+T"], "New SQL editor")).child(line(["Ctrl+↵"], "Run the statement at the cursor")).child(line(["Ctrl+I"], "Write SQL with an agent")).child(line(["Ctrl+H"], "History and saved queries")).child(line(["Ctrl+F"], "Filter the tree"));
+      .child(line(["Ctrl+T"], "New SQL editor")).child(line(["Ctrl+↵"], "Run the statement at the cursor")).child(line(["Ctrl+I"], "Write SQL with an agent")).child(line(["Ctrl+H"], "History and saved queries")).child(line(["Ctrl+F"], "Filter the tree")).child(line(["Ctrl+Shift+F"], "Search in the source code"));
   }
   renderMenu(t) {
     const m = this.menu, W = 270, H = m.items.reduce((n, i) => n + (i === "-" ? 9 : 27), 10), max = Math.max(120, (this.height ?? 700) - 16), h = Math.min(H, max);
@@ -343,8 +340,8 @@ export default class Database extends View {
       .child(v_flex().id("menu").absolute().left(Math.max(8, Math.min(m.x, (this.width ?? 1000) - W - 8))).top(Math.max(8, Math.min(m.y, (this.height ?? 700) - h - 8))).w(W).h(h).p(5).rounded(9).bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_y_scroll().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .children(m.items.map((i, n) => (i === "-" ? div().w_full().h(1).my(4).flex_none().bg(t.border) : h_flex().id(`mi-${n}`).w_full().h(27).flex_none().px(8).gap(8).items_center().rounded(6).text_size(12.5).text_color(i.danger ? t.ansi1 : t.foreground).opacity(i.disabled ? 0.4 : 1).bg(n === m.at ? t.hover : CLEAR)
           .when(!i.disabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.pickItem(n, cx); }))
-          .child(div().w(14).flex_none().child(i.on ? ico("check", 13, t.accent) : i.symbol ? ico(i.symbol, 13, i.danger ? t.ansi1 : t.muted) : div())).child(div().flex_1().min_w(0).truncate().child(i.label)).when(Boolean(i.key), (e) => e.child(div().text_size(10.5).text_color(t.dim).child(i.key)))))));
+          .child(div().w(14).flex_none().child(i.on ? ico("check", 13, t.accent) : i.symbol ? ico(i.symbol, 13, i.danger ? t.ansi1 : t.muted) : div())).child(div().flex_1().min_w(0).truncate().child(i.label)).when(Boolean(i.key || i.items), (e) => e.child(div().text_size(10.5).text_color(t.dim).child(i.items ? "▶" : i.key)))))));
   }
 }
 
-Object.assign(Database.prototype, treeMethods, editorMethods, tableMethods, menuMethods, sheetMethods);
+Object.assign(Database.prototype, treeMethods, editorMethods, tableMethods, menuMethods, sheetMethods, exploreMethods);

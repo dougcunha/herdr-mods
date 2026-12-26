@@ -2,6 +2,7 @@
 // tedious (JavaScript only, no ODBC driver needed, no login of the Windows user).
 
 import { quotePath } from "../../sql-text.js";
+import { around, finder } from "../deps.mjs";
 import { tableDdl } from "../dml.mjs";
 import { cell, fail } from "../values.mjs";
 
@@ -153,6 +154,18 @@ const on = (v) => Number(v) === 1 || v === true;
 const typeName = (t, len, p, sc) => (/^n(var)?char$/.test(t) ? `${t}(${len < 0 ? "max" : len / 2})` : /char$|binary$/.test(t) ? `${t}(${len < 0 ? "max" : len})`
   : /^(decimal|numeric)$/.test(t) ? `${t}(${p},${sc})` : /^(datetime2|time|datetimeoffset)$/.test(t) ? `${t}(${sc})` : t);
 
+/** The objects with their ids: [{ key, object }]. */
+async function listAll(s) {
+  const r = await s.run(`SELECT RTRIM(o.type), s.name, o.name, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0,1)), OBJECT_NAME(o.parent_object_id), y.base_object_name, o.object_id
+    FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id LEFT JOIN sys.synonyms y ON y.object_id = o.object_id
+    WHERE o.is_ms_shipped = 0 AND o.type IN (${Object.keys(OBJECTS).map((x) => `'${x}'`).join(",")}) ORDER BY s.name, o.name;
+    SELECT s.name, t.name, t.is_table_type, t.user_type_id FROM sys.types t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_user_defined = 1 ORDER BY s.name, t.name`, { maxRows: 200_000 });
+  return [...r.sets[0].rows.map(([type, schema, name, rows, parent, target, id]) => {
+    const detail = parent ?? target ?? (/^(IF|TF|FT)$/.test(type) ? "table" : null);
+    return { key: `o${id}`, object: { kind: OBJECTS[type], schema, name, rows: type === "U" ? Number(rows ?? 0) : null, ...(detail && { detail }) } };
+  }), ...r.sets[1].rows.map(([schema, name, table, id]) => ({ key: `t${id}`, object: { kind: "type", schema, name, rows: null, ...(on(table) && { detail: "table type" }) } }))];
+}
+
 /** The CREATE TYPE … AS TABLE. In a table type, a constraint has no name and an index is in the list of the columns. */
 function typeDdl(object, info, d) {
   const plain = info.indexes.filter((i) => !i.constraint && !i.primary), column = (c) => (/ DESC$/.test(c) ? `${quotePath([c.slice(0, -5)], d)} DESC` : quotePath([c], d));
@@ -204,8 +217,8 @@ export default {
   },
 
   async databases(s) {
-    const r = await s.run("SELECT name, CASE WHEN database_id <= 4 THEN 1 ELSE 0 END, state_desc FROM sys.databases WHERE HAS_DBACCESS(name) = 1 OR state <> 0 ORDER BY name", { maxRows: 10_000 });
-    return r.sets[0].rows.map(([name, system, state]) => ({ name, system: Number(system) === 1, offline: state !== "ONLINE", detail: state === "ONLINE" ? "" : state.toLowerCase() }));
+    const r = await s.run("SELECT name, CASE WHEN database_id <= 4 THEN 1 ELSE 0 END, state_desc, DB_NAME(source_database_id), CONVERT(varchar(16), create_date, 120) FROM sys.databases WHERE HAS_DBACCESS(name) = 1 OR state <> 0 ORDER BY name", { maxRows: 10_000 });
+    return r.sets[0].rows.map(([name, system, state, of, made]) => ({ name, system: Number(system) === 1, offline: state !== "ONLINE", detail: state !== "ONLINE" ? state.toLowerCase() : of ? made : "", ...(of && { snapshotOf: of }) }));
   },
 
   /** The schemas of the server (sys, INFORMATION_SCHEMA, guest and those of the fixed roles) are not here. */
@@ -214,13 +227,43 @@ export default {
     return r.sets[0].rows.map(([name]) => name);
   },
 
-  async objects(s) {
-    const r = await s.run(`SELECT RTRIM(o.type), s.name, o.name, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0,1)), OBJECT_NAME(o.parent_object_id), y.base_object_name
-      FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id LEFT JOIN sys.synonyms y ON y.object_id = o.object_id
-      WHERE o.is_ms_shipped = 0 AND o.type IN (${Object.keys(OBJECTS).map((x) => `'${x}'`).join(",")}) ORDER BY s.name, o.name;
-      SELECT s.name, t.name, t.is_table_type FROM sys.types t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_user_defined = 1 ORDER BY s.name, t.name`, { maxRows: 200_000 });
-    return [...r.sets[0].rows.map(([type, schema, name, rows, parent, target]) => ({ kind: OBJECTS[type], schema, name, rows: type === "U" ? Number(rows ?? 0) : null, ...((parent ?? target) && { detail: parent ?? target }) })),
-      ...r.sets[1].rows.map(([schema, name, table]) => ({ kind: "type", schema, name, rows: null, ...(on(table) && { detail: "table type" }) }))];
+  objects: async (s) => (await listAll(s)).map((x) => x.object),
+
+  /** The parameters of a routine: [{ name, type, mode }]. */
+  async parameters(s, { schema, name }) {
+    const r = await s.run(`SELECT p.name, TYPE_NAME(p.user_type_id), p.max_length, p.precision, p.scale, p.is_output, SCHEMA_NAME(t.schema_id), t.is_user_defined FROM sys.parameters p JOIN sys.objects o ON o.object_id = p.object_id JOIN sys.types t ON t.user_type_id = p.user_type_id
+      WHERE SCHEMA_NAME(o.schema_id) = ${lit(schema)} AND o.name = ${lit(name)} AND p.parameter_id > 0 ORDER BY p.parameter_id`);
+    return r.sets[0].rows.map(([n, type, len, p, sc, out, owner, mine]) => ({ name: n, type: on(mine) ? quotePath([owner, type], this.dialect) : typeName(type, len, p, sc), mode: on(out) ? "out" : "in" }));
+  },
+
+  async dependencies(s, object) {
+    const list = await listAll(s), find = finder(list, this.dialect);
+    const r = await s.run(`SELECT CASE WHEN o.type IN ('C','D') THEN o.parent_object_id ELSE d.referencing_id END, d.referenced_class, d.referenced_id, COALESCE(d.referenced_server_name, ''), COALESCE(d.referenced_database_name, ''), d.referenced_schema_name, d.referenced_entity_name, DB_NAME()
+        FROM sys.sql_expression_dependencies d LEFT JOIN sys.objects o ON o.object_id = d.referencing_id WHERE d.referencing_class = 1;
+      SELECT parent_object_id, referenced_object_id FROM sys.foreign_keys;
+      SELECT object_id, parent_id FROM sys.triggers WHERE parent_id <> 0;
+      SELECT c.object_id, c.user_type_id FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id WHERE t.is_user_defined = 1;
+      SELECT object_id, OBJECT_ID(base_object_name) FROM sys.synonyms`, { maxRows: 500_000 });
+    const [code, fks, triggers, types, synonyms] = r.sets.map((x) => x.rows), links = [...fks, ...triggers, ...synonyms].map(([a, b]) => [`o${a}`, `o${b}`]).concat(types.map(([a, b]) => [`o${a}`, `t${b}`]));
+    for (const [from, cls, id, server, db, schema, name, me] of code) {
+      if (id != null && Number(cls) !== 1 && Number(cls) !== 6) continue;
+      if (id != null) { links.push([`o${from}`, `${Number(cls) === 6 ? "t" : "o"}${id}`]); continue; }
+      // No id: an object of an other database, or a name without a schema that the server finds when it runs.
+      const near = !server && (!db || db.toLowerCase() === me.toLowerCase()) ? find(schema, name, "dbo") : [];
+      for (const x of near) links.push([`o${from}`, x.key]);
+      if (near.length || (!server && !db)) continue;
+      const key = `x${server}.${db}.${schema}.${name}`;
+      if (!list.some((x) => x.key === key)) list.push({ key, object: { kind: "external", schema: [server, db, schema ?? ""].filter((x, i) => x || i === 2).join("."), name } });
+      links.push([`o${from}`, key]);
+    }
+    return around(list, links, list.find((x) => x.object.kind === object.kind && x.object.schema === object.schema && x.object.name === object.name)?.key);
+  },
+
+  /** The objects with `text` in their source: [{ object, text }]. */
+  async searchSource(s, text) {
+    const r = await s.run(`SELECT RTRIM(o.type), s.name, o.name, m.definition, OBJECT_NAME(o.parent_object_id) FROM sys.sql_modules m JOIN sys.objects o ON o.object_id = m.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id
+      WHERE o.is_ms_shipped = 0 AND CHARINDEX(${lit(text)} COLLATE Latin1_General_CI_AS, m.definition COLLATE Latin1_General_CI_AS) > 0 ORDER BY s.name, o.name`, { maxRows: 300 });
+    return r.sets[0].rows.filter(([type]) => OBJECTS[type]).map(([type, schema, name, source, parent]) => ({ object: { kind: OBJECTS[type], schema, name, ...(parent && { detail: parent }) }, text: source }));
   },
 
   async columns(s) {
@@ -283,6 +326,26 @@ export default {
   async sessions(s, name) {
     const r = await s.run(`SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id = DB_ID(${lit(name)}) AND is_user_process = 1 AND session_id <> @@SPID`);
     return Number(r.sets[0].rows[0][0]);
+  },
+  /** The files of a snapshot are in the folders of the data files. */
+  async createSnapshot(s, { database, name }) {
+    const files = (await s.run(`SELECT name, physical_name FROM sys.master_files WHERE database_id = DB_ID(${lit(database)}) AND type = 0 ORDER BY file_id`)).sets[0].rows;
+    if (!files.length) throw fail(`The data files of ${database} cannot be read. The login needs the permission VIEW ANY DEFINITION or CREATE ANY DATABASE.`);
+    const safe = name.replace(/[^\p{L}\p{N}_-]/gu, "_");
+    await s.run(`CREATE DATABASE ${quotePath([name], this.dialect)} ON ${files.map(([n, file], i) => `(NAME = ${quotePath([n], this.dialect)}, FILENAME = ${lit(`${file.replace(/[^\\/]*$/, "")}${safe}${i ? `_${i}` : ""}.ss`)})`).join(", ")} AS SNAPSHOT OF ${quotePath([database], this.dialect)}`);
+  },
+  /** Gives a database the data of its snapshot. The server refuses it while the database has an other snapshot. */
+  async restoreSnapshot(s, { database, snapshot }) {
+    const all = (await s.run(`SELECT name FROM sys.databases WHERE source_database_id = DB_ID(${lit(database)})`)).sets[0].rows.map(([n]) => n), others = all.filter((n) => n !== snapshot);
+    if (!all.includes(snapshot)) throw fail(`${snapshot} is not a snapshot of ${database}.`);
+    if (others.length) throw fail(`${database} has other snapshots: ${others.join(", ")}. SQL Server can restore a database only when it has 1 snapshot. Drop the others first.`);
+    const db = quotePath([database], this.dialect);
+    await s.run(`ALTER DATABASE ${db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE`);
+    let bad = null;
+    try { await s.run(`RESTORE DATABASE ${db} FROM DATABASE_SNAPSHOT = ${lit(snapshot)}`); } catch (e) { bad = e; }
+    // The database must not stay in single user mode, also after an error.
+    try { await s.run(`ALTER DATABASE ${db} SET MULTI_USER`); } catch (e) { throw fail(`${bad ? `${bad.message}\n` : ""}${database} is still in single user mode: ${e.message}\nRun: ALTER DATABASE ${db} SET MULTI_USER`); }
+    if (bad) throw bad;
   },
   createSql: (name, q) => [`CREATE DATABASE ${q(name)}`],
   renameSql: (from, to, q, force) => (force

@@ -113,7 +113,7 @@ export const editorMethods = {
     const c = connection(x.connection);
     if (c && !["CONNECT", "LOGIN", "PASSWORD"].includes(run.error?.code)) c.connected = true;
     // A script can change the objects: the tree reads them again when it shows them.
-    if (/\b(create|alter|drop|rename)\b/i.test(x.sql ?? "") && S.data.has(`d|${dbKey(x.connection, x.database)}`)) this.loadObjects(cx, x.connection, x.database, true);
+    if (/\b(create|alter|drop|rename|sp_rename|truncate)\b/i.test(x.sql ?? "") && S.data.has(`d|${dbKey(x.connection, x.database)}`)) this.loadObjects(cx, x.connection, x.database, true);
   },
   cancelRun(x, cx) { const r = S.runs.get(x.id); if (r?.job) this.act(cx, (cx) => rpc(cx, "run.cancel", { job: r.job })); },
   endTx(x, commit, cx) {

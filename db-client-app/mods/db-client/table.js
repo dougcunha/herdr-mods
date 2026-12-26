@@ -5,7 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { notify } from "herdr";
 import { rpc } from "./client.js";
 import { isCut, newGrid, pickedRows, renderGrid } from "./grid.js";
-import { S, connection } from "./state.js";
+import { S, connection, snapshotOf } from "./state.js";
 import { button, duration, empty, envColor, field, iconButton, notice, pill, plural } from "./ui.js";
 
 const LIMIT = 500;
@@ -50,7 +50,7 @@ export const tableMethods = {
       rowMark: (r) => (r >= n ? "new" : d.deletes.has(r) ? "deleted" : null),
     };
   },
-  canEdit(x) { const d = S.tables.get(x.id); return x.object.kind === "table" && !connection(x.connection)?.readOnly && Boolean(d?.columns?.some((c) => c.pk)); },
+  canEdit(x) { const d = S.tables.get(x.id); return x.object.kind === "table" && !connection(x.connection)?.readOnly && !snapshotOf(x.connection, x.database) && Boolean(d?.columns?.some((c) => c.pk)); },
   setCell(x, r, c, value) {
     const d = S.tables.get(x.id), n = d.rows.length, name = d.columns[c].name;
     if (r >= n) { if (value === undefined) delete d.inserts[r - n][name]; else d.inserts[r - n][name] = value; return; }
@@ -123,7 +123,7 @@ export const tableMethods = {
       .child(d.rows.length ? `Rows ${from.toLocaleString("en-US")} to ${to.toLocaleString("en-US")}` : "No rows")
       .child(button(t, "dt-next", "Next", (cx) => this.readPage(x, { offset: d.offset + LIMIT }, cx), { small: true, disabled: !d.more }))
       .child(d.total === null ? button(t, "dt-count", "Count all", (cx) => this.countRows(x, cx), { small: true }) : div().child(`of ${d.total.toLocaleString("en-US")}`))
-      .child(div().flex_1()).when(!edit, (e) => e.child(pill(t, x.object.kind !== "table" ? "View" : c.readOnly ? "Read-only" : "No primary key: read-only"))).child(duration(d.ms));
+      .child(div().flex_1()).when(!edit, (e) => e.child(pill(t, x.object.kind !== "table" ? "View" : c.readOnly || snapshotOf(x.connection, x.database) ? "Read-only" : "No primary key: read-only"))).child(duration(d.ms));
     const on = {
       sort: (i, cx) => { const name = d.columns[i].name, o = d.order; this.readPage(x, { offset: 0, order: o?.column !== name ? { column: name, desc: false } : o.desc ? null : { column: name, desc: true } }, cx); },
       head: (i, e, cx) => this.openMenu(e, this.columnMenu(g, src, i, { sort: (desc) => (cx) => this.readPage(x, { offset: 0, order: desc === null ? null : { column: d.columns[i].name, desc } }, cx), filter: this.dataFilter(x, i) }), cx),

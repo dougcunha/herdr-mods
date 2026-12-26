@@ -112,10 +112,16 @@ export function split(sql, dialect = {}) {
   return dialect.batch === "go" ? byGo(sql, toks) : bySemicolon(sql, toks, 0, sql.length).map((s) => ({ ...s, count: 1 }));
 }
 
+/** True for a batch that makes or changes a routine, a trigger or a view: in SQL Server it has the whole batch. */
+function isModule(toks, b) {
+  const [a, ...rest] = toks.filter((t) => t.start >= b.start && t.end <= b.end && t.type !== "comment").slice(0, 5).map(up);
+  return (a === "CREATE" || a === "ALTER") && /^(PROC|PROCEDURE|FUNCTION|TRIGGER|VIEW)$/.test(rest[0] === "OR" ? rest[2] : rest[0]);
+}
+
 /** The statement at `offset`: between two `;` (and two GO lines). Just after a `;` it is the one before it. */
 export function statementAt(sql, offset, dialect = {}) {
   const toks = tokens(sql, dialect);
-  const parts = dialect.batch === "go" ? byGo(sql, toks).flatMap((b) => bySemicolon(sql, toks, b.start, b.end)) : bySemicolon(sql, toks, 0, sql.length);
+  const parts = dialect.batch === "go" ? byGo(sql, toks).flatMap((b) => (isModule(toks, b) ? [b] : bySemicolon(sql, toks, b.start, b.end))) : bySemicolon(sql, toks, 0, sql.length);
   if (!parts.length) return null;
   return parts.find((p) => offset >= p.start && offset <= p.end)
     ?? parts.findLast((p) => p.end <= offset && !sql.slice(p.end, offset).includes("\n"))

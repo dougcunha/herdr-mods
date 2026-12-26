@@ -16,7 +16,7 @@ A database client for the Herdr app: a tree of connections and objects, SQL edit
 
 ## How it works
 
-The mod has no database code. `client.js` starts `helper/server.mjs` (Node) and calls it with HTTP on `127.0.0.1` and a token. The helper has the drivers (`helper/drivers/`), 1 session for each editor, the jobs, and the files in `data/db-client/`. `sql-text.js` reads SQL text for both sides: statements, dangerous SQL and SQL that writes. `complete.js` makes the suggestions.
+The mod has no database code. `client.js` starts `helper/server.mjs` (Node) and calls it with HTTP on `127.0.0.1` and a token. The helper has the drivers (`helper/drivers/`), 1 session for each editor, the jobs, and the files in `data/db-client/`. `scripts.js` writes the SQL of the menus of the tree, `explore.js` has the dialogs for dependencies, source search and snapshots. `sql-text.js` reads SQL text for both sides: statements, dangerous SQL and SQL that writes. `complete.js` makes the suggestions.
 
 The editor of Herdr keeps `Tab` and writes a new line at `Ctrl+Enter`. The mod sees the 2 spaces of `Tab` and takes the suggestion, and it takes the new line of `Ctrl+Enter` out before it runs.
 

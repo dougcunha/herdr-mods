@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import driver from "../mods/db-client/helper/drivers/postgres.mjs";
 import { quoteName } from "../mods/db-client/sql-text.js";
-import { checkCancel, checkDriver, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
+import { checkCancel, checkDriver, checkScripts, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
 
 const url = process.env.DB_CLIENT_PG ? new URL(process.env.DB_CLIENT_PG) : null, q = (n) => quoteName(n, driver.dialect);
 const base = url && { host: url.hostname, port: url.port, user: url.username, password: url.password };
@@ -31,6 +31,22 @@ test("PostgreSQL", { skip: !url || !packages, timeout: 60_000 }, async (t) => {
       await checkSources(driver, s, [["trigger", "tr_child", "child"], ["sequence", "sq"], ["type", "pair", "composite"], ["type", "size", "enum"], ["type", "span", "range"], ["type", "positive", "domain"], ["materialized view", "mv"]]);
       assert.ok(!(await driver.objects(s)).some((o) => /^ident_/.test(o.name) || (o.kind === "type" && o.name === "child")));
       assert.equal((await driver.table(s, { schema: "public", name: "mv" })).columns.length, 1);
+    });
+    await t.test("parameters, links and the search in the source", async () => {
+      for (const sql of ["CREATE PROCEDURE p_child(a int, INOUT total bigint) LANGUAGE plpgsql AS $$ BEGIN SELECT count(*) INTO total FROM child c JOIN public.parent p ON true; END $$", "CREATE FUNCTION f_child(size) RETURNS TABLE(id int) LANGUAGE sql AS $$ SELECT id FROM v_child $$",
+        "CREATE TABLE sized(id int PRIMARY KEY, s size, n int DEFAULT nextval('sq'))"]) await s.run(sql);
+      const list = await driver.objects(s), of = (n) => list.find((o) => o.name === n);
+      assert.deepEqual(await driver.parameters(s, of("p_child")), [{ name: "a", type: "integer", mode: "in" }, { name: "total", type: "bigint", mode: "inout" }]);
+      assert.deepEqual(await driver.parameters(s, of("f_child")), [{ name: "", type: "size", mode: "in" }]);
+      const links = async (kind, name) => { const o = (await driver.objects(s)).find((x) => x.kind === kind && x.name === name), r = await driver.dependencies(s, o); return [r.usedBy, r.uses].map((l) => l.map((x) => x.name)); };
+      assert.deepEqual(await links("table", "child"), [["mv", "p_child", "tr_child", "v_child"], ["parent"]]);
+      assert.deepEqual(await links("table", "sized"), [[], ["size", "sq"]]);
+      assert.deepEqual(await links("view", "v_child"), [["f_child"], ["child"]]);
+      assert.deepEqual((await driver.searchSource(s, "FROM CHILD")).map((x) => x.object.name), ["mv", "p_child", "v_child"]);
+    });
+    await t.test("the scripts of the menus", async () => {
+      const seen = await checkScripts(driver, s, { outside: ["statistics"], may: [[/^(insert|upsert) /, /null/], [/^update ident/, /no column/], [/^move /, /new_schema|owned sequence/], [/^new-trigger child/, /tr_child/], [/^upsert ident/, /no primary key/], [/^new-key /, /other_table/], [/^(truncate|drop|column-drop|index-constraint|key-drop|schema-drop) /, /foreign key|depend/], [/^column-(type|null) /, /used by a view|identity|primary key|trigger|contains null/]] });
+      assert.ok(["execute", "modify", "refresh", "disable", "value", "move", "schema-cascade", "index-constraint", "key-rename", "new function"].every((x) => seen.has(x)));
     });
     await t.test("exact values", async () => {
       const r = await s.run("SELECT 9007199254740993::bigint, 1.10::numeric, '2024-01-02 03:04:05.123456'::timestamp, true, NULL::int, '\\x01ff'::bytea, '{\"a\": 1}'::jsonb, 'ok'::mood, ARRAY[1,2]");

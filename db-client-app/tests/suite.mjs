@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { dropSql, quoteName, quotePath } from "../mods/db-client/sql-text.js";
+import { ACTIONS, PARTS, actionsFor, scriptText } from "../mods/db-client/scripts.js";
+import { dropSql, quoteName, quotePath, split } from "../mods/db-client/sql-text.js";
 
 export const packages = process.env.DB_CLIENT_PACKAGES;
 export const load = async (name) => createRequire(join(packages, "package.json"))(name);
@@ -75,6 +76,33 @@ export async function checkSources(driver, s, names) {
     await s.run(sql);
     assert.equal(await driver.source(s, await find(kind, name)), sql);
   }
+}
+
+/** Runs each script of the menus for each object, and for each part of the tables, and rolls it back.
+ *  `may`: [[pattern of "<action> <name>", pattern of the error]] for the scripts that need a change of the person first. */
+export async function checkScripts(driver, s, { may = [], outside = [] }) {
+  const d = driver.dialect, seen = new Set(), wrong = [];
+  const run = async (action, o, p = null) => {
+    const c = { id: driver.id, d, o, p }, needs = (p ? PARTS : ACTIONS)[action].needs, id = `${action} ${p?.name ?? o.name}`;
+    if (needs === "table") c.info = await driver.table(s, o);
+    if (needs === "source") c.source = await driver.source(s, o);
+    if (needs === "parameters") c.params = await driver.parameters(s, o);
+    seen.add(action);
+    let error = null, sql = "";
+    if (!outside.includes(action)) await s.run(d.tx.begin);
+    try { sql = scriptText(action, c); for (const part of split(sql, d)) await s.run(part.text); } catch (e) { error = e; }
+    if (await s.transaction()) await s.run(d.tx.rollback);
+    if (error && !may.some(([a, b]) => a.test(id) && b.test(error.message))) wrong.push(`${id}: ${error?.message ?? "no error"}\n${sql}`);
+  };
+  for (const o of await driver.objects(s)) {
+    for (const a of actionsFor(driver.id, o)) await run(a.action, o);
+    if (o.kind !== "table") continue;
+    const i = await driver.table(s, o);
+    for (const p of [...i.columns.map((x) => ({ ...x, what: "column" })), ...i.indexes.map((x) => ({ ...x, what: "index" })), ...i.keys.map((x) => ({ ...x, what: "key" }))]) for (const a of actionsFor(driver.id, o, p)) await run(a.action, o, p);
+  }
+  for (const o of [{ kind: "schema", name: d.defaultSchema, schema: d.defaultSchema }, { kind: "database", name: "x", schemas: driver.features.schemas }]) for (const a of actionsFor(driver.id, o)) await run(a.action, o);
+  assert.deepEqual(wrong, []);
+  return seen;
 }
 
 /** A query that takes seconds stops soon after cancel(). */

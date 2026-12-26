@@ -27,6 +27,10 @@ export const maxRows = () => { const n = Number(shared("db-client.maxRows")); re
 export const connection = (id) => S.connections.find((c) => c.id === id) ?? null;
 export const driver = (id) => S.drivers.find((d) => d.id === id) ?? null;
 export const driverOf = (id) => driver(connection(id)?.driver);
+/** The name of the database that a snapshot belongs to, or null. A snapshot is read-only. */
+export const snapshotOf = (id, database) => (S.data.get(id) ?? []).find((d) => d.name === database)?.snapshotOf ?? null;
+/** The name of a snapshot without the name of its database, which is above it: 2 long names look the same when they are cut. */
+export const snapshotLabel = (d) => (d.name.startsWith(`${d.snapshotOf}_`) ? `…${d.name.slice(d.snapshotOf.length + 1)}` : d.name);
 export const dialectOf = (id) => driverOf(id)?.dialect ?? {};
 export const activeTab = () => S.tabs.find((x) => x.id === S.active) ?? null;
 export const uid = () => Math.random().toString(36).slice(2, 10);
