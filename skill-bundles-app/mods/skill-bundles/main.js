@@ -125,6 +125,7 @@ export default class SkillBundles extends View {
     this.fetchingChannels = false;
 
     // Filters & sorting
+    this.filtersTab = null;
     this.pf = { state: "all", bundle: "all", attrs: new Set(), sort: "grouped" };
     this.cf = { source: "all", proj: "all", bundle: "all", attrs: new Set(), sort: "name" };
 
@@ -196,6 +197,7 @@ export default class SkillBundles extends View {
         // shared job lets only one act.
         if (c === "update-offered") { this.applyOffered(cx); continue; }
         if (this.part === "status") { if (c === "open") this.openDialog(); continue; }
+        if (c === "filters") this.toggleFilters(cx);
         if (c === "fetch") this.reload(cx, true);
         if (c === "add") { this.subMode = null; this.setTab("catalog", cx); }
         if (c === "sync" && this.linkable()) this.syncAll(cx);
@@ -974,7 +976,7 @@ export default class SkillBundles extends View {
   // ---- inspector & folder opening ---------------------------------------------------------
 
   selectSkill(item, cx, openNarrow = true) {
-    if (!item) { this.selected = null; this.detailOpen = false; cx.notify(); return; }
+    if (!item) { this.selected = null; this.detailOpen = false; return; }
     this.selected = {
       key: item.key ?? `proj:${item.name}`,
       name: item.name,
@@ -986,7 +988,6 @@ export default class SkillBundles extends View {
     this.curatingSkill = null;
     this.detailOpen = openNarrow;
     if (this.selected.dir) this.loadInspect(cx, this.selected.dir);
-    cx.notify();
   }
 
   loadInspect(cx, dir) {
@@ -1286,7 +1287,7 @@ export default class SkillBundles extends View {
   // ---- views & navigation -----------------------------------------------------------------
 
   openDialog() {
-    openOverlay({ mod: MOD, kind: "dialog", width: 0.82, height: 0.85, props: { part: "dialog", lang: this.lang } });
+    openOverlay({ mod: MOD, kind: "dialog", width: 1240, height: 820, props: { part: "dialog", lang: this.lang } });
   }
 
   openSettings() {
@@ -1331,6 +1332,11 @@ export default class SkillBundles extends View {
   toggleAttr(target, attr, cx) {
     if (target.attrs.has(attr)) target.attrs.delete(attr);
     else target.attrs.add(attr);
+    cx.notify();
+  }
+
+  toggleFilters(cx) {
+    this.filtersTab = this.filtersTab === this.tab ? null : this.tab;
     cx.notify();
   }
 
@@ -1415,6 +1421,7 @@ export default class SkillBundles extends View {
       catQuery: this.catQuery,
       projQueryText,
       catQueryText,
+      showFilters: this.filtersTab === this.tab,
       pf: this.pf,
       cf: this.cf,
       filteredProjRows,
@@ -1489,6 +1496,7 @@ export default class SkillBundles extends View {
         toggleAddRepo: (cx) => { this.addingRepo = !this.addingRepo; this.repoError = null; cx.notify(); },
         cloneRepo: (cx) => this.cloneAndSelectRepo(cx),
         updateSource: (repo, cx) => this.updateSource(cx, repo),
+        toggleFilters: (cx) => this.toggleFilters(cx),
         pfState: (v, cx) => { this.pf.state = v; cx.notify(); },
         pfBundle: (v, cx) => { this.pf.bundle = v; this.bundleFilterOpen = null; this.bundleQuery?.set_value?.(""); cx.notify(); },
         pfAttr: (v, cx) => this.toggleAttr(this.pf, v, cx),
@@ -1510,7 +1518,7 @@ export default class SkillBundles extends View {
         cfAttr: (v, cx) => this.toggleAttr(this.cf, v, cx),
         cfSort: (v, cx) => { this.cf.sort = v; cx.notify(); },
         clearFilters: (w, cx) => this.clearFilters(w, cx),
-        select: (item, cx) => this.selectSkill(item, cx, true),
+        select: (item, cx) => { this.selectSkill(item, cx, true); cx.notify(); },
         closeDetail: (cx) => { this.detailOpen = false; cx.notify(); },
         detailTab: (t, cx) => { this.detailTab = t; cx.notify(); },
         toggleMdSource: (cx) => { this.mdSource = !this.mdSource; cx.notify(); },
@@ -1545,6 +1553,17 @@ export default class SkillBundles extends View {
     const t = theme();
     const m = this.model();
     if (this.part === "status") return statusView(t, m);
+    // Keep the inspector on a visible result. Narrow panels open only on request.
+    if (m.wide && !m.subMode && !m.curatingSkill && !m.job) {
+      const project = m.tab === "project";
+      const rows = !project ? m.filteredCatalog : m.pf.sort !== "grouped" ? m.filteredProjRows
+        : m.filteredGroups.flatMap((g) => m.collapsed.has(`${g.kind}:${g.key}`) ? [] : g.rows);
+      const current = m.sel && rows.some((r) => m.sel.key === (r.key ?? `proj:${r.name}`));
+      if (!current && (m.sel || rows.length)) {
+        this.selectSkill(rows[0], cx, false);
+        return panelView(t, this.model(), this.keys, settings());
+      }
+    }
     return panelView(t, m, this.keys, settings());
   }
 }

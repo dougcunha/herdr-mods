@@ -96,10 +96,10 @@ function curateInlinePanel(t, m, sel) {
 }
 
 function metricCard(t, label, value, sub, color = t.foreground) {
-  return v_flex().flex_1().min_w(115).p(8).gap(2).rounded(7).bg(t.raised).border_1().border_color(t.border)
-    .child(div().text_size(10.5).text_color(t.dim).child(label))
-    .child(div().text_size(14).font_medium().text_color(color).child(value))
-    .when(Boolean(sub), (e) => e.child(div().text_size(10.5).text_color(t.muted).truncate().child(sub)));
+  return v_flex().flex_1().min_w(132).p(12).gap(5).rounded(10).bg(t.raised).border_1().border_color(t.border)
+    .child(div().text_size(12).text_color(t.muted).child(label))
+    .child(div().text_size(18).font_semibold().text_color(color).child(value))
+    .when(Boolean(sub), (e) => e.child(div().text_size(11.5).text_color(t.muted).truncate().child(sub)));
 }
 
 function overviewTab(t, m, s, sel, meta, inspectData) {
@@ -118,16 +118,16 @@ function overviewTab(t, m, s, sel, meta, inspectData) {
   ].filter(([k]) => (counts[k] ?? 0) > 0);
 
   return div().flex_1().min_h(0).min_w(0).overflow_hidden()
-    .child(v_flex().id("sb-det-overview").size_full().min_h(0).min_w(0).overflow_y_scrollbar().p(12).gap(12)
+    .child(v_flex().id(`sb-det-overview-${sel.key}`).size_full().min_h(0).min_w(0).overflow_y_scrollbar().p(20).gap(18)
       .when(row?.state === "conflict", (e) => e.child(div().p(8).rounded(6).bg(tint(t.ansi1, "18")).border_1().border_color(tint(t.ansi1, "55"))
         .text_size(11.5).text_color(t.ansi1).child(str.conflictDetailBanner)))
-      .when(Boolean(meta), (e) => e.child(h_flex().gap(8).flex_wrap()
+      .child(v_flex().gap(4).min_w(0)
+        .child(div().text_size(14).text_color(desc ? t.foreground : t.dim).child(desc || str.noDescription)))
+      .when(Boolean(meta), (e) => e.child(h_flex().gap(10).flex_wrap()
         .child(metricCard(t, str.contextAlways, meta.manual ? str.contextManualZero : `${formatTokens(meta.alwaysTokens)} tok`, meta.manual ? str.manualBadge : "name + description", meta.manual ? t.muted : t.accent))
         .child(metricCard(t, str.contextOnDemand, `${formatTokens(meta.bodyTokens)} tok`, fill(str.contextLines, { lines: meta.skillMdLines ?? 0, bytes: formatBytes(meta.skillMdBytes ?? 0) })))
         .child(metricCard(t, str.contextRefs, meta.refTokens > 0 ? `${formatTokens(meta.refTokens)} tok` : "0 tok", counts.references > 0 ? fill(str.contextFilesCount, { n: counts.references }) : str.contextRefsHint))
         .child(metricCard(t, str.contextFolder, formatBytes(meta.totalBytes ?? 0), fill(str.contextFilesCount, { n: meta.fileCount ?? 0 })))))
-      .child(v_flex().gap(4).min_w(0)
-        .child(div().text_size(12.5).text_color(desc ? t.foreground : t.dim).child(desc || str.noDescription)))
       .when(Boolean(meta && (meta.manual || meta.argumentHint || meta.userInvocable === false || meta.compatibility || mdEntries.length)), (e) => e
         .child(v_flex().gap(6).p(10).rounded(7).bg(t.surface).border_1().border_color(t.border)
           .child(div().text_size(11).font_medium().text_color(t.muted).child(str.frontmatterTitle))
@@ -244,13 +244,13 @@ export function detailView(t, m, s) {
   const filesCount = inspect?.state === "ready" ? (inspect.data.files?.length ?? 0) : (meta?.fileCount ?? 0);
   const actions = detailActions(t, m, sel);
 
-  return v_flex().flex_1().h_full().min_h(0).min_w(0).overflow_hidden().bg(t.background)
+  return v_flex().flex_1().h_full().min_h(0).min_w(0).overflow_hidden().bg(t.popover)
     // Fixed detail header
-    .child(v_flex().flex_none().px(12).py(10).gap(8).border_b(1).border_color(t.border)
+    .child(v_flex().flex_none().px(20).py(16).gap(10).border_b(1).border_color(t.border)
       .child(h_flex().gap(8).items_center().min_w(0)
         .when(!m.wide, (e) => e.child(button(t, "sb-det-back", str.back, (cx) => m.a.closeDetail(cx), { icon: "back" })))
         .when(Boolean(row), (e) => e.child(div().size(8).flex_none().rounded(4).bg(stateColor(t, row.state))))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_medium().font_family(MONO(s)).child(sel.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(sel.name))
         .when(Boolean(sel.dir), (e) => e.child(iconButton(t, "sb-det-folder", "folder", str.openFolderTip, (cx) => m.a.openFolder(sel.dir, cx)))))
       .child(h_flex().gap(6).flex_wrap().items_center()
         .when(Boolean(row), (e) => e.child(pill(t, str[`state_${row.state}`], stateColor(t, row.state))))
@@ -261,7 +261,7 @@ export function detailView(t, m, s) {
     // Inline curation for Catalog skill
     .when(m.curatingSkill === sel.name, (e) => e.child(curateInlinePanel(t, m, sel)))
     // Sub-tabs: Overview | SKILL.md | Files (N)
-    .child(h_flex().flex_none().px(12).py(6).gap(6).items_center().border_b(1).border_color(t.border).bg(t.surface)
+    .child(h_flex().flex_none().px(20).py(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(chip(t, "sb-dtab-overview", str.detailOverview, m.detailTab === "overview", (cx) => m.a.detailTab("overview", cx)))
       .child(chip(t, "sb-dtab-skillmd", str.detailSkillMd, m.detailTab === "skillmd", (cx) => m.a.detailTab("skillmd", cx)))
       .child(chip(t, "sb-dtab-files", fill(str.detailFiles, { n: filesCount }), m.detailTab === "files", (cx) => m.a.detailTab("files", cx))))

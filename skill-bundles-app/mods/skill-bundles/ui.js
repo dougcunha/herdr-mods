@@ -22,13 +22,13 @@ export function stateColor(t, state) {
   }
 }
 
-export function button(t, id, label, onClick, { kind = "plain", disabled = false, tip = null, icon = null, h = 24 } = {}) {
+export function button(t, id, label, onClick, { kind = "plain", disabled = false, tip = null, icon = null, h = 28 } = {}) {
   const solid = kind === "primary";
-  const fg = disabled ? t.dim : solid ? t.solid_foreground : kind === "danger" ? t.ansi1 : t.foreground;
+  const fg = disabled ? t.dim : solid ? t.accent_foreground : kind === "danger" ? t.ansi1 : t.foreground;
   return h_flex().id(id).h(h).px(9).gap(5).flex_none().items_center().justify_center().rounded(6).text_size(12)
-    .bg(solid && !disabled ? t.solid : t.raised).border_1().border_color(solid && !disabled ? t.solid : t.border)
+    .bg(solid && !disabled ? t.accent : t.raised).border_1().border_color(solid && !disabled ? t.accent : t.border)
     .text_color(fg)
-    .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.bg(solid ? tint(t.solid, "dd") : t.hover)))
+    .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.bg(solid ? tint(t.accent, "dd") : t.hover)))
     .when(Boolean(tip), (e) => e.tooltip(tip))
     .on_mouse_down("left", stop)
     .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onClick(cx); })
@@ -53,14 +53,14 @@ export function pill(t, label, color) {
 }
 
 export function badge(t, label, color = t.muted, bg = null) {
-  return h_flex().h(16).px(5).flex_none().items_center().rounded(4).text_size(10)
+  return h_flex().h(18).px(6).flex_none().items_center().rounded(4).text_size(10)
     .bg(bg ?? tint(color, "1c")).text_color(color)
     .child(label);
 }
 
 export function chip(t, id, label, active, onClick, { tip = null, accentColor = null } = {}) {
   const c = accentColor ?? t.accent;
-  return h_flex().id(id).h(21).px(7).gap(4).flex_none().items_center().rounded(5).text_size(11).cursor_pointer()
+  return h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(5).text_size(11).cursor_pointer()
     .border_1().border_color(active ? c : t.border)
     .bg(active ? tint(c, "22") : t.raised)
     .text_color(active ? c : t.muted)
@@ -78,7 +78,7 @@ export function checkBox(t, on) {
 }
 
 export function field(t, state, icon, onEnter = null, onEscape = null) {
-  return h_flex().flex_1().min_w(0).h(26).px(8).gap(6).items_center().rounded(6).bg(t.background).border_1().border_color(t.input)
+  return h_flex().flex_1().min_w(0).h(32).px(9).gap(6).items_center().rounded(6).bg(t.background).border_1().border_color(t.input)
     .on_mouse_down("left", stop)
     .child(svg(ICON(icon)).size(13).flex_none().text_color(t.dim))
     .child(Input.new(state).flex_1().h_full().text_size(12)

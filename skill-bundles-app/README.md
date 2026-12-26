@@ -82,6 +82,10 @@ A Source can name a repository that is not the Catalog (`owner/repo` on GitHub, 
 
 ## Search, filters, Context footprint and detail inspector
 
+Wide panels select the first visible skill when the current selection leaves the results. In narrow panels, choose a skill to open its details and use Back to return. The list shows a short preview. The overview shows the full description above the token estimates.
+
+Use **Filters** for attributes and sorting in either tab. The number on the button counts selected attributes and a non-default sort. The × beside it clears the search and resets the filters and sorting.
+
 The panel uses a responsive master-detail layout (`960×720` dialog; stacked navigation in narrow panes) with two tabs:
 
 - **Project:** Shows the project's **Context footprint** budget (`Always-loaded` token sum of skills currently on disk, auto vs manual count, and pending tokens for `Missing` skills), state pills, search, filters (State, Bundle, Scripts/References/Manual), and sorting (`Grouped`, `Name`, `Always ↓`, `On-demand ↓`).
