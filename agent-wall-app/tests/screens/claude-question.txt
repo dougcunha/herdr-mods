@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /home/you/project
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Use the AskUserQuestion tool once with exactly 2 single-choice questions:
+  'Which storage engine should the rate limiter use for its counters in
+  production?' header Storage, options 'Redis with a shared cluster for all the
+  regions' and 'In memory' and 'Postgres', each with a description of about 25
+  words; and 'Which size?' header Size with Small and Large.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Storage   Size   Submit
+
+  │ Which storage engine should the rate limiter use for its counters in
+  │ production?
+  ❯ 1. Redis with a shared cluster for all the regions
+       One Redis cluster shared by every region keeps counters consistent
+       across the fleet. It adds a network hop per request and a cross-region
+       dependency to operate and monitor.
+    2. In memory
+       Counters live in each process's memory, so checks are very fast and
+       need no external service. Limits are per instance and are not shared,
+       so enforcement is approximate across replicas.
+    3. Postgres
+       Counters are stored in the existing relational database, reusing
+       infrastructure and transactions you already run. Writes on every
+       request add load and latency that can become a bottleneck at high
+       traffic.
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /home/you/project
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Run exactly this bash command, in one call, unchanged:
+  cat > plan.txt <<'EOF'
+  1. Yes
+  2. No
+
+  ────────────────────────────────────────────────────────────
+  Do you want to proceed?
+  EOF
+
+  Writing plan.txt with the given numbered options and prompt
+  ⎿  $ cat > plan.txt <<'EOF'
+     1. Yes
+     2. No
+     ────────────────────────────────────────────────────────────
+     Do you want to proceed?…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write plan.txt with the given numbered options and prompt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > plan.txt <<'EOF'
+ │ 1. Yes
+ │ 2. No
+ │
+ │ ────────────────────────────────────────────────────────────
+ │ Do you want to proceed?
+ │ EOF
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /home/you/project from this
+      project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

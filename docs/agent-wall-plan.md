@@ -2,7 +2,8 @@
 
 Status: design agreed in the grilling session of 2026-12-26 (4 rounds), and
 the answer mechanism tested with a prototype on the same day. Phase 1 written
-on 2026-12-26 (setup version 259). Phases 2 and 3 are open.
+on 2026-12-26 (setup version 259). Phase 2 written on the same day
+(setup version 260). Phase 3 is open.
 
 ## Goal
 
@@ -79,6 +80,8 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 - Other Prompts of Codex and the plan approval of Claude Code.
 - Windows.
 - Cards of agents on other machines, with a real one.
+- A click on an answer in the app with a real agent. The parser is tested on
+  real screens, and the send with a fake `hc`.
 
 ## Facts from phase 1
 
@@ -90,6 +93,17 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
   needs `hc get` for it.
 - A Tail of 6 lines can cut the question off a menu. Phase 2 shows the
   question apart from the Tail.
+
+## Facts from phase 2
+
+- In a terminal of 80 x 16, the menu loses its top and Claude Code shows
+  `↑ 2 more lines`. The card must not offer buttons then.
+- A command can hold text that looks like a menu. Claude Code draws its own
+  rules from the first column and indents all other text. Codex indents a
+  command as much as its own title, so 2 titles on the screen mean no buttons.
+- The edit menu of Codex shows only the file, not the change: no buttons.
+- The approval of a plan has another frame (`▔`) and an option that wants text:
+  no buttons.
 
 ## Phases
 

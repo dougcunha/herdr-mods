@@ -13,6 +13,8 @@ import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, 
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
 import { tailOf } from "./tail.js";
+import { readPrompt } from "./prompts.js";
+import { sendAnswer } from "./answer.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { demoAgents } from "./demo.js";
 
@@ -32,7 +34,10 @@ const GAP = 12;
 const PAD = 14; // px around the grid
 const SCROLLBAR = 6;
 
-const kitOff = () => { const v = shared(KEY_OFF); return Array.isArray(v) && v.includes(MOD); };
+const SENT_MS = 4000; // the buttons stay off this long after an answer, or until the screen shows another Prompt
+
+const modOff = (name) => { const v = shared(KEY_OFF); return Array.isArray(v) && v.includes(name); };
+const kitOff = () => modOff(MOD);
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
 const lineCount = () => { const n = Number(shared(KEY_LINES)); return LINES.includes(n) ? n : 12; };
 const showIdle = () => shared(KEY_IDLE) !== false;
@@ -53,11 +58,13 @@ function age(since) {
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
 }
 
-/** The names of a card: the space, then the tab name that a person gave, else the title of the agent. */
+/** The names of a card, in the order of agent-cards: the tab first, then the space. A tab without a name of its own
+ *  gives the title of the agent, else the name of its program. */
 function names(a) {
   const program = a.program?.name || a.app || "Agent", tab = String(a.tab_name ?? "").trim();
+  const title = String(a.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim(); // without the status mark that some agents put first
   const named = tab && !/^\d+$/.test(tab) && tab !== program;
-  return { head: a.space_name || program, title: (named ? tab : String(a.title ?? "").trim()) || program };
+  return { head: (named ? tab : title) || program, space: a.space_name || "" };
 }
 
 function waitText(wait) {
@@ -133,6 +140,9 @@ export default class AgentWall extends View {
   initWall(cx) {
     this.width = 0;
     this.open = new Set(); // idle agents that show as full cards
+    this.sent = new Map(); // address -> { sig, key, at }: the last answer
+    this.notes = new Map(); // address -> { sig, text }: why an answer was not sent
+    this.namer = this.kanban = false;
     this.reader = new ScreenReader(async (address) => {
       const r = await hc(["read", address, "--lines", "0"]);
       if (r?.code !== 0) throw new Error(r?.stderr || "hc read failed");
@@ -141,6 +151,8 @@ export default class AgentWall extends View {
     if (checking()) return;
     this.readScreens(cx);
     cx.timer.every(1000, (cx) => this.readScreens(cx));
+    this.findMods(cx);
+    cx.timer.every(60000, (cx) => { if (!kitOff() && window()?.visible !== false) this.findMods(cx); });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = String(await nextCommand());
@@ -150,6 +162,54 @@ export default class AgentWall extends View {
         else if (c === "lines") setShared(KEY_LINES, String(LINES[(LINES.indexOf(lineCount()) + 1) % LINES.length]));
         cx.notify();
       }
+    });
+  }
+
+  /** The rename button opens the tab-namer dialog, and the duplicate button the menu of kanban, as in agent-cards. */
+  findMods(cx) {
+    cx.spawn(async (cx) => {
+      const has = async (name) => { try { return Boolean(await readTextFile(`${appHome()}/mods/${name}/mod.json`)); } catch { return false; } };
+      const [namer, kanban] = [await has("tab-namer"), await has("kanban")];
+      if (namer !== this.namer || kanban !== this.kanban) { Object.assign(this, { namer, kanban }); cx.notify(); }
+    });
+  }
+
+  // ---- answers ----------------------------------------------------------------
+
+  /** The Prompt of a blocked agent, or null when the card must not offer buttons. Parsed once for each text. */
+  promptOf(a) {
+    if (a.status !== "blocked" || a.offline) return null;
+    const entry = a.demo ? null : this.reader.get(a.address), text = a.demo ? a.screen : entry?.text;
+    if (text == null || entry?.failed) return null;
+    const cache = (this.prompts ??= new Map()), hit = cache.get(a.address);
+    if (hit?.text === text) return hit.prompt;
+    const prompt = readPrompt(a.app, text);
+    cache.set(a.address, { text, prompt });
+    return prompt;
+  }
+
+  /** True while an answer to this Prompt is on its way, so a second click sends nothing. */
+  isSent(a, prompt) {
+    const s = this.sent.get(a.address);
+    return Boolean(s && s.sig === prompt.sig && (s.busy || Date.now() - s.at < SENT_MS));
+  }
+
+  answer(a, prompt, key, cx) {
+    if (a.demo || this.isSent(a, prompt)) return;
+    const s = { sig: prompt.sig, key, at: Date.now(), busy: true };
+    this.sent.set(a.address, s);
+    this.notes.delete(a.address);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const problem = await sendAnswer(hc, { address: a.address, app: a.app, prompt, key });
+      Object.assign(s, { busy: false, at: Date.now() });
+      if (problem) {
+        this.sent.delete(a.address);
+        this.notes.set(a.address, { at: Date.now(), text: problem });
+      }
+      cx.notify();
+      await cx.sleep(SENT_MS + 100);
+      cx.notify(); // the buttons come back when the same Prompt is still there, and an old note goes
     });
   }
 
@@ -243,6 +303,10 @@ export default class AgentWall extends View {
     if (this.over !== a.address) return [];
     return [
       ...(a.wait ? [small("notwait", "check", "Not waiting", () => setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn }))] : []),
+      ...(a.tab && this.namer && !modOff("tab-namer") ? [small("rename", "pencil", "Rename the tab",
+        () => openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } }))] : []),
+      ...(a.pane && this.kanban && !modOff("kanban") ? [small("clone", "copy", "Duplicate this agent",
+        () => openOverlay({ mod: "kanban", kind: "popup", width: 270, height: 98, props: { part: "clone-menu", title: `Duplicate ${names(a).head}`, address: a.address } }))] : []),
       ...(a.sub ? [] : [small("pin", "pin", a.pinned ? "Unpin" : "Pin to the top of its status", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), a.pinned)]),
       small("hide", "eye-off", "Hide this agent", () => hide(a.address)),
     ];
@@ -263,12 +327,12 @@ export default class AgentWall extends View {
   }
 
   header(t, a, isHidden, extra = []) {
-    const { head, title } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
-    const sub = [title !== head && title, a.branch].filter(Boolean).join(" · ");
+    const { head, space } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
+    const sub = [a.sub && "Sub-agent", space !== head && space, a.branch].filter(Boolean).join(" · ");
     return h_flex().w_full().px(11).py(9).gap(9).items_center()
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().w_full().truncate().text_size(13).font_bold().text_color(t.foreground).child(a.sub ? `${head} · sub-agent` : head))
+        .child(div().w_full().truncate().text_size(13).font_bold().text_color(t.foreground).child(head))
         .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
       .children(this.actions(t, a, isHidden))
       .children(extra)
@@ -298,6 +362,44 @@ export default class AgentWall extends View {
       .when(Boolean(note), (e) => e.child(div().flex_none().text_color(t.blocked).child(note))));
   }
 
+  /** The Prompt of a blocked agent with one button for each option, in place of the Tail. */
+  promptBox(t, a, prompt) {
+    const sent = this.isSent(a, prompt), last = this.sent.get(a.address);
+    const option = (o) => {
+      const mine = sent && last.key === o.key;
+      return h_flex().id(`aw-answer-${a.address}-${o.key}`).w_full().px(9).py(6).gap(9).items_start().rounded(8)
+        .border_1().border_color(mine ? t.accent : t.border).bg(tint(t.foreground, "0a"))
+        .when(sent && !mine, (e) => e.opacity(0.5))
+        .when(!sent, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent)))
+        .when(o.lasting, (e) => e.tooltip("This also changes what the agent may do later"))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.answer(a, prompt, o.key, cx); })
+        .child(div().size(18).flex_none().rounded(5).flex().items_center().justify_center().text_size(10.5).font_bold()
+          .bg(tint(o.lasting ? t.blocked : t.accent, "26")).text_color(o.lasting ? t.blocked : t.accent).child(o.key))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().w_full().whitespace_normal().text_size(12).line_height("17px").text_color(t.foreground).child(o.label))
+          .when(Boolean(o.about), (e) => e.child(div().w_full().whitespace_normal().text_size(11).line_height("15px").text_color(t.muted).child(o.about))));
+    };
+    return v_flex().w_full().px(11).py(9).gap(7).bg(t.background).border_t(1).border_color(t.border)
+      .child(div().w_full().whitespace_normal().text_size(11).text_color(t.dim).child(prompt.title))
+      .when(Boolean(prompt.body), (e) => e.child(v_flex().w_full().px(8).py(6).rounded(7).bg(tint(t.foreground, "0f"))
+        .font_family(mono()).text_size(11).line_height("16px").text_color(t.foreground)
+        .children(prompt.body.split("\n").map((l) => div().w_full().min_h(16).whitespace_normal().child(l || " ")))))
+      .children(prompt.text.split("\n").map((l) => div().w_full().whitespace_normal().text_size(12.5).line_height("18px").font_medium().text_color(t.foreground).child(l)))
+      .child(v_flex().w_full().gap(5).children(prompt.options.map(option)));
+  }
+
+  /** The last row of a blocked agent: why an answer was not sent, and the way to the terminal. */
+  blockedRow(t, a, prompt) {
+    const note = this.notes.get(a.address), fresh = note && Date.now() - note.at < SENT_MS * 2;
+    const text = fresh ? note.text : prompt?.long ? "Too long for the card. Read it in the terminal." : prompt ? "" : "Answer this one in the terminal.";
+    return h_flex().w_full().px(11).py(7).gap(8).items_center().border_t(1).border_color(t.border)
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(fresh ? t.blocked : t.dim).child(text))
+      .child(h_flex().id(`aw-open-${a.address}`).h(24).px(9).gap(6).flex_none().items_center().rounded(7).text_size(11.5).cursor_pointer()
+        .border_1().border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { cx.stop_propagation(); openTerminal(a); })
+        .child(svg(icon("terminal")).size(12).flex_none().text_color(t.muted)).child("Open terminal"));
+  }
+
   subRow(t, a, s) {
     return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().h(26).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
       .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
@@ -308,9 +410,11 @@ export default class AgentWall extends View {
   }
 
   card(t, { a, subs }, width, extra) {
+    const prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
     return this.frame(t, a, width).child(this.header(t, a, false, extra))
       .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
-      .child(this.tail(t, a))
+      .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
+      .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
       .children(subs.map((s) => this.subRow(t, a, s)));
   }
 
@@ -466,7 +570,7 @@ export default class AgentWall extends View {
     return h_flex().id("aw-title").size_full().pl(12).pr(6).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .when(Boolean(status), (e) => e.child(this.mark(t, status)))
       .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(this.props.head ?? "Terminal"))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.props.title ?? ""))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.props.space ?? ""))
       .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: "Close the terminal. The agent keeps running.", size: 26, glyph: 13 }));
   }
 

@@ -1,0 +1,16 @@
+ Create files a1-a9 and b1-b8 in the working directory
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch a1.txt && touch a2.txt && touch a3.txt && touch a4.txt && touch a5.txt
+ │  && touch a6.txt && touch a7.txt && touch a8.txt && touch a9.txt && touch
+ │  b1.txt && touch b2.txt && touch b3.txt && touch b4.txt && touch b5.txt &&
+ │  touch b6.txt && touch b7.txt && touch b8.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch a1.txt, touch a2.txt, touch a3.txt,
+      touch a4.txt, and touch a5.txt commands in
+      /home/you/project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 2 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

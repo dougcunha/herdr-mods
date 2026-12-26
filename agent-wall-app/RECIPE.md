@@ -8,7 +8,9 @@ A Herdr app layout (`agent-wall`) and its mod: each agent is a card with the las
 
 - **Bar** (44 px, `chrome`, `window_drag`): a 28 px tile (a bell in `blocked` when an agent needs the person), the title over the count, a search box (200 px), a 6 / 12 / 20 lines switch, the Idle and Hidden chips, New agent (opens `new-menu`), Theme, Settings, the layout switch, the window buttons when `window().buttons`.
 - **Grid** (14 px padding, 12 px gap): cards of equal width, at least 360 px, as many columns as fit.
-- **Card** (12 px radius, `surface`; border `blocked` or `done` in those statuses): a header with a 28 px program tile, the space (bold), the title and the branch, the status with its mark and age; then the Tail, mono 11 px, on `background`, in a box of a fixed height with the text at the bottom; then one 26 px row for each sub-agent.
+- **Card** (12 px radius, `surface`; border `blocked` or `done` in those statuses): a header with a 28 px program tile, the tab name or the title (bold), the space and the branch, the status with its mark and age; then the Tail, mono 11 px, on `background`, in a box of a fixed height with the text at the bottom; then one 26 px row for each sub-agent.
+- **Prompt** (in place of the Tail of a blocked agent, when `prompts.js` can read the menu): the title, the command or the change in a mono box, the question, one button for each option (a number tile, the label, the description), then a row with **Open terminal**. The height follows the content.
+- **Hover buttons**: rename (`tab-namer`), duplicate (the `clone-menu` of `kanban`), pin, hide.
 - **Idle** and **Hidden** sections at the end: the header only.
 - **Theme list**: a popup (230 px) with `themes()` in 2 groups, Dark and Light, and a row that opens Settings > Look. A click runs `app.theme`. Themes with the name of another layout are left out.
 - **Terminal dialog** (`kind: "dialog"`, because a `"window"` does not give the keyboard to its terminal): 72% x 82%, a 36 px title row (the mod with `part: "title"`) and a `{ "terminal": "<address>" }` block.
@@ -19,6 +21,7 @@ A Herdr app layout (`agent-wall`) and its mod: each agent is a card with the las
 - `wall.js` decides the cards and their order, `reader.js` when a screen is read, `tail.js` which lines show. They import nothing from Herdr: run `node --test agent-wall-app/tests/*.test.mjs`.
 - **Needs you** is only the status `blocked`. See `docs/adr/0002-orthogonal-manual-agent-reminders.md` for the rule.
 - **Tail**: `hc read <t> --lines 0`, without the empty lines at the end. The input box is cut for `claude-code` (2 rules with a `❯` line) and `codex` (the last `›` line), never for a blocked agent.
+- **Quick Answers**: `prompts.js` reads the menu from the screen and returns null when anything is not as expected (then the card has no buttons). `answer.js` runs `hc get` and `hc read` again, compares the whole menu, and only then runs `hc keys`. See `docs/adr/0008-agent-wall-answers-from-the-screen.md`. When an update of an agent changes its menus, save the new screen in `tests/screens/` first.
 - `waiting.js` is a copy of the file of `kanban`, and `tree.js` of `agent-cards`.
 - **Shared state**: `agent-wall.lines` (`"6"`, `"12"`, `"20"`), `agent-wall.showIdle` (`false` hides them), `agent-wall.showHidden`, `agent-wall.query`; from other mods `herdr-mods.hiddenAgents`, `herdr-mods.disabled`, `kanban.waiting`, `kanban.waiting.dismissed`.
 - **Commands**: `agent-wall.lines` (next value), `agent-wall.idle`, `agent-wall.hidden`, `agent-wall.demo` (example cards for the preview image).

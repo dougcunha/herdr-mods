@@ -6,9 +6,9 @@ const make = (address, status, space_name, title, branch, program, minutes, scre
 
 export const demoAgents = () => [
   make("demo1", "blocked", "api-server", "Add rate limits", "feat/rate-limits", claude, 2,
-    "● The limiter is ready. One choice is left before I write the tests.\n\n  Where should the counters live?\n  ❯ 1. Redis\n       Shared by all instances.\n    2. Memory\n       No new service, one counter for each instance.\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel"),
+    `● One choice is left before I write the tests.\n\n${"─".repeat(80)}\n  Ask · Counters\n\n  Where should the counters live?\n\n  ❯ 1. Redis\n       Shared by all instances.\n    2. Memory\n       No new service, one counter for each instance.\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel`, { app: "claude-code" }),
   make("demo2", "blocked", "web-client", "Update dependencies", "chore/deps", codex, 6,
-    "• The lock file is out of date.\n\n  Would you like to run the following command?\n\n  $ npm install\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel"),
+    "• The lock file is out of date.\n\n  Would you like to run the following command?\n\n  Reason: Update the lock file?\n\n  $ npm install\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `npm install` (p)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel", { app: "codex" }),
   make("demo3", "done", "docs-site", "Rewrite the install guide", "docs/install", claude, 1,
     "● The install guide now has one path for each system.\n\n  • Windows, macOS and Linux have their own section.\n  • The old screenshots are gone.\n  • All links work.\n\n  Do you want me to open a pull request?"),
   make("demo4", "working", "api-server", "Fix the flaky login test", "fix/login-test", claude, 4,

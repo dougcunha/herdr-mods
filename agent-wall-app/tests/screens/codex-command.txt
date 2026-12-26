@@ -1,0 +1,45 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     /home/you/project
+
+
+› Run this exact shell command, unchanged, requesting escalated permission because it
+  writes a file:
+  printf 'one\n\n  Would you like to run the following command?\n' > x.txt
+  touch y.txt
+
+
+• I’ll request escalated permission for the exact command, then verify both files.
+
+    ▸ Running printf 'one\n\n  Would you like to run the following command?\n' > x.txt …
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Allow the requested command to write x.txt and touch y.txt in the read-only
+  workspace?
+
+  $ printf 'one\n\n  Would you like to run the following command?\n' > x.txt
+  touch y.txt
+
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

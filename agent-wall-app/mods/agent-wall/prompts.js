@@ -1,0 +1,137 @@
+// Reads the Prompt (a menu) that a blocked agent shows, from the text of its screen. See docs/adr/0008.
+// Rule of this file: when anything is not exactly as expected, return null. The card then only offers
+// "Open terminal". A wrong button is worse than no button. No imports, so a plain Node script can test it.
+
+/** The longest body (a command or a change) that a card shows whole. */
+export const MAX_BODY_LINES = 16;
+export const MAX_BODY_CHARS = 900;
+
+const FREE_TEXT = /^Type something else\b/i;
+/** Options that change what the agent may do later, not only now. */
+const LASTING = /\b(always|don['’]t ask again|auto mode|accept edits|for this session|for these files)\b/i;
+/** Signs that a part of the menu is not on the screen. */
+const CUT = /^\s*[…↑↓]?\s*\+?\d+ (more )?lines?\b|…\s*$|\bctrl\+\w to (expand|show)/i;
+/** Characters that can make a text look different from what it is: direction marks, zero width, control. */
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+const BOX = /[│┌┐└┘├┤║╔╗╚╝]/;
+
+const trimBlank = (lines) => {
+  let a = 0, b = lines.length;
+  while (a < b && !lines[a].trim()) a++;
+  while (b > a && !lines[b - 1].trim()) b--;
+  return lines.slice(a, b);
+};
+
+/** Takes away the indent that all lines share. */
+function dedent(lines) {
+  const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+  return Number.isFinite(indent) ? lines.map((l) => l.slice(indent)) : lines;
+}
+
+/**
+ * The options at the end of `lines`: "❯ 1. Label" with more text on the lines below. Returns { at, options }, or null when
+ * the numbers are not 1, 2, 3… or not exactly 1 option has the cursor.
+ */
+function readOptions(lines, cursor) {
+  const start = new RegExp(`^(\\s*)(${cursor}\\s+)?(\\d)\\. (\\S.*)$`);
+  const found = [];
+  let next = null;
+  // From the end: the last option gives the highest number, and each one above must have 1 less.
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = start.exec(lines[i]);
+    if (!m) continue;
+    const n = Number(m[3]);
+    if (next !== null && n !== next) return null;
+    found.unshift({ at: i, key: m[3], label: m[4].trim(), here: Boolean(m[2]) });
+    next = n - 1;
+    if (n === 1) break;
+  }
+  if (found.length < 2 || found[0].key !== "1" || found.filter((o) => o.here).length !== 1) return null;
+  const options = found.map((o, i) => {
+    const more = lines.slice(o.at + 1, found[i + 1]?.at ?? lines.length).map((l) => l.trim()).filter(Boolean).join(" ");
+    return { key: o.key, label: o.label, more };
+  });
+  return { at: found[0].at, options };
+}
+
+function finish({ kind, title, text, body, options }) {
+  const all = [title, text, body, ...options.flatMap((o) => [o.label, o.more])].join("\n");
+  if (!text || HIDDEN.test(all.replace(/\n/g, ""))) return null;
+  if (options.some((o) => BOX.test(o.label + o.more) || /^\[.?\]/.test(o.label))) return null;
+  const lines = body ? body.split("\n") : [];
+  if (lines.some((l) => CUT.test(l)) || options.some((o) => CUT.test(o.label) || CUT.test(o.more))) return null;
+  const shown = options.filter((o) => !FREE_TEXT.test(o.label));
+  if (!shown.length) return null;
+  return {
+    kind, title, text, body, long: lines.length > MAX_BODY_LINES || body.length > MAX_BODY_CHARS,
+    // In a permission menu, the text below a label is the rest of the label. In a question, it describes the option.
+    options: shown.map((o) => ({
+      key: o.key, label: kind === "permission" && o.more ? `${o.label} ${o.more}` : o.label, about: kind === "permission" ? "" : o.more,
+      lasting: kind === "permission" && LASTING.test(`${o.label} ${o.more}`),
+    })),
+    sig: JSON.stringify([kind, title, text, body, options.map((o) => [o.key, o.label, o.more])]),
+  };
+}
+
+/** Claude Code draws a rule from the first column, then the menu. All text of the menu has an indent. */
+function claude(lines) {
+  if (!/\besc to cancel$/.test(lines[lines.length - 1])) return null;
+  let top = -1;
+  for (let i = lines.length - 1; i >= 0 && top < 0; i--) {
+    if (/^▔/.test(lines[i])) return null; // the approval of a plan
+    if (/^─{20,}$/.test(lines[i])) top = i;
+  }
+  if (top < 0) return null; // the menu is taller than the screen
+  const menu = lines.slice(top + 1, -1);
+  if (menu.some((l) => /^\s*[↑↓] \d+ more/.test(l))) return null;
+  const frames = menu.flatMap((l, i) => (/^╌{20,}$/.test(l) ? [i] : []));
+
+  if (/^\s+Ask\b/.test(menu[0] ?? "")) {
+    if (frames.length || !/enter to select/.test(lines[lines.length - 1])) return null;
+    const found = readOptions(menu, "❯");
+    if (!found) return null;
+    const head = trimBlank(menu.slice(1, found.at)).map((l) => l.trim());
+    // A question of more than 1 line has a bar at the left of each line.
+    const text = head.every((l) => l.startsWith("│")) ? head.map((l) => l.slice(1).trim()).join(" ") : head.join("\n");
+    return finish({ kind: "question", title: "Question", text, body: "", options: found.options });
+  }
+
+  // A permission: title, then the command or the change between 2 dashed lines, then the question.
+  if (frames.length !== 2 || frames[1] - frames[0] < 2) return null;
+  const head = trimBlank(menu.slice(0, frames[0])).map((l) => l.trim()).filter(Boolean);
+  let inner = trimBlank(menu.slice(frames[0] + 1, frames[1]));
+  if (inner.every((l) => /^ │/.test(l))) inner = inner.map((l) => l.replace(/^ │ ?/, ""));
+  const tail = menu.slice(frames[1] + 1), found = readOptions(tail, "❯");
+  if (!found || !head.length || !inner.length) return null;
+  const text = trimBlank(tail.slice(0, found.at)).map((l) => l.trim()).join(" ");
+  if (!/^Do you want to .*\?$/.test(text)) return null;
+  return finish({ kind: "permission", title: head.join(" · "), text, body: dedent(inner).join("\n"), options: found.options });
+}
+
+/** Codex has no frame around the menu. Only its command menu shows all that the person approves. */
+function codex(lines) {
+  if (lines[lines.length - 1] !== "  Press enter to confirm or esc to cancel") return null;
+  const TITLE = "  Would you like to run the following command?";
+  const tops = lines.flatMap((l, i) => (l === TITLE ? [i] : []));
+  if (tops.length !== 1) return null; // 2 of them: a command that holds the same words
+  const menu = lines.slice(tops[0] + 1, -1), found = readOptions(menu, "›");
+  if (!found) return null;
+  const inner = trimBlank(menu.slice(0, found.at));
+  if (inner.filter((l) => /^ {2}\$ \S/.test(l)).length < 1) return null;
+  return finish({ kind: "permission", title: "Command", text: TITLE.trim(), body: dedent(inner).join("\n"), options: found.options });
+}
+
+const READERS = { "claude-code": claude, codex };
+
+/**
+ * The Prompt on `screen` of the agent `app`, or null when the card must not offer buttons:
+ * { kind: "question" | "permission", title, text, body, long, options: [{ key, label, about, lasting }], sig }.
+ * `long`: the body does not fit on a card. `sig`: equal for the same Prompt only.
+ */
+export function readPrompt(app, screen) {
+  const read = READERS[app];
+  if (!read) return null;
+  const lines = String(screen ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return lines.length ? read(lines) : null;
+}

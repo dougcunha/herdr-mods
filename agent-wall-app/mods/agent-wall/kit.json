@@ -1,6 +1,6 @@
 {
   "app": "agent-wall-app",
-  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. A click opens the terminal, ready to type.",
+  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex. A click opens the terminal, ready to type.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
   "settings": [
     {
