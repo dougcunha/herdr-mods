@@ -56,12 +56,13 @@ export default class Handoff extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "demo") Object.assign(this, DEMO());
+        if (c === "demo") { Object.assign(this, DEMO()); this.folder.set_value(this.info.meta.cwd); }
         else if (c === "doc-jev" || c === "doc-agent") this.doc = c.slice(4);
         else if (c === "save") this.save(cx);
         else if (c === "start") this.start(cx);
         else if (c.startsWith("place-")) this.setPlace(c.slice(6), cx);
         else if (c.startsWith("agent-")) this.pickAgent(this.agents.find((a) => a.key === c.slice(6)) ?? this.agent, cx);
+        else if (c === "base") { const b = this.picker?.data?.branches[0]; if (b) this.picker.picked = { ref: b.ref, branch: null }; }
         else if (c === "close") this.close();
         cx.notify();
       }

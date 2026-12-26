@@ -52,6 +52,7 @@ const hiddenAgentSet = () => new Set(hiddenAgentList());
 const modOff = (name) => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes(name); };
 const namerOff = () => modOff("tab-namer");
 const kanbanOff = () => modOff("kanban");
+const handoffOff = () => modOff("handoff");
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -235,10 +236,12 @@ export default class AgentCards extends View {
     // button opens the duplicate menu of the kanban mod, when that mod is installed.
     this.namer = false;
     this.kanban = false;
+    this.handoff = false;
     const installed = async (mod) => { try { return Boolean(await readTextFile(`${appHome()}/mods/${mod}/mod.json`)); } catch { return false; } };
     const findNamer = (cx) => cx.spawn(async (cx) => {
       const [namer, kanban] = [await installed("tab-namer"), await installed("kanban")];
-      if (namer !== this.namer || kanban !== this.kanban) { this.namer = namer; this.kanban = kanban; cx.notify(); }
+      const handoff = await installed("handoff");
+      if (namer !== this.namer || kanban !== this.kanban || handoff !== this.handoff) { this.namer = namer; this.kanban = kanban; this.handoff = handoff; cx.notify(); }
     });
     findNamer(cx);
     cx.timer.every(60000, (cx) => { if (window()?.visible !== false) findNamer(cx); });
@@ -954,6 +957,31 @@ export default class AgentCards extends View {
       .child(svg("mods/agent-cards/copy.svg").size(13));
   }
 
+  // The handoff button needs the session id: Agent Resume writes it on the terminal.
+  canHandoff(a) {
+    if (!this.handoff || handoffOff()) return false;
+    return Boolean(a.demo || terminals().find((x) => x.address === a.address)?.labels?.["resume.session"]);
+  }
+
+  // The handoff button: shown while the pointer is on the card. It opens the Handoff dialog for the
+  // session of this agent.
+  handoffButton(t, a) {
+    return div()
+      .id(`handoff-${a.address}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .text_color(t.dim)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("Handoff: continue in a new session")
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (!a.demo) openOverlay({ mod: "handoff", kind: "dialog", width: 720, height: 720, props: { terminal: a.address } });
+      })
+      .child(svg("mods/agent-cards/handoff.svg").size(13));
+  }
+
   hideAgent(address) {
     if (this.demo) {
       this.demoHidden.add(address);
@@ -1320,6 +1348,7 @@ export default class AgentCards extends View {
               .child(this.remindButton(t, a, info, rem))
               .when(this.namer && !namerOff(), (e) => e.child(this.rename(t, a)))
               .when(this.kanban && !kanbanOff(), (e) => e.child(this.duplicate(t, a)))
+              .when(this.canHandoff(a), (e) => e.child(this.handoffButton(t, a)))
               .when(!isHidden, (e) => e.child(this.hideButton(t, a)))
               .when(Boolean(a.pane), (e) => e.child(this.close(t, a)))
               .child(this.pin(t, a))
@@ -1358,6 +1387,7 @@ export default class AgentCards extends View {
           .when(hovered, (el) => el.child(this.remindButton(t, a, info, rem)))
           .when(hovered && this.namer && !namerOff(), (el) => el.child(this.rename(t, a)))
           .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
+          .when(hovered && this.canHandoff(a), (el) => el.child(this.handoffButton(t, a)))
           .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
           .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
           .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
