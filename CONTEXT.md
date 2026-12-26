@@ -108,7 +108,7 @@ The last lines of the screen of an agent as plain text, without empty lines and 
 _Avoid_: Preview, output, log
 
 **Needs You**:
-The state of an agent that reports `blocked`: it stopped at a menu and cannot continue without the person. An agent that ends its turn with a question in prose does not need you in this sense; it is Done or Idle.
+The state of an agent that reports `blocked`: it stopped at a menu and cannot continue without the person. An agent that ends its turn with a question in prose does not need you in this sense; it is Done or Idle, and can have Loose Questions.
 _Avoid_: HIL, waiting (Waiting is an agent that waits for its own background work)
 
 **Prompt** (Agent Wall):
@@ -118,6 +118,10 @@ _Avoid_: Dialog, form
 **Quick Answer** (Agent Wall):
 One option of a Prompt that the person chooses with a button on the card.
 _Avoid_: Suggestion, auto-reply
+
+**Loose Question** (Agent Wall):
+A question that a finished agent asks in the text of its last answer. A small model finds it, so it is a guess; it never changes the status of the agent.
+_Avoid_: Prompt (that is a menu on the screen), pending
 
 **Reply** (Agent Wall):
 Free text that the person sends from a card to an agent that is not blocked.

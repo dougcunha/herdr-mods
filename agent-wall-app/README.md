@@ -20,17 +20,24 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 | Bar | The number of agents and how many need you, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the settings, the layout switch and the window buttons. |
 | Cards | The name of the tab (or the title of the agent), the space and the Git branch, the status and its age, then the last lines of the terminal. |
 | Questions | An agent of Claude Code or Codex that asks something shows the question and one button for each option, in place of the last lines. |
+| Questions in the last answer | A finished agent that asked something in its text shows the question with buttons below the last lines. Off until you turn it on. |
 | Sub-agents | One line for each agent that this agent started with `hc run`. A sub-agent that needs you also gets a card of its own. |
 | Idle | Small cards at the end, without the terminal. The arrow shows the last lines. |
 
 ## How it behaves
 
-- **Order:** needs you, done, working, waiting, idle. In each status, pinned agents go first and the others keep the order of your spaces and tabs, so a card moves only when its status changes.
-- **Needs you** is only an agent that stopped at a menu: a question with options or a permission request. An agent that ends its turn with a question in its text shows as **Done**, and you can read the question on the card.
+- **Order:** needs you, finished with a question in the last answer, done, working, waiting, idle. In each status, pinned agents go first and the others keep the order of your spaces and tabs, so a card moves only when its status changes.
+- **Needs you** is only an agent that stopped at a menu: a question with options or a permission request. An agent that ends its turn with a question in its text shows as **Done** or **Idle**.
 - **Answer from the card:** click an option. Before it sends the answer, the card reads the terminal again. When the question changed, it sends nothing and tells you.
   - A permission request shows the whole command or change. An option with a number in the "needs you" color also changes what the agent may do later ("always allow", "don't ask again", "auto mode").
   - In a series of questions, the card shows them one by one, then the step that submits the answers.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
+- **Questions in the last answer:** turn it on in the settings. While Agent Wall shows, it looks once at the last answer of each finished Claude Code and Codex agent of this computer. When the answer asks something, the card gets a mark and an accent border, moves up, and shows each question with its options.
+  - 1 question: a click on an option sends it at once. More questions: choose the answers, then **Send** puts them in one message.
+  - The agent gets the question and the option exactly as the card shows them.
+  - **Edit in Reply** puts the questions and your choices in the Reply field, for an answer in your own words. **Dismiss** removes the questions of this answer.
+  - Before it sends, the card looks at the session again. When the agent went on, it sends nothing and tells you.
+  - A small model finds the questions, so it can miss one or word it in another way. The last lines stay above the buttons.
 - **Reply:** click **Reply…** at the bottom of a card, or the arrow button on an idle card, and write to the agent. Enter sends, Shift+Enter starts a new line, Esc closes the field and keeps the text. An agent that works gets the message in its own way: most agents read it at the next step or at the end of the turn. When the terminal holds text that you did not send, the reply waits for it, up to 1 minute. An agent that needs you has no Reply field, because the text would answer its menu.
 - **Click the top or the terminal lines of a card** to open the real terminal over the grid. The keyboard is in the terminal, so you can type at once. Esc goes to the agent: close the terminal with its X or with a click beside it. The agent keeps running.
 - **Settings:** the gear button opens a menu with **Herdr settings** (the theme, the fonts and the rest of the look) and **PowerMods** (the settings of this mod). A theme that you pick while this layout shows is only for this layout.
@@ -46,10 +53,11 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - `hc read <terminal> --lines 0`: every second for an agent that works or needs you (every 5 seconds on another machine), and for the others only when they change. It reads nothing for small cards, or while another layout shows.
 - When you click an option: `hc get`, `hc read` and then `hc keys <terminal> <number>`.
 - When you send a reply: `hc send <terminal> -- <text>`.
+- For **Questions in the last answer**, only when it is on: `node engine/run.mjs`, which reads the session file and sends the last answer to the Jev provider of [Handoff](../handoff-app) (when you set one up and its key is in the environment of Herdr), and then, when there can be a question, to `claude -p --model haiku` or `codex exec -m gpt-6-luna` with your account. Without Jev, the model gets every answer. This applies to all your projects: keep it off when an answer must not leave your computer.
 - For **Waiting**: `hc get <terminal> --json` and the Claude Code session files, as [Kanban](../kanban-app) does.
 
-It writes no file and uses no network.
+With **Questions in the last answer** off, it writes no file and uses no network. With it on, it keeps the questions that it found for 14 days in `~/.config/herdr-app/data/agent-wall/questions/`.
 
 ## Settings
 
-In the **Settings** tab of [PowerMods](../mods-hub-app): the lines on each card, the idle agents and the Waiting status.
+In the **Settings** tab of [PowerMods](../mods-hub-app): the lines on each card, the idle agents, the Waiting status, and the questions in the last answer (on or off, the model, and a test with a made-up answer). The questions need Node.js and the hook of [Agent Resume](../agent-resume-app).

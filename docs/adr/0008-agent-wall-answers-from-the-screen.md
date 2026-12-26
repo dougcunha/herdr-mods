@@ -6,7 +6,7 @@ Agent Wall reads the visible screen of a blocked agent (`hc read`), parses the o
 
 - **Status message (`hc get`, `status.msg`):** Rejected as the source of the options. It is stale in a series, becomes only `permission prompt` for a long command, and Codex sends none. It still gives the `kind` (question or permission).
 - **Transcript of the session:** Rejected as the source. Claude Code writes the structured questions before the answer, but not which question of the series is on the screen, and permission menus are not there.
-- **Guess questions in the prose of a finished agent:** Rejected. It hides the real status, as in ADR 0002.
+- **Guess questions in the prose of a finished agent:** Rejected here, because it hides the real status, as in ADR 0002. ADR 0009 adds it later without a change of the status.
 - **`hc send --force`:** Rejected. It pastes text into a menu.
 
 ## Consequences

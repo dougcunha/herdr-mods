@@ -1,6 +1,6 @@
 {
   "app": "agent-wall-app",
-  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and a Reply field sends text to an agent. A click opens the terminal, ready to type.",
+  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and a Reply field sends text to an agent. It can also find the questions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
   "settings": [
     {
@@ -32,6 +32,42 @@
       "default": true,
       "label": "Waiting status",
       "hint": "Show the Claude Code agents that wait for their background subagents or commands as Waiting. The same switch as in Kanban and Agent Cards."
+    },
+    {
+      "id": "questions",
+      "type": "bool",
+      "key": "agent-wall.questions",
+      "default": false,
+      "label": "Questions in the last answer",
+      "hint": "While Agent Wall shows, looks for questions in the last answer of each finished Claude Code and Codex agent of this computer, and shows them with buttons. The answer goes to the Jev provider of Handoff, when you set one up, and to the model below. It needs Node.js and the hook of Agent Resume."
+    },
+    {
+      "id": "questions-writer",
+      "type": "enum",
+      "key": "agent-wall.questionsWriter",
+      "default": "claude",
+      "label": "Model that lists the questions",
+      "hint": "It runs headless, with your account. With Jev, it runs only when there can be a question.",
+      "options": [
+        { "value": "claude", "label": "Claude Haiku" },
+        { "value": "codex", "label": "GPT Luna" }
+      ]
+    },
+    {
+      "id": "questions-test",
+      "type": "test",
+      "script": "mods/agent-wall/engine/run.mjs",
+      "action": "test",
+      "keys": [
+        "agent-wall.questionsWriter",
+        "handoff.jev",
+        "handoff.jevKeyEnv",
+        "handoff.jevModel",
+        "handoff.jevUrl"
+      ],
+      "label": "Test of the question finder",
+      "button": "Test",
+      "hint": "Sends 1 small made-up answer with the settings above. No text of your sessions."
     }
   ]
 }

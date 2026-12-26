@@ -47,7 +47,7 @@ export function wallCards(agents, terminals) {
       cards.push({ a: own ? { ...own, status: "blocked", sub: true } : cardOfTerminal(r.t, "blocked", a), subs: [] });
     }
   }
-  const rank = (c) => { const i = ORDER.indexOf(c.a.status); return i < 0 ? ORDER.length : i; };
+  const rank = (c) => rankOf(c.a);
   return cards.map((c, i) => ({ c, i }))
     .sort((x, y) => rank(x.c) - rank(y.c) || Number(Boolean(y.c.a.pinned)) - Number(Boolean(x.c.a.pinned)) || x.i - y.i)
     .map((x) => x.c);
@@ -67,17 +67,21 @@ export function withOffline(agents, seen, gone) {
   ];
 }
 
+/** An agent that is finished but asked something in its last answer (see questions.js) comes after the blocked ones. */
+const rankOf = (a) => { const i = ORDER.indexOf(a.status); return a.asks ? 0.5 : i < 0 ? ORDER.length : i; };
+
 /** Splits the cards: the grid, the idle ones and the hidden ones. `count`: agents that need the person. */
 export function sections(cards, { hidden = new Set(), query = "", branchOf = () => "" } = {}) {
   const q = query.trim().toLowerCase();
   const match = ({ a }) => !q || `${a.title} ${a.program?.name ?? a.app ?? ""} ${a.space_name} ${a.tab_name} ${branchOf(a) ?? ""}`.toLowerCase().includes(q);
   const shown = cards.filter((c) => !hidden.has(c.a.address));
   const away = cards.filter((c) => hidden.has(c.a.address));
+  const small = (c) => c.a.status === "idle" && !c.a.asks;
   return {
-    main: shown.filter((c) => c.a.status !== "idle" && match(c)),
-    idle: shown.filter((c) => c.a.status === "idle" && match(c)),
+    main: shown.filter((c) => !small(c) && match(c)),
+    idle: shown.filter((c) => small(c) && match(c)),
     hidden: away.filter(match),
-    total: shown.length, idleTotal: shown.filter((c) => c.a.status === "idle").length, hiddenTotal: away.length,
+    total: shown.length, idleTotal: shown.filter(small).length, hiddenTotal: away.length,
     need: shown.filter((c) => c.a.status === "blocked" && !c.a.offline).length,
     hiddenNeed: away.some((c) => c.a.status === "blocked"),
   };

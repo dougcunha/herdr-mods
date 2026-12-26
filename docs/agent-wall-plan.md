@@ -35,6 +35,7 @@ The reason for reading the screen is in
 | Needs you | Only the status `blocked`. |
 | Quick Answers | Claude Code and Codex. One single-choice Prompt at a time; a series moves on after each answer. |
 | No Quick Answer | Multiple choice, "Type something else", a command that does not fit, an other agent, or a screen that the parser does not know: only **Open terminal**. |
+| Loose Questions | Off by default. Jev filters, a small model lists the questions with options. Only while the layout shows, only local agents. 1 question sends on a click, more go in one message. The status does not change. |
 | Reply | A text field on done, idle and working agents. Never on a blocked agent, never with `--force`. |
 | Click on a card | Opens the real terminal in a dialog over the grid, with a title bar and a close button (Esc goes to the agent). The keyboard is in the terminal at once. |
 | Other machines | Included, read less often. When the machine is gone, the card keeps the last Tail with a notice. |
@@ -115,6 +116,25 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 - A program can report a status with `ESC ] 7501 ; state=idle:app=<name> ESC \`.
   A script that prints it and runs `cat` is a safe agent for tests.
 
+## Facts from phase 4
+
+Tested with the 17 last answers of one session (in Portuguese), and with 5
+made-up answers in English.
+
+- Jev (`jev-1.16`) answered in 0.3 to 0.7 s. The 11 clear requests got 0.98 or
+  more, 4 answers without a question got 0.04 or less, and 2 were between. The
+  question "is something pending?" got 0.98 or more for all answers: useless.
+- 2 of the 11 requests had no "?" at all.
+- Haiku took 2 to 6 s, and 13 s for a list of 5 questions, at about 0.0006 USD
+  for each answer. Luna took 3 to 5 s with the made-up answers.
+- When the model also wrote the message for the agent, it added words that the
+  person did not say ("I want to review the documents first"). So the mod sends
+  only the question and the label that the card shows.
+
+A click on the option of 1 question works with a real Claude Code agent (Linux).
+Not tested yet: more than 1 question in the app, Luna with real answers, and
+Windows. Agents on other machines get no Loose Questions.
+
 ## Facts about images
 
 - Tested with herdr-core 0.1.23: a view that attaches before a program draws an
@@ -130,6 +150,7 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 2. **Quick Answers:** a parser for each agent as a pure module, with tests on
    saved screens; the second read before the key press; the permission rule.
 3. **Reply** on done, idle and working agents.
+4. **Loose Questions** in the last answer of finished agents (setup version 265).
 
 Each phase follows `AGENTS.md`: `kitOff()`, `kit.json`, the icon in
 `mods-hub/icons.js`, `preview.png`, the setup version with

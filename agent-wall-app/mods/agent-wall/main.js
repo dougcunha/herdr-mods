@@ -17,6 +17,7 @@ import { readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
+import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
 import { demoAgents } from "./demo.js";
 
 const KEY_OFF = "herdr-mods.disabled";
@@ -27,6 +28,10 @@ const KEY_LINES = "agent-wall.lines"; // "6" | "12" | "20"
 const KEY_IDLE = "agent-wall.showIdle"; // false: no idle agents
 const KEY_SHOW_HIDDEN = "agent-wall.showHidden"; // true: the hidden agents show at the end
 const KEY_QUERY = "agent-wall.query";
+const KEY_QUESTIONS = "agent-wall.questions"; // true: look for questions in the last answer of finished agents
+const KEY_WRITER = "agent-wall.questionsWriter"; // "claude" | "codex": the small model that lists them
+const KEY_CLOSED = "agent-wall.questionsClosed"; // { "<terminal>": key of the answer that was answered or dismissed }
+const JEV_KEYS = ["handoff.jev", "handoff.jevKeyEnv", "handoff.jevModel", "handoff.jevUrl"]; // the provider that handoff uses
 const KEY_DEMO = "agent-wall.demo";
 
 const LINES = [6, 12, 20];
@@ -43,6 +48,8 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const lineCount = () => { const n = Number(shared(KEY_LINES)); return LINES.includes(n) ? n : 12; };
 const showIdle = () => shared(KEY_IDLE) !== false;
 const showHidden = () => shared(KEY_SHOW_HIDDEN) === true;
+const questionsOn = () => shared(KEY_QUESTIONS) === true;
+const closedList = () => { const v = shared(KEY_CLOSED); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
 const waitingOn = () => shared(KEY_WAITING) !== "off";
 const hiddenList = () => { const v = shared(KEY_HIDDEN_AGENTS); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
 const hide = (address) => { if (!hiddenList().includes(address)) setShared(KEY_HIDDEN_AGENTS, [...hiddenList(), address]); };
@@ -58,6 +65,18 @@ function age(since) {
   const m = Math.floor((Date.now() - since) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
 }
+
+/** Runs the Node engine that reads the last answer of a session. The text of the answer never comes to the mod. */
+async function engine(action, request) {
+  const r = await exec("node", ["--no-warnings", `${appHome()}/mods/${MOD}/engine/run.mjs`, action, JSON.stringify(request)], { timeout: 120000 });
+  let answer = null;
+  try { answer = JSON.parse(r.stdout.trim().split("\n").pop()); } catch {}
+  if (!answer || answer.error) throw new Error(answer?.error ?? `Node ended with code ${r.code}`);
+  return answer;
+}
+const findQuestions = (session) => engine("find", {
+  ...session, dir: `${appHome()}/data/${MOD}/questions`, writer: shared(KEY_WRITER) ?? "claude", settings: Object.fromEntries(JEV_KEYS.map((k) => [k, shared(k) ?? null])),
+});
 
 /** The names of a card, in the order of agent-cards: the tab first, then the space. A tab without a name of its own
  *  gives the title of the agent, else the name of its program. */
@@ -132,6 +151,7 @@ export default class AgentWall extends View {
     this.notes = new Map(); // address -> { sig, text }: why an answer was not sent
     this.replies = new Map(); // address -> { state, open, busy, error, sentAt, last, before }: the Reply field of a card
     this.namer = this.kanban = false;
+    this.questions = new QuestionTracker(findQuestions);
     this.reader = new ScreenReader(async (address) => {
       const r = await hc(["read", address, "--lines", "0"]);
       if (r?.code !== 0) throw new Error(r?.stderr || "hc read failed");
@@ -147,6 +167,7 @@ export default class AgentWall extends View {
         const c = String(await nextCommand());
         if (c === "demo") setShared(KEY_DEMO, !shared(KEY_DEMO));
         else if (c === "idle") setShared(KEY_IDLE, showIdle() ? false : null);
+        else if (c === "questions") setShared(KEY_QUESTIONS, questionsOn() ? null : true);
         else if (c === "hidden") setShared(KEY_SHOW_HIDDEN, !showHidden());
         else if (c === "lines") setShared(KEY_LINES, String(LINES[(LINES.indexOf(lineCount()) + 1) % LINES.length]));
         cx.notify();
@@ -204,8 +225,9 @@ export default class AgentWall extends View {
 
   // ---- replies ----------------------------------------------------------------
 
-  /** Opens the Reply field of a card. The draft stays when the field closes, until it is sent or the agent goes. */
-  openReply(a, cx) {
+  /** Opens the Reply field of a card. The draft stays when the field closes, until it is sent or the agent goes.
+   *  `text`: goes to the end of the draft. */
+  openReply(a, cx, text = "") {
     if (a.demo) return;
     let r = this.replies.get(a.address);
     if (!r) {
@@ -226,6 +248,12 @@ export default class AgentWall extends View {
         this.reply(a.address, reply, text, cx);
       });
       this.replies.set(a.address, r);
+    }
+    if (text) {
+      const next = r.last.trim() ? `${r.last.trimEnd()}\n\n${text}` : text;
+      Object.assign(r, { last: next, before: next, error: null });
+      r.state.set_value(next);
+      r.state.set_selected_range({ start: next.length, end: next.length });
     }
     r.open = true;
     r.state.focus();
@@ -270,6 +298,59 @@ export default class AgentWall extends View {
     for (const [address, r] of this.replies) if (!live.has(address)) { this.replies.delete(address); r.state.release(); }
   }
 
+  // ---- questions in the last answer ---------------------------------------------
+
+  /** Looks at the last answer of each finished agent of this computer that shows on the wall. */
+  syncQuestions(cx) {
+    if (!questionsOn()) { if (this.questions.entries.size) { this.questions.entries.clear(); cx.notify(); } return; }
+    const known = new Map(terminals().map((x) => [x.address, x])), hidden = new Set(hiddenList()), top = new Set(agents().map((a) => a.address)), list = [];
+    for (const a of this.withWaiting(agents())) {
+      const terminal = known.get(a.address), session = sessionOf(a.app, terminal);
+      if ((a.status !== "done" && a.status !== "idle") || !session || hidden.has(a.address) || top.has(terminal.parent)) continue;
+      list.push({ address: a.address, turn: terminal.turn, ...session });
+    }
+    cx.spawn(async (cx) => { await this.questions.sync(list, () => cx.notify()); });
+  }
+
+  /** The questions of a card: { questions, picks, … }, or null. */
+  questionsOf(a) {
+    if (a.demo) return a.asks ? (this.demoEntry ??= { questions: a.asks, picks: {}, sending: false, error: null }) : null;
+    return questionsOn() ? this.questions.get(a.address, closedList()) : null;
+  }
+
+  /** The card does not show the questions of this answer again. */
+  closeQuestions(a, entry) {
+    const live = new Set(terminals().map((x) => x.address));
+    setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closedList()).filter(([address]) => live.has(address))), [a.address]: entry.key });
+  }
+
+  /** The label of the chosen option of each question, undefined for the ones without a choice. */
+  picked(entry) { return entry.questions.map((q, i) => q.options[entry.picks[i]]); }
+
+  /** A click on an option: 1 question sends at once, more questions wait for the Send button. */
+  pick(a, entry, index, option, cx) {
+    if (a.demo || entry.sending) return;
+    entry.error = null;
+    entry.picks[index] = entry.questions.length > 1 && entry.picks[index] === option ? undefined : option;
+    if (entry.questions.length === 1) this.sendPicked(a, entry, cx);
+    else cx.notify();
+  }
+
+  sendPicked(a, entry, cx) {
+    const labels = this.picked(entry);
+    if (a.demo || entry.sending || labels.some((l) => !l)) return;
+    Object.assign(entry, { sending: true, error: null });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const last = async (session) => (await engine("last", session)).key;
+      entry.error = await sendAnswers({ hc, last, send: (address, text) => sendReply(exec, address, text) }, { address: a.address, entry, text: answerText(entry.questions, labels) });
+      entry.sending = false;
+      if (!entry.error) this.closeQuestions(a, entry);
+      else if (entry.questions.length === 1) entry.picks = {};
+      cx.notify();
+    });
+  }
+
   // ---- data ------------------------------------------------------------------
 
   /** The agents with the Waiting status, as in kanban: a Claude Code agent that looks finished while its subagents run. */
@@ -309,7 +390,7 @@ export default class AgentWall extends View {
     const query = String(shared(KEY_QUERY) ?? "");
     if (shared(KEY_DEMO)) return sections(demoAgents().map((a) => ({ a, subs: a.subs ?? [] })), { query });
     const gone = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
-    const list = withOffline(this.withWaiting(agents()), this.seen, gone);
+    const list = withOffline(this.withWaiting(agents()), this.seen, gone).map((a) => (this.part === "wall" && !a.offline && this.questionsOf(a) ? { ...a, asks: true } : a));
     const branches = new Map(panes().map((p) => [p.pane, p.branch]));
     return sections(wallCards(list, terminals()).map((c) => ({ ...c, a: { ...c.a, branch: branches.get(c.a.pane) ?? "" } })),
       { hidden: new Set(hiddenList()), query, branchOf: (a) => a.branch });
@@ -323,6 +404,7 @@ export default class AgentWall extends View {
   readScreens(cx) {
     if (kitOff() || shared(KEY_DEMO) || window()?.visible === false) return;
     this.pruneReplies();
+    this.syncQuestions(cx);
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
     const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
       address: a.address, status: a.status, sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
@@ -376,7 +458,7 @@ export default class AgentWall extends View {
   frame(t, a, width) {
     const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
     return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
-      .border_1().border_color(hot ? color : a.status === "done" ? tint(color, "88") : t.border)
+      .border_1().border_color(hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
       .when(hot, (e) => e.shadow_md())
       .when(Boolean(a.offline), (e) => e.opacity(0.6))
       .on_hover((on, cx) => {
@@ -396,6 +478,7 @@ export default class AgentWall extends View {
         .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
       .children(this.actions(t, a, isHidden))
       .children(extra)
+      .when(Boolean(a.asks), (e) => e.child(svg(icon("question")).size(14).flex_none().text_color(t.accent)))
       .when(Boolean(machine), (e) => e.child(machineChip(t, `aw-machine-${a.address}`, machine)))
       .when(Boolean(a.pinned) && this.over !== a.address, (e) => e.child(svg(icon("pin")).size(11).flex_none().text_color(t.accent)))
       .child(v_flex().flex_none().items_end().gap(1)
@@ -460,6 +543,36 @@ export default class AgentWall extends View {
         .child(svg(icon("terminal")).size(12).flex_none().text_color(t.muted)).child("Open terminal"));
   }
 
+  /** The questions of the last answer of a finished agent, with one button for each option. The Tail stays above them. */
+  questionBox(t, a, entry) {
+    const { questions, picks, sending } = entry, many = questions.length > 1, missing = this.picked(entry).filter((l) => !l).length;
+    const open = questions.some((q) => !q.options.length);
+    const option = (i, label, n) => {
+      const mine = picks[i] === n;
+      return h_flex().id(`aw-pick-${a.address}-${i}-${n}`).w_full().px(9).py(6).gap(9).items_start().rounded(8)
+        .border_1().border_color(mine ? t.accent : t.border).bg(mine ? tint(t.accent, "1c") : tint(t.foreground, "0a"))
+        .when(sending && !mine, (e) => e.opacity(0.5))
+        .when(!sending, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent)))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.pick(a, entry, i, n, cx); })
+        .child(svg(icon(mine ? "check" : many ? "circle" : "send")).size(12).mt(2).flex_none().text_color(mine ? t.accent : t.dim))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).line_height("17px").text_color(t.foreground).child(label));
+    };
+    const small = (id, label, on, action, strong) => h_flex().id(`aw-${id}-${a.address}`).h(24).px(9).flex_none().items_center().rounded(7).text_size(11.5)
+      .border_1().border_color(strong ? t.solid : t.border).text_color(strong ? t.solid_foreground : t.foreground).when(Boolean(strong), (e) => e.bg(t.solid))
+      .when(!on, (e) => e.opacity(0.45)).when(on, (e) => e.cursor_pointer().hover((s) => (strong ? s.opacity(0.88) : s.bg(t.hover))))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); if (on) action(cx); }).child(label);
+    const note = entry.error ?? (sending ? "Sending. It waits while the terminal holds text that is not sent." : open ? "One answer needs your own words." : many && missing ? `${missing} to answer` : "");
+    return v_flex().w_full().px(11).py(9).gap(9).border_t(1).border_color(t.border).bg(tint(t.accent, "0d"))
+      .children(questions.map((q, i) => v_flex().w_full().gap(5)
+        .child(div().w_full().whitespace_normal().text_size(12.5).line_height("18px").font_medium().text_color(t.foreground).child(many ? `${i + 1}. ${q.question}` : q.question))
+        .children(q.options.map((label, n) => option(i, label, n)))))
+      .child(h_flex().w_full().gap(6).items_center()
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(entry.error ? t.blocked : t.dim).child(note))
+        .child(small("ask-close", "Dismiss", !sending, () => { if (!a.demo) this.closeQuestions(a, entry); }))
+        .child(small("ask-edit", "Edit in Reply", !sending, (cx) => { if (!a.demo) this.openReply(a, cx, answerText(questions, this.picked(entry))); }))
+        .when(many && !open, (e) => e.child(small("ask-send", "Send", !sending && !missing, (cx) => this.sendPicked(a, entry, cx), true))));
+  }
+
   /** The Reply row of a card: a line to click, or the open field. `always`: show the line when the field is closed. */
   replyRow(t, a, always) {
     if (!canReply(a)) return [];
@@ -496,11 +609,12 @@ export default class AgentWall extends View {
   }
 
   card(t, { a, subs }, width, extra) {
-    const prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
+    const asked = a.asks ? this.questionsOf(a) : null, prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
     return this.frame(t, a, width).child(this.header(t, a, false, extra))
       .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
       .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
       .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
+      .when(Boolean(asked), (e) => e.child(this.questionBox(t, a, asked)))
       .children(this.replyRow(t, a, true))
       .children(subs.map((s) => this.subRow(t, a, s)));
   }
