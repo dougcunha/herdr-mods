@@ -1,0 +1,481 @@
+// Agent Wall for the Herdr app: every agent is a card with the last lines of its terminal, in one grid by urgency.
+// One mod, four parts chosen by props.part:
+//   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, layout switch, window buttons
+//   "wall"   the grid of cards; it reads the screens
+//   "title"  the title row of the terminal dialog (the wall opens it, see openTerminal)
+//   "themes" the list of the installed themes, a popup (the bar opens it, see openThemes)
+// The parts share their state through shared().
+import { View, div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, InputState } from "gpui-base";
+import { agents, terminals, panes, spaces, machines, layouts, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
+  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, themes } from "herdr";
+import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
+import { WaitingTracker } from "./waiting.js";
+import { ScreenReader } from "./reader.js";
+import { tailOf } from "./tail.js";
+import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
+import { demoAgents } from "./demo.js";
+
+const KEY_OFF = "herdr-mods.disabled";
+const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents"; // shared with agent-cards and kanban
+const KEY_WAITING = "kanban.waiting"; // "on" | "off", shared with kanban
+const KEY_DISMISSED = "kanban.waiting.dismissed"; // { "<terminal>": turn }, shared with kanban
+const KEY_LINES = "agent-wall.lines"; // "6" | "12" | "20"
+const KEY_IDLE = "agent-wall.showIdle"; // false: no idle agents
+const KEY_SHOW_HIDDEN = "agent-wall.showHidden"; // true: the hidden agents show at the end
+const KEY_QUERY = "agent-wall.query";
+const KEY_DEMO = "agent-wall.demo";
+
+const LINES = [6, 12, 20];
+const LINE_H = 16; // px of one line of a Tail
+const GAP = 12;
+const PAD = 14; // px around the grid
+const SCROLLBAR = 6;
+
+const kitOff = () => { const v = shared(KEY_OFF); return Array.isArray(v) && v.includes(MOD); };
+const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
+const lineCount = () => { const n = Number(shared(KEY_LINES)); return LINES.includes(n) ? n : 12; };
+const showIdle = () => shared(KEY_IDLE) !== false;
+const showHidden = () => shared(KEY_SHOW_HIDDEN) === true;
+const waitingOn = () => shared(KEY_WAITING) !== "off";
+const hiddenList = () => { const v = shared(KEY_HIDDEN_AGENTS); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
+const hide = (address) => { if (!hiddenList().includes(address)) setShared(KEY_HIDDEN_AGENTS, [...hiddenList(), address]); };
+const restore = (address) => setShared(KEY_HIDDEN_AGENTS, hiddenList().filter((a) => a !== address));
+
+const STATUS = { blocked: "Needs you", done: "Done", working: "Working", [WAITING]: "Waiting", idle: "Idle" };
+const statusColor = (t, status) => (status === WAITING ? remoteColor(t) : status === "idle" ? t.dim : t[status] ?? t.dim);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const layoutLabel = (name) => { const s = String(name).replace(/[-_]+/g, " "); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+function age(since) {
+  if (!since) return "";
+  const m = Math.floor((Date.now() - since) / 60000);
+  return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
+}
+
+/** The names of a card: the space, then the tab name that a person gave, else the title of the agent. */
+function names(a) {
+  const program = a.program?.name || a.app || "Agent", tab = String(a.tab_name ?? "").trim();
+  const named = tab && !/^\d+$/.test(tab) && tab !== program;
+  return { head: a.space_name || program, title: (named ? tab : String(a.title ?? "").trim()) || program };
+}
+
+function waitText(wait) {
+  const shells = wait.items.filter((p) => p.kind === "shell").length, others = wait.count - shells;
+  const parts = [others > 0 && plural(others, "subagent"), shells > 0 && plural(shells, "command"), wait.count === 1 && wait.items[0]?.description];
+  return `Waits for ${parts.filter(Boolean).join(" · ")}`;
+}
+
+/** The real terminal in a dialog over the wall. A dialog gives the keyboard to its terminal when it opens; a "window"
+ *  does not, and `pane.focus` picks the pane in the tab. Esc goes to the agent: the X or a click beside it closes it. */
+function openTerminal(a) {
+  if (a.demo || a.offline) return;
+  const title = { mod: MOD, props: { part: "title", terminal: a.address, ...names(a) } };
+  openOverlay({
+    kind: "dialog", width: 0.72, height: 0.82,
+    layout: { type: "column", background: "background", children: [
+      { id: "agent-wall-title", type: "block", size: { px: 36 }, content: title },
+      { id: "agent-wall-terminal", type: "block", content: { terminal: a.address } },
+    ] },
+  });
+}
+
+const THEME_ROW = 30, THEME_HEAD = 26, THEME_PAD = 6, THEME_MAX_H = 460;
+
+/** The themes that fit this layout, dark ones first. A theme with the name of another layout belongs to that layout. */
+function themeList() {
+  const here = shared("layout"), others = new Set(layouts().filter((n) => n !== here));
+  const all = (themes() ?? []).filter((x) => !others.has(x.name)).sort((a, b) => a.name.localeCompare(b.name));
+  return { dark: all.filter((x) => !x.light), light: all.filter((x) => x.light) };
+}
+
+function openThemes() {
+  const { dark, light } = themeList();
+  const height = THEME_PAD * 2 + (dark.length + light.length + 1) * THEME_ROW + (Boolean(dark.length) + Boolean(light.length)) * THEME_HEAD + 9;
+  openOverlay({ mod: MOD, kind: "popup", width: 230, height: Math.min(THEME_MAX_H, height), props: { part: "themes" } });
+}
+
+export default class AgentWall extends View {
+  init(given, cx) {
+    // Read props once and keep them: props() in a later callback can answer for another copy.
+    this.props = (given && Object.keys(given).length ? given : props()) || {};
+    this.part = ["bar", "title", "themes"].includes(this.props.part) ? this.props.part : "wall";
+    if (this.part === "title" || this.part === "themes") return;
+    this.seen = new Map();
+    this.tracker = new WaitingTracker({ hc, home, exec });
+    this.waitSig = null;
+    this.waitBusy = false;
+    cx.timer.every(30000, (cx) => {
+      if (kitOff() || window()?.visible === false) return;
+      if (waitingOn() && this.tracker.waits.size) this.syncWaiting(cx, true);
+      cx.notify(); // keeps the ages fresh
+    });
+    if (this.part === "bar") this.initBar(cx);
+    else this.initWall(cx);
+  }
+
+  initBar(cx) {
+    this.query = InputState.new({ placeholder: "Search agents", value: String(shared(KEY_QUERY) ?? "") });
+    this.query.on("change", () => setShared(KEY_QUERY, this.query.value()));
+    this.switches = []; // the layout.switch entries of dock/panels.json
+    cx.spawn(async (cx) => {
+      for (;;) {
+        try {
+          const list = JSON.parse((await readTextFile(`${appHome()}/dock/panels.json`)) ?? "{}")?.panels;
+          this.switches = (Array.isArray(list) ? list : []).filter((e) => e?.opens === "command" && e.run === "layout.switch" && e.args?.name);
+        } catch {} // a broken file keeps the last good list
+        cx.notify();
+        try { await watchFolder(`${appHome()}/dock`); } catch { return; }
+      }
+    });
+  }
+
+  initWall(cx) {
+    this.width = 0;
+    this.open = new Set(); // idle agents that show as full cards
+    this.reader = new ScreenReader(async (address) => {
+      const r = await hc(["read", address, "--lines", "0"]);
+      if (r?.code !== 0) throw new Error(r?.stderr || "hc read failed");
+      return r.stdout ?? "";
+    });
+    if (checking()) return;
+    this.readScreens(cx);
+    cx.timer.every(1000, (cx) => this.readScreens(cx));
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = String(await nextCommand());
+        if (c === "demo") setShared(KEY_DEMO, !shared(KEY_DEMO));
+        else if (c === "idle") setShared(KEY_IDLE, showIdle() ? false : null);
+        else if (c === "hidden") setShared(KEY_SHOW_HIDDEN, !showHidden());
+        else if (c === "lines") setShared(KEY_LINES, String(LINES[(LINES.indexOf(lineCount()) + 1) % LINES.length]));
+        cx.notify();
+      }
+    });
+  }
+
+  // ---- data ------------------------------------------------------------------
+
+  /** The agents with the Waiting status, as in kanban: a Claude Code agent that looks finished while its subagents run. */
+  withWaiting(list) {
+    if (!waitingOn() || !this.tracker.waits.size) return list;
+    const turns = new Map(terminals().map((x) => [x.address, x.turn])), dismissed = shared(KEY_DISMISSED) ?? {};
+    return list.map((a) => {
+      const w = a.status === "done" || a.status === "idle" ? this.tracker.waits.get(a.address) : null;
+      return w && w.turn === turns.get(a.address) && dismissed[a.address] !== w.turn ? { ...a, status: WAITING, wait: w } : a;
+    });
+  }
+
+  /** Looks at the Claude Code agents that show as Done or Idle, when one of them changed turn. */
+  syncWaiting(cx, again = false) {
+    if (!waitingOn() || shared(KEY_DEMO)) { this.waitSig = null; return; }
+    const turns = new Map(terminals().map((x) => [x.address, x.turn]));
+    const eligible = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"));
+    const sig = eligible.map((a) => `${a.address}:${turns.get(a.address)}`).join("|");
+    if (sig === this.waitSig && !again) return;
+    if (this.waitBusy) { this.waitSig = null; return; } // look again on the next render
+    const cwds = new Map(panes().map((p) => [p.pane, p.cwd]));
+    const candidates = eligible.map((a) => ({ address: a.address, turn: turns.get(a.address), cwd: cwds.get(a.pane) ?? null }));
+    this.waitSig = sig;
+    this.waitBusy = true;
+    const recheck = again ? new Set(this.tracker.waits.keys()) : new Set();
+    cx.spawn(async (cx) => {
+      let changed = false;
+      try { changed = await this.tracker.refresh(candidates, Date.now(), recheck); } catch {}
+      this.waitBusy = false;
+      if (changed) cx.notify();
+      if (this.waitSig === null) this.syncWaiting(cx);
+    });
+  }
+
+  /** The sections of the wall (see wall.js). */
+  data() {
+    const query = String(shared(KEY_QUERY) ?? "");
+    if (shared(KEY_DEMO)) return sections(demoAgents().map((a) => ({ a, subs: a.subs ?? [] })), { query });
+    const gone = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
+    const list = withOffline(this.withWaiting(agents()), this.seen, gone);
+    const branches = new Map(panes().map((p) => [p.pane, p.branch]));
+    return sections(wallCards(list, terminals()).map((c) => ({ ...c, a: { ...c.a, branch: branches.get(c.a.pane) ?? "" } })),
+      { hidden: new Set(hiddenList()), query, branchOf: (a) => a.branch });
+  }
+
+  /** The cards that show a Tail now: only their screens are read. */
+  tailCards(d) {
+    return [...d.main, ...(showIdle() ? d.idle.filter((c) => this.open.has(c.a.address)) : [])];
+  }
+
+  readScreens(cx) {
+    if (kitOff() || shared(KEY_DEMO) || window()?.visible === false) return;
+    const turns = new Map(terminals().map((x) => [x.address, x.turn]));
+    const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
+      address: a.address, status: a.status, sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
+    }));
+    // An offline agent keeps its last text: the reader forgets only the cards that left the wall.
+    const offline = this.tailCards(this.data()).filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
+    cx.spawn(async (cx) => {
+      const done = this.reader.tick(list, () => cx.notify());
+      for (const [address, entry] of offline) if (entry) this.reader.entries.set(address, entry);
+      await done;
+    });
+  }
+
+  // ---- the wall ----------------------------------------------------------------
+
+  mark(t, status) {
+    const color = statusColor(t, status), glyph = (name, size = 14) => svg(icon(name)).size(size).flex_none().text_color(color);
+    if (status === "working") return glyph("spinner").spin(900);
+    if (status === "blocked") return glyph("bell").loop("opacity", { from: 0.3, to: 1, period: 1100 });
+    if (status === WAITING) return glyph("hourglass").loop("opacity", { from: 0.4, to: 1, period: 1800 });
+    return glyph(status === "done" ? "check" : "moon");
+  }
+
+  programIcon(t, a, size) {
+    const p = a.program ?? {};
+    const inner = !p.icon ? svg(icon("bot")).size(size * 0.55).text_color(t.muted)
+      : p.tint ? svg(p.icon).size(size * 0.55).text_color(p.color || t.foreground) : image(p.icon).size(size * 0.6);
+    return div().size(size).rounded(size * 0.32).flex_none().flex().items_center().justify_center().bg(p.tile || tint(t.foreground, "14")).child(inner);
+  }
+
+  /** The buttons at the right end of the first row, while the pointer is on the card. */
+  actions(t, a, isHidden) {
+    const small = (id, symbol, tooltip, action, active) => iconButton(t, `aw-${id}-${a.address}`, symbol, action, { tooltip, size: 20, glyph: 12, active });
+    if (a.demo) return [];
+    if (isHidden) return [small("restore", "eye", "Show this agent again", () => restore(a.address), true)];
+    if (this.over !== a.address) return [];
+    return [
+      ...(a.wait ? [small("notwait", "check", "Not waiting", () => setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn }))] : []),
+      ...(a.sub ? [] : [small("pin", "pin", a.pinned ? "Unpin" : "Pin to the top of its status", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), a.pinned)]),
+      small("hide", "eye-off", "Hide this agent", () => hide(a.address)),
+    ];
+  }
+
+  frame(t, a, width) {
+    const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
+    return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface).cursor_pointer()
+      .border_1().border_color(hot ? color : a.status === "done" ? tint(color, "88") : t.border)
+      .when(hot, (e) => e.shadow_md())
+      .when(Boolean(a.offline), (e) => e.opacity(0.6))
+      .hover((s) => s.bg(t.raised))
+      .on_hover((on, cx) => {
+        const next = on ? a.address : this.over === a.address ? null : this.over;
+        if (next !== this.over) { this.over = next; cx.notify(); }
+      })
+      .on_click(() => openTerminal(a));
+  }
+
+  header(t, a, isHidden, extra = []) {
+    const { head, title } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
+    const sub = [title !== head && title, a.branch].filter(Boolean).join(" · ");
+    return h_flex().w_full().px(11).py(9).gap(9).items_center()
+      .child(this.programIcon(t, a, 28))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().w_full().truncate().text_size(13).font_bold().text_color(t.foreground).child(a.sub ? `${head} · sub-agent` : head))
+        .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
+      .children(this.actions(t, a, isHidden))
+      .children(extra)
+      .when(Boolean(machine), (e) => e.child(machineChip(t, `aw-machine-${a.address}`, machine)))
+      .when(Boolean(a.pinned) && this.over !== a.address, (e) => e.child(svg(icon("pin")).size(11).flex_none().text_color(t.accent)))
+      .child(v_flex().flex_none().items_end().gap(1)
+        .child(h_flex().gap(5).items_center()
+          .child(div().text_size(11).font_medium().text_color(a.status === "idle" ? t.muted : color).child(a.offline ? "Offline" : STATUS[a.status] ?? a.status))
+          .child(this.mark(t, a.status)))
+        .child(div().text_size(10).text_color(t.dim).child(age(a.since))));
+  }
+
+  /** The last lines, at the bottom of a box of a fixed height: a long line wraps and pushes the first lines out. */
+  tail(t, a) {
+    const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
+    const lines = entry?.text == null ? [] : tailOf(entry.text, { app: a.app, status: a.status, count });
+    const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
+    const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
+    // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
+    // window px, so with a zoom of 1.1 a line is not exactly LINE_H.
+    const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * zoom) / zoom;
+    return div().w_full().flex_none().px(11).py(8).bg(t.background).border_t(1).border_color(t.border)
+      .child(v_flex().w_full().h(count * lineH).overflow_hidden().justify_end()
+      .font_family(mono()).text_size(11).line_height(`${lineH}px`).text_color(t.foreground)
+      .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
+      .children(lines.map((l) => div().w_full().flex_none().min_h(lineH).whitespace_normal().child(l || " ")))
+      .when(Boolean(note), (e) => e.child(div().flex_none().text_color(t.blocked).child(note))));
+  }
+
+  subRow(t, a, s) {
+    return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().h(26).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
+      .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
+      .on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }); })
+      .child(this.mark(t, s.status))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(s.name))
+      .child(div().text_size(10.5).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
+  }
+
+  card(t, { a, subs }, width, extra) {
+    return this.frame(t, a, width).child(this.header(t, a, false, extra))
+      .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
+      .child(this.tail(t, a))
+      .children(subs.map((s) => this.subRow(t, a, s)));
+  }
+
+  compactCard(t, { a, subs }, width, isHidden) {
+    const more = isHidden ? [] : [this.expandButton(t, a, false)];
+    return this.frame(t, a, width).child(this.header(t, a, isHidden, more)).children(subs.map((s) => this.subRow(t, a, s)));
+  }
+
+  expandButton(t, a, isOpen) {
+    return iconButton(t, `aw-expand-${a.address}`, isOpen ? "chevron-up" : "chevron-down", (cx) => {
+      if (isOpen) this.open.delete(a.address); else this.open.add(a.address);
+      this.readScreens(cx);
+      cx.notify();
+    }, { tooltip: isOpen ? "Show less" : "Show the last lines", size: 20, glyph: 12 });
+  }
+
+  heading(t, label, count, action) {
+    return h_flex().w_full().gap(8).items_center().pt(4)
+      .child(div().text_size(12).font_medium().text_color(t.muted).child(`${label} · ${count}`))
+      .child(div().h(1).flex_1().bg(t.border))
+      .when(Boolean(action), (e) => e.child(action));
+  }
+
+  wall(t, cx) {
+    const d = this.data(), idle = showIdle() ? d.idle : [], hidden = showHidden() ? d.hidden : [];
+    if (!shared(KEY_DEMO)) setAgentOrder([...d.main, ...d.idle].filter((c) => !c.a.offline).map((c) => c.a.address));
+    const { card: width } = gridOf(Math.max(0, this.width - PAD * 2 - SCROLLBAR), { gap: GAP });
+    const row = (children) => h_flex().w_full().flex_wrap().items_start().gap(GAP).children(children);
+    const query = String(shared(KEY_QUERY) ?? "").trim();
+    const nothing = !d.main.length && !idle.length && !hidden.length;
+    const restoreAll = d.hidden.length > 1 ? div().id("aw-restore-all").px(8).py(3).rounded(6).text_size(11).text_color(t.accent).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click(() => { const gone = new Set(d.hidden.map((c) => c.a.address)); setShared(KEY_HIDDEN_AGENTS, hiddenList().filter((a) => !gone.has(a))); })
+      .child("Restore all") : null;
+    return div().id("agent-wall").size_full().min_h(0).min_w(0).text_color(t.foreground)
+      .on_size_change((size, cx) => {
+        const w = Math.round(size.width / (settings().zoom || 1));
+        if (w !== this.width) { this.width = w; cx.notify(); }
+      })
+      .when(this.width > 0, (e) => e.child(div().id("aw-scroll").size_full().overflow_y_scrollbar().child(v_flex().w_full().p(PAD).gap(GAP)
+        .when(nothing, (e) => e.child(this.emptyState(t, d, query)))
+        .when(d.main.length > 0, (e) => e.child(row(d.main.map((c) => this.card(t, c, width)))))
+        .when(idle.length > 0, (e) => e.child(this.heading(t, "Idle", idle.length))
+          .child(row(idle.map((c) => (this.open.has(c.a.address) ? this.card(t, c, width, [this.expandButton(t, c.a, true)]) : this.compactCard(t, c, width, false))))))
+        .when(hidden.length > 0, (e) => e.child(this.heading(t, "Hidden", hidden.length, restoreAll))
+          .child(row(hidden.map((c) => this.compactCard(t, c, width, true))))))));
+  }
+
+  emptyState(t, d, query) {
+    const [title, hint] = query ? ["No agent matches the search", "Clear the search box to see all agents."]
+      : d.idleTotal ? [`${plural(d.idleTotal, "idle agent")}, not shown`, "Click Idle in the bar to show them."]
+      : d.hiddenTotal ? ["All agents are hidden", "Click Hidden in the bar to show them."]
+      : ["No agents yet", "Click New agent in the bar to start one."];
+    return v_flex().w_full().py(80).gap(6).items_center()
+      .child(svg(icon("bot")).size(28).text_color(t.dim))
+      .child(div().text_size(14).font_medium().child(title))
+      .child(div().text_size(12).text_color(t.muted).child(hint));
+  }
+
+  // ---- the bar -------------------------------------------------------------------
+
+  /** One button for each layout: the one to go back to, the layout.switch entries of dock/panels.json, and this one. */
+  layoutSwitch(t) {
+    const all = layouts(), here = shared("layout"), items = [];
+    const add = (name, label, symbol) => { if (all.includes(name) && !items.some((i) => i.name === name)) items.push({ name, label, symbol }); };
+    const back = [shared("layout.previous"), "main-dock", "main", ...all].find((n) => typeof n === "string" && n !== here && all.includes(n));
+    if (back) add(back, layoutLabel(back), icon("layout-main"));
+    for (const e of this.switches) add(e.args.name, e.label ?? layoutLabel(e.args.name), e.icon ?? icon("layout-main"));
+    add(here, layoutLabel(here), icon("wall"));
+    return h_flex().h(30).flex_none().px(3).gap(2).items_center().rounded(9).bg(t.surface).border_1().border_color(tint(t.foreground, "14"))
+      .children(items.map((it) => div().id(`aw-layout-${it.name}`).h(24).px(7).flex().items_center().rounded(7).cursor_pointer()
+        .tooltip(it.name === here ? `${it.label} (shown now)` : `Go to ${it.label}`)
+        .when(it.name === here, (e) => e.bg(tint(t.accent, "26"))).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
+        .on_click(() => {
+          if (it.name === here) return;
+          setShared("layout.previous", here);
+          run("layout.switch", { name: it.name });
+        })
+        .child(String(it.symbol).endsWith(".svg") ? svg(it.symbol).size(14).text_color(it.name === here ? t.accent : t.muted) : image(it.symbol).size(14))));
+  }
+
+  windowButtons(t) {
+    const w = window(), win = w?.platform === "windows";
+    if (!w?.buttons) return [];
+    const button = (id, glyph, action) => div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7).text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(action).child(glyph);
+    return [h_flex().flex_none().gap(2).items_center()
+      .child(button("aw-min", win ? svg(icon("win-min")).size(16) : "−", () => run("window.minimize")))
+      .child(button("aw-max", win ? svg(icon(w.maximized ? "win-restore" : "win-max")).size(16) : "□", () => run("window.maximize")))
+      .child(button("aw-close", svg(icon(win ? "win-close" : "close")).size(win ? 16 : 13), () => run("window.close")))];
+  }
+
+  /** Opens the settings of this mod in PowerMods, or the settings of Herdr when PowerMods is not installed. */
+  openSettings(cx) {
+    cx.spawn(async () => {
+      let hub = false;
+      try { hub = Boolean(await readTextFile(`${appHome()}/mods/mods-hub/mod.json`)); } catch {}
+      if (!hub) { run("app.settings"); return; }
+      setShared("mods-hub", { ...(shared("mods-hub") ?? {}), tab: "settings", section: MOD });
+      run("mod.open", { name: "mods-hub" });
+    });
+  }
+
+  bar(t) {
+    const off = kitOff(), lights = window()?.platform === "macos" ? 76 : 14;
+    const root = h_flex().id("aw-bar").size_full().min_w(0).pl(lights).pr(10).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border);
+    // Off: the bar keeps the way out of this layout.
+    if (off) return root.child(div().flex_1().text_size(12).text_color(t.muted).child("Agent Wall is off. Turn it on in PowerMods.")).child(this.layoutSwitch(t)).children(this.windowButtons(t));
+    const d = this.data(), lines = lineCount();
+    return root
+      .child(div().size(28).rounded(9).flex_none().flex().items_center().justify_center().bg(tint(d.need ? t.blocked : t.accent, "26"))
+        .child(svg(icon(d.need ? "bell" : "wall")).size(15).text_color(d.need ? t.blocked : t.accent)))
+      .child(v_flex().flex_none()
+        .child(div().text_size(13).font_medium().text_color(t.foreground).child("Agent Wall"))
+        .child(div().text_size(11).text_color(d.need ? t.blocked : t.dim).child(d.need ? `${plural(d.total, "agent")} · ${d.need} need${d.need === 1 ? "s" : ""} you` : plural(d.total, "agent"))))
+      .child(h_flex().id("aw-tools").flex_1().min_w(0).gap(10).items_center().overflow_x_scrollbar()
+        .child(searchBox(t, "aw-search", this.query, () => { this.query.set_value(""); setShared(KEY_QUERY, ""); }))
+        .child(segmented(t, LINES.map((n) => ({ id: `aw-lines-${n}`, label: `${n} lines`, active: n === lines, tooltip: `Show the last ${n} lines on each card`, onClick: () => setShared(KEY_LINES, String(n)) }))))
+        .child(chip(t, "aw-idle", { label: "Idle", symbol: "moon", count: d.idleTotal, on: showIdle(), tooltip: showIdle() ? "Hide all idle agents" : "Show the idle agents" },
+          () => setShared(KEY_IDLE, showIdle() ? false : null)))
+        .when(d.hiddenTotal > 0, (e) => e.child(chip(t, "aw-hidden", { label: "Hidden", symbol: "eye-off", count: d.hiddenTotal, on: showHidden(), alert: d.hiddenNeed,
+          tooltip: showHidden() ? "Close the hidden agents" : "Show the agents that you hid" }, () => setShared(KEY_SHOW_HIDDEN, !showHidden())))))
+      .child(h_flex().id("aw-new").h(28).px(11).gap(6).flex_none().items_center().rounded(8).text_size(12).font_medium().cursor_pointer()
+        .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.88)).on_mouse_down("left", stop)
+        .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))
+        .child(svg(icon("bot")).size(14).text_color(t.solid_foreground)).child("New agent"))
+      .child(iconButton(t, "aw-themes", "palette", () => openThemes(), { tooltip: "Choose the theme of this layout" }))
+      .child(iconButton(t, "aw-settings", "settings", (cx) => this.openSettings(cx), { tooltip: "Open the settings" }))
+      .child(this.layoutSwitch(t)).children(this.windowButtons(t));
+  }
+
+  // ---- the theme list ----------------------------------------------------------------
+
+  /** `app.theme` changes only the shown layout, and Herdr remembers the choice. The list stays open to try more themes. */
+  themeMenu(t) {
+    const { dark, light } = themeList(), now = settings().theme;
+    const head = (label) => h_flex().w_full().h(THEME_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(label);
+    const row = (id, label, on, action) => h_flex().id(`aw-theme-${id}`).w_full().h(THEME_ROW).px(10).gap(8).flex_none().items_center().rounded(6).cursor_pointer()
+      .text_size(12.5).text_color(on ? t.accent : t.foreground).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); action(); })
+      .child(div().flex_1().min_w(0).truncate().child(label))
+      .when(on, (e) => e.child(svg(icon("check")).size(13).flex_none().text_color(t.accent)));
+    const group = (label, list) => (list.length ? [head(label), ...list.map((x) => row(x.name, layoutLabel(x.name), x.name === now, () => run("app.theme", { name: x.name })))] : []);
+    return div().id("aw-theme-list").size_full().overflow_y_scrollbar().child(v_flex().w_full().p(THEME_PAD)
+      .children([...group("Dark", dark), ...group("Light", light)])
+      .child(div().w_full().h(1).my(4).flex_none().bg(t.border))
+      .child(row("more", "More look settings…", false, () => { closeOverlay(props()?.overlay ?? this.props.overlay); run("app.settings", { section: "look" }); })));
+  }
+
+  // ---- the title row of the terminal dialog ------------------------------------------
+
+  title(t) {
+    const a = agents().find((x) => x.address === this.props.terminal), status = a?.status;
+    return h_flex().id("aw-title").size_full().pl(12).pr(6).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .when(Boolean(status), (e) => e.child(this.mark(t, status)))
+      .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(this.props.head ?? "Terminal"))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.props.title ?? ""))
+      .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: "Close the terminal. The agent keeps running.", size: 26, glyph: 13 }));
+  }
+
+  render(cx) {
+    const t = theme();
+    if (this.part === "title") return kitOff() ? offView() : this.title(t);
+    if (this.part === "themes") return kitOff() ? offView() : this.themeMenu(t);
+    if (kitOff()) return this.part === "bar" ? this.bar(t) : offView();
+    this.syncWaiting(cx);
+    return this.part === "bar" ? this.bar(t) : this.wall(t, cx);
+  }
+}

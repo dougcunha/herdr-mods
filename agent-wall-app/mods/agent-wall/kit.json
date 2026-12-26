@@ -1,0 +1,37 @@
+{
+  "app": "agent-wall-app",
+  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. A click opens the terminal, ready to type.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
+  "settings": [
+    {
+      "id": "lines",
+      "type": "enum",
+      "key": "agent-wall.lines",
+      "default": "12",
+      "label": "Lines on each card",
+      "hint": "How many of the last lines of the terminal each card shows.",
+      "options": [
+        { "value": "6", "label": "6" },
+        { "value": "12", "label": "12" },
+        { "value": "20", "label": "20" }
+      ]
+    },
+    {
+      "id": "idle",
+      "type": "bool",
+      "key": "agent-wall.showIdle",
+      "default": true,
+      "label": "Idle agents",
+      "hint": "Show the idle agents as small cards at the end. The Idle button in the bar does the same."
+    },
+    {
+      "id": "waiting",
+      "type": "bool",
+      "key": "kanban.waiting",
+      "values": ["on", "off"],
+      "default": true,
+      "label": "Waiting status",
+      "hint": "Show the Claude Code agents that wait for their background subagents or commands as Waiting. The same switch as in Kanban and Agent Cards."
+    }
+  ]
+}

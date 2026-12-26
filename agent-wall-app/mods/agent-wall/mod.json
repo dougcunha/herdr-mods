@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Agent Wall",
+  "palette": [
+    { "title": "Agent Wall: Show", "command": "layout.switch", "args": { "name": "agent-wall" }, "group": "PowerMods", "words": "agents overview terminals cards layout" }
+  ]
+}

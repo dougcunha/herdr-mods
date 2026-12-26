@@ -59,6 +59,7 @@ Dock uses its own copy of Herdr’s `main` layout. Changes to the built-in layou
 | Tool | What you can do |
 | --- | --- |
 | [Kanban](kanban-app/README.md) | Switch to a board where agents move between status columns. Select a card to open its terminal. |
+| [Agent Wall](agent-wall-app/README.md) | Switch to a grid of cards with the last lines of each agent terminal. The agents that need you come first. |
 | [Space Deck](space-deck-app/README.md) | Pin spaces, add notes, check Git status, and reopen recent projects from the sidebar. |
 | [Repo Launcher](repo-launcher-app/README.md) | Press `Ctrl+P` to find a repository and open a terminal or agent on the selected machine. |
 | [GitHub Clone](github-clone-app/README.md) | Press `Alt+G` to search GitHub and clone a repository into a new space on a local or remote machine. |

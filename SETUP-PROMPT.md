@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 258 -->
+<!-- herdr-mods-setup-version: 259 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`
@@ -63,6 +63,7 @@ You will install, or update, my Herdr app mods. The Herdr app is already install
 The items marked **Required** in "The items" are always installed: do not ask about them. Ask me which of the optional items below I want, in ONE question with multiple choice (use your question tool when you have one; else a numbered list in one message). Give each choice its name and the line below, and what it runs when that is not only reading.
 
 - `kanban-app`: the Kanban layout, every agent as a card in a column by status.
+- `agent-wall-app`: the Agent Wall layout, every agent as a card with the last lines of its terminal (runs `hc read`).
 - `ci-dash-app`: CI Dash, GitHub Actions runs, dispatch and artifacts in a panel (runs `gh`).
 - `git-dash-app`: Cleanup Dash, the repositories under a base folder with pending work (runs `git`).
 - `agent-resume-app`: Agent Resume, starts the agent sessions again after a reboot (adds hooks to the agents).
@@ -133,7 +134,8 @@ For each item, read the `README.md` and the `RECIPE.md` of its folder before you
 27. `db-client-app`: the `db-client` mod (title "Database"), a client for SQL Server, PostgreSQL and SQLite. It starts its own Node.js helper (`mods/db-client/helper/server.mjs`, Node.js 22.16 or later) that listens only on `127.0.0.1` with a random port and a random token (`data/db-client/helper.json`), and that ends after 10 minutes without use or 1 minute after Herdr closes. At the first use of a driver it runs `npm install --ignore-scripts` in `data/db-client/packages/` (`msnodesqlv8` and `tedious` for SQL Server, `pg` for PostgreSQL). It keeps the passwords in the credential store of the system (`powershell` with PasswordVault, `security` or `secret-tool`), and it runs `pg_dump`, `pg_restore` or `psql` for PostgreSQL backups. When I click **Write**, it runs `claude` or `codex` without a terminal, with the names and types of the tables and columns and no rows. When I click **Send**, it runs `hc send`. When I add a driver plugin from a URL, it runs `git clone`. It writes connections, open tabs, saved queries and the SQL history to `data/db-client/`. Its network calls go to the database servers that I add, the npm registry and the Git URL of a plugin. Do not add connections or `db-client.*` keys for me. Copy `mod.json` first and the folders `helper/` and `icons/` before `main.js`. Its bar entry is the `database` entry of `panels.json`, and its key is in "Configure". Update `mods-hub`, `tabs-dock`, `kanban` and, when it is installed, `power-dock` from this same revision.
 28. `handoff-app`: the `handoff` mod, a dialog that continues an agent session in a new session. Its Node.js program (`mods/handoff/engine/`, Node.js 22.5 or later) reads the session stores of Claude Code, Codex, Antigravity and OpenCode and never writes to them. For a session of another machine, it copies 4 files to `~/.herdr/handoff/` there. When I click **Start** or **Save as handoff**, it sends the conversation to the Jev provider that I chose in its settings, or runs `claude -p` or `codex exec` without a terminal. It writes the documents to `data/handoff/`. It has no bar entry and no default key: the `agent-cards` mod shows its button on each card, and the command palette has an entry. Do not set `handoff.*` keys for me. Copy `mod.json` first and the folder `engine/` before `main.js`. Update `mods-hub` and `agent-cards` from this same revision.
 29. `session-hub-app`: the `session-hub` mod, a dialog with the agent sessions of every machine. Its Node.js program (`mods/session-hub/engine/`, Node.js 22.5 or later) reads the session stores of the agents and never writes to them. For another machine, it copies 2 files to `~/.herdr/session-hub/` there with `hc file write` and runs them with `hc exec`. It keeps the text of the prompts and replies in `data/session-hub/index.db` and the favorites, names and tags in `data/session-hub/marks.json`. No network, except between my machines. Copy `mod.json` first and the folder `engine/` before `main.js`. Its bar entry is the `session-hub` entry of `panels.json`. It has no default key. Its **Handoff** button needs `handoff-app` (item 28): tell me so if I chose only this one. Update `mods-hub` from this same revision.
-30. **Anything new.** List the folders ending in `-app` in the clone. If one is not in this list, it is new since this prompt was written: read its `README.md` and `RECIPE.md`, tell me what it is and what it runs, and add it to the question of "Choose the optional items". Do the same for a mod or a layout that is new inside one of the folders above.
+30. `agent-wall-app`: the `agent-wall` layout and the `agent-wall` mod. Copy `layouts/agent-wall.json` and `layouts/agent-wall.svg` to `~/.config/herdr-app/layouts/`. It reads the screen of each agent with `hc read`, and for the **Waiting** status it reads the Claude Code session files, as `kanban` does. It sends nothing to an agent. Its layout switch entry is the `agent-wall` entry of `panels.json`. It has no default key. Update `mods-hub` from this same revision.
+31. **Anything new.** List the folders ending in `-app` in the clone. If one is not in this list, it is new since this prompt was written: read its `README.md` and `RECIPE.md`, tell me what it is and what it runs, and add it to the question of "Choose the optional items". Do the same for a mod or a layout that is new inside one of the folders above.
 
 Third-party mods (optional). Read the recipe of each one that I chose and tell me what it runs before you copy it:
 
@@ -194,7 +196,7 @@ Use this for every mod folder, theme and hook file that already exists.
 4. **Files that exist only on this machine, in a mod folder:** keep them. They may be mine. If the repository deleted such a file (`git log --diff-filter=D`), tell me and ask.
 5. Copy the files in the order of rule 5, then run `herdr-app check` on the folder.
 
-Layouts (`main-dock.json`, `kanban.json`) are never replaced as a whole: Herdr and the dock write panel blocks into them, and I edit them. For a layout, the baseline is the baseline of the mods of the same app folder (`tabs-dock` for `main-dock`, `kanban` for `kanban`). Run `git diff <baseline> HEAD -- <layout file>` in the clone. No difference: do nothing. A difference: apply only those changes to my file (read `layout()` or the file, then use `layout.set` or edit it), keep my other edits and the blocks that the dock added, and run the "Configure" steps again. If you cannot tell the baseline, show me the difference between my file and the repository's and ask. A layout that points a block to a mod (for example `"mod": "git-client"`) needs that mod installed first.
+Layouts (`main-dock.json`, `kanban.json`, `agent-wall.json`) are never replaced as a whole: Herdr and the dock write panel blocks into them, and I edit them. For a layout, the baseline is the baseline of the mods of the same app folder (`tabs-dock` for `main-dock`, `kanban` for `kanban`, `agent-wall` for `agent-wall`). Run `git diff <baseline> HEAD -- <layout file>` in the clone. No difference: do nothing. A difference: apply only those changes to my file (read `layout()` or the file, then use `layout.set` or edit it), keep my other edits and the blocks that the dock added, and run the "Configure" steps again. If you cannot tell the baseline, show me the difference between my file and the repository's and ask. A layout that points a block to a mod (for example `"mod": "git-client"`) needs that mod installed first.
 
 ## Configure
 
@@ -212,6 +214,7 @@ Create the `dock` folder if it does not exist. The base folder of my repositorie
     { "id": "specs", "label": "Specs", "icon": "mods/spec-board/specs.svg", "mod": "spec-board" },
     { "id": "insights", "label": "Insights", "icon": "mods/insights/insights.svg", "mod": "insights", "opens": "tab", "name": "Insights" },
     { "id": "kanban", "label": "Kanban", "icon": "mods/kanban/board.svg", "opens": "command", "run": "layout.switch", "args": { "name": "kanban" } },
+    { "id": "agent-wall", "label": "Agent Wall", "icon": "mods/agent-wall/wall.svg", "opens": "command", "run": "layout.switch", "args": { "name": "agent-wall" } },
     { "id": "quota", "label": "Quota", "icon": "mods/tokenhound/gauge.svg", "mod": "tokenhound" },
     { "id": "skills", "label": "Skills", "icon": "mods/skill-bundles/bundles.svg", "mod": "skill-bundles" },
     { "id": "automations", "label": "Automations", "icon": "mods/automations/zap.svg", "mod": "automations" },
@@ -287,6 +290,12 @@ Do this only when the `space-deck` mod is installed, and only once: if a layout 
 1. In the `bar` block, add `"lang": "pt"` and `"back": "main-dock"` to `props`. (Use `"lang": "en"`, or leave it out, if I want English.) If `lang` is there already, keep it.
 2. In the `board` block, add the same `"lang"` to `props`.
 3. Switch the Files panel of this layout to the clone with the right-click menu: in the block with the id `files` of the stack `panel-body`, set `content.mod` to `"files-md"` (it is `"files"` when the layout is new). Do it only when the `files-md` mod is installed. If another mod is there, leave it and tell me.
+
+### `~/.config/herdr-app/layouts/agent-wall.json`
+
+When the layout is new on this machine and `layouts/main-dock.json` has a `theme`, copy that `theme` to the root of `agent-wall.json`, so both look the same. On an update, leave the theme as it is.
+
+Do this only when the `agent-wall` layout is installed, and AFTER "Activate the panels", because the status bar items of the other mods must be in `main-dock` first. The mods of the status bar run only in the shown layout. So replace the `status` block of `layouts/agent-wall.json` with a copy of the `status-row` of `layouts/main-dock.json` (the whole node, with its `size`). If `agent-wall.json` has a `status-row` already, add only the blocks that `main-dock` has and it does not. If `main-dock` has no `status-row`, leave the `status` block.
 
 ### Agent hooks of `agent-resume`
 

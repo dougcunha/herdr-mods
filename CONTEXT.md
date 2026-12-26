@@ -98,3 +98,27 @@ _Avoid_: Backup (that is a file that works without the database)
 **Environment** (Database):
 The label of a Connection (dev, test or production) that sets its color and how strongly the mod asks before a dangerous statement.
 _Avoid_: Stage, tag
+
+**Agent Wall**:
+The layout that shows every agent as a card with its Tail, in one grid ordered by urgency.
+_Avoid_: Dashboard, monitor
+
+**Tail** (Agent Wall):
+The last lines of the screen of an agent as plain text, without empty lines and without the input box of the agent; it is a copy, not a live terminal.
+_Avoid_: Preview, output, log
+
+**Needs You**:
+The state of an agent that reports `blocked`: it stopped at a menu and cannot continue without the person. An agent that ends its turn with a question in prose does not need you in this sense; it is Done or Idle.
+_Avoid_: HIL, waiting (Waiting is an agent that waits for its own background work)
+
+**Prompt** (Agent Wall):
+The menu that a blocked agent shows now: a question or a permission request, with its options. A series of questions is a sequence of Prompts.
+_Avoid_: Dialog, form
+
+**Quick Answer** (Agent Wall):
+One option of a Prompt that the person chooses with a button on the card.
+_Avoid_: Suggestion, auto-reply
+
+**Reply** (Agent Wall):
+Free text that the person sends from a card to an agent that is not blocked.
+_Avoid_: Quick Answer (that chooses an option of a Prompt)
