@@ -22,6 +22,7 @@ A Herdr app layout (`agent-wall`) and its mod: each agent is a card with the las
 - `wall.js` decides the cards and their order, `reader.js` when a screen is read, `tail.js` which lines show. They import nothing from Herdr: run `node --test agent-wall-app/tests/*.test.mjs`.
 - **Needs you** is only the status `blocked`. See `docs/adr/0002-orthogonal-manual-agent-reminders.md` for the rule.
 - **Tail**: `hc read <t> --lines 0`, without the empty lines at the end. The input box is cut for `claude-code` (2 rules with a `❯` line) and `codex` (the last `›` line), never for a blocked agent.
+- **Images**: `withoutImages()` in `tail.js` puts `▣ Image` in place of the cells of the Kitty graphics protocol (`U+10EEEE` and marks) and their frame.
 - **Quick Answers**: `prompts.js` reads the menu from the screen and returns null when anything is not as expected (then the card has no buttons). `answer.js` runs `hc get` and `hc read` again, compares the whole menu, and only then runs `hc keys`. See `docs/adr/0008-agent-wall-answers-from-the-screen.md`. When an update of an agent changes its menus, save the new screen in `tests/screens/` first.
 - **Reply**: `reply.js` runs `hc send <t> -- <text>` with a timeout of 90 s, because `hc send` waits up to 60 s for a draft in the terminal. `hc send` itself refuses a blocked agent (exit code 9). A text area writes the new line of Enter before it reports `submit`: `withoutEnter()` takes it out.
 - `waiting.js` is a copy of the file of `kanban`, and `tree.js` of `agent-cards`.

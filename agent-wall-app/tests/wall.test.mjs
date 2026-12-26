@@ -40,6 +40,16 @@ test("tail: count, shared indent, empty screens and other agents", () => {
   assert.deepEqual(tailOf("x\n› y", { app: "other" }), ["x", "› y"]);
 });
 
+test("tail: an image and its frame become 1 line", () => {
+  const cells = (row) => ["\u0305", "\u030d", "\u030e"].map((col) => `\u{10EEEE}${row}${col}`).join("");
+  const one = ["Look:", "  ╭───╮", `  │${cells("\u0305")}│`, `  │${cells("\u030d")}│`, "  ╰───╯", "", "● Done."];
+  assert.deepEqual(tailOf(one.join("\n")), ["Look:", "  ▣ Image", "", "● Done."]);
+  const two = ["  ╭───╮ ╭───╮", `  │${cells("\u0305")}│ │${cells("\u0305")}│`, "  ╰───╯ ╰───╯", "end"];
+  assert.deepEqual(tailOf(two.join("\n")), ["▣ 2 images", "end"].map((l, i) => (i ? l : `  ${l}`)));
+  assert.deepEqual(tailOf([cells("\u030d"), cells("\u030e"), rule, "text"].join("\n")).at(-1), "text"); // the top is off the screen
+  assert.deepEqual(tailOf(`a\n${cells("\u0305")}`), ["a", "▣ Image"]); // the last line
+});
+
 test("reader: working every second, remote every 5, idle only on a change and once more", async () => {
   let now = 0;
   const reads = [];

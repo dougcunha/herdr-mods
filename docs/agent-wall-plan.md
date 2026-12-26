@@ -115,6 +115,14 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 - A program can report a status with `ESC ] 7501 ; state=idle:app=<name> ESC \`.
   A script that prints it and runs `cat` is a safe agent for tests.
 
+## Facts about images
+
+- Tested with herdr-core 0.1.23: a view that attaches before a program draws an
+  image gets the image data. A view that attaches later gets only the
+  placeholder cells (`U+10EEEE`), so the terminal dialog shows empty boxes. The
+  new size of the dialog does not make Claude Code send the image again. A mod
+  cannot solve this: the core must send the images to a new view.
+
 ## Phases
 
 1. **Overview:** layout, bar, grid, Tail, idle cards, hide, sub-agents,

@@ -6,6 +6,26 @@ const RULE = /^\s*[─━╌┄═]{10}/;
 /** The input box and the footer under it are never taller than this. A box that looks taller is not a box. */
 const MAX_BOX = 24;
 
+/** 1 cell of an image (the Kitty graphics protocol): a placeholder and the marks that give its row and column. */
+const IMAGE = "\u{10EEEE}";
+const IMAGE_RUN = /(?:\u{10EEEE}\p{M}*)+/gu;
+const FRAME = /^[\s╭╮╰╯┌┐└┘─━│]*[─━][\s╭╮╰╯┌┐└┘─━│]*$/;
+
+/** Puts 1 short line in place of each block of image cells and its frame: as text, the cells are only odd characters. */
+export function withoutImages(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].includes(IMAGE)) { out.push(lines[i]); continue; }
+    let count = 0;
+    const indent = /^\s*/.exec(lines[i])[0];
+    for (; i < lines.length && lines[i].includes(IMAGE); i++) count = Math.max(count, lines[i].match(IMAGE_RUN)?.length ?? 1);
+    if (out.length && FRAME.test(out[out.length - 1])) out.pop();
+    if (!FRAME.test(lines[i] ?? "")) i--; // else the loop skips the lower edge of the frame
+    out.push(`${indent}▣ ${count > 1 ? `${count} images` : "Image"}`);
+  }
+  return out;
+}
+
 /** The index where the input box of Claude Code starts: 2 rules with a "❯" line right under the first. */
 function claudeBox(lines) {
   let bottom = -1;
@@ -36,6 +56,7 @@ const BOXES = { "claude-code": claudeBox, codex: codexBox };
  */
 export function tailOf(screen, { app = null, status = null, count = 12 } = {}) {
   let lines = String(screen ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
+  lines = withoutImages(lines);
   const drop = () => { while (lines.length && !lines[lines.length - 1]) lines.pop(); };
   drop();
   const find = status === "blocked" ? null : BOXES[app];
