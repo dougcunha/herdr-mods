@@ -4,7 +4,7 @@ A mod that continues the work of an agent session in a new session, with a
 handoff document. The document comes from Jev (the history without the tool
 calls that no longer matter) or from an agent (a written summary).
 
-Status: decisions made on 2026-12-26. Built before `session-hub`
+Status: decisions made on 2026-12-26. All 4 phases built on 2026-12-26 (setup version 254). Built before `session-hub`
 (`docs/session-hub-plan.md`), which opens the dialog of this mod.
 
 The terms (Agent Session, Handoff, Saved Handoff, Jev Handoff, Agent Handoff)

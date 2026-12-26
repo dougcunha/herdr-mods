@@ -34,7 +34,10 @@ otherwise.
   handoff works when the text is in the index.
 - Each row: date, name, agent, account, machine, folder, branch, context in
   use. An unknown value shows `—`.
-- Headless Sessions are hidden. A filter shows them.
+- Headless Sessions are hidden. A filter shows them. Antigravity has no field for
+  this: a session that is not in its `history.jsonl` is headless (on 2026-12-26,
+  every session with 5 or more steps was in that file).
+- A session with no message is not in the list (131 OpenCode sessions have none).
 - The index updates when the hub opens and on the refresh button, never in the
   background. It reads only what changed.
 
@@ -73,6 +76,4 @@ otherwise.
 
 ## Open points
 
-- Antigravity has no headless field. `history.jsonl` lists the typed prompts
-  with their conversation id: test whether it tells the two kinds apart.
 - Node on `notebook` and `pop-os` (both were off on 2026-12-26).

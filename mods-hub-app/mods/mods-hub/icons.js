@@ -8,7 +8,7 @@ export const glyph = (name) => `mods/${MOD}/icons/${name}.svg`;
 /** The icon of each kit mod. */
 const KIT = {
   "agent-cards": "bot", "agent-resume": "history", automations: "zap", "ci-dash": "ci", "daily-log": "calendar", "db-client": "database",
-  "files-md": "files", "files-md-menu": "list", "git-client": "git", "git-dash": "repos", "github-clone": "github",
+  "files-md": "files", "files-md-menu": "list", "git-client": "git", "git-dash": "repos", "github-clone": "github", handoff: "handoff",
   "image-viewer": "image", issues: "issue", kanban: "board", keybinds: "keyboard", "mods-hub": "grid", "power-dock": "dock",
   "powermods-core": "core", prs: "pr", "quick-actions": "actions", "repo-launcher": "repo", "repo-launcher-status": "repo",
   "skill-bundles": "bundles", "space-deck": "layers", "spec-board": "specs", "tab-namer": "pencil", "tabs-dock": "panel",
