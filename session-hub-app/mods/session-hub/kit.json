@@ -1,0 +1,8 @@
+{
+  "app": "session-hub-app",
+  "description": "The sessions of Claude Code, Codex, Antigravity and OpenCode on every Herdr machine in one list: search the titles and the conversations, add favorites, tags and names, read a session, continue it, or continue it from a handoff. Keeps a local index with the text of the conversations. Needs Node 22.5+ on each machine.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/session-hub-app",
+  "settings": [
+    { "id": "key", "type": "key", "action": "mod.open:session-hub", "label": "Shortcut", "hint": "Opens Session Hub. Saved in keys.json." }
+  ]
+}

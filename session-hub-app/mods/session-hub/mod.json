@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Session Hub",
+  "overlay": { "kind": "dialog", "width": 1180, "height": 780 },
+  "palette": [
+    { "title": "Session Hub", "command": "mod.open", "args": { "name": "session-hub" }, "group": "PowerMods", "words": "sessions history agents claude codex antigravity opencode resume continue favorites tags search" },
+    { "title": "Session Hub in a tab", "command": "tab.new", "args": { "mod": "session-hub", "name": "Session Hub" }, "group": "PowerMods", "words": "sessions history agents resume" }
+  ]
+}

@@ -278,6 +278,9 @@ async function readAgy(home, id) {
 
 export const opencodeDb = (home = homedir()) => join(home, ".local", "share", "opencode", "opencode.db");
 
+/** The text without a block of instructions that the program of the session put before it (OpenBot does this). */
+export const withoutInstructions = (text) => String(text ?? "").replace(/^\s*<([a-z-]*instructions)>[\s\S]*?<\/\1>\s*/, "");
+
 async function readOpencode(home, id, all) {
   const file = opencodeDb(home);
   if (!existsSync(file)) throw missing("OpenCode", id);
@@ -306,7 +309,7 @@ async function readOpencode(home, id, all) {
     }
     for (const r of rows.slice(from)) {
       if (r.type === "user") {
-        messages.push({ ...newMessage("user"), text: r.data.text || contentText(parts.get(r.id)) });
+        messages.push({ ...newMessage("user"), text: withoutInstructions(r.data.text || contentText(parts.get(r.id))) });
       } else if (r.type === "assistant") {
         const m = newMessage("assistant");
         const toolResults = [];

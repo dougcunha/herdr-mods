@@ -26,9 +26,12 @@ export function sessionOfTerminal(address) {
   return { agent, id, machine: machineOf(address) };
 }
 
-/** The session that the dialog got: { agent, id, machine } or { terminal } in its props, else the focused terminal. */
+/**
+ * The session that the dialog got: { agent, id, machine } or { terminal } in its props, else the focused terminal.
+ * file: the texts of the session in a file of Session Hub, when its machine or its agent cannot give it any more.
+ */
 export function sourceOf(p) {
-  if (SOURCES[p?.agent] && p.id) return { agent: p.agent, id: String(p.id), machine: p.machine ?? null };
+  if (SOURCES[p?.agent] && p.id) return { agent: p.agent, id: String(p.id), machine: p.machine ?? null, ...(typeof p.file === "string" ? { file: p.file } : {}) };
   return sessionOfTerminal(p?.terminal ?? focused()?.terminal);
 }
 
@@ -86,14 +89,16 @@ async function remoteRead(machine, action, request) {
 }
 
 /** The facts of a session: { meta, tokens, messages }. */
-export function readInfo({ agent, id, machine }) {
+export function readInfo({ agent, id, machine, file }) {
+  if (file) return engine("info", { sessionFile: file, keepFile: true });
   return machine ? remoteRead(machine, "info", { agent, id }) : engine("info", { agent, id });
 }
 
 /** Makes a handoff: { item, stats }. how: { mode, jev?, writer?, saved }. */
-export async function make({ agent, id, machine }, how) {
+export async function make({ agent, id, machine, file }, how) {
   const request = { agent, id, machine, ...how };
-  if (machine) {
+  if (file) Object.assign(request, { sessionFile: file, keepFile: true });
+  else if (machine) {
     // The engine works here, so the conversation comes over. The engine deletes this file.
     const session = await remoteRead(machine, "read", { agent, id });
     request.sessionFile = `${dataFolder()}/incoming-${Date.now()}.json`;

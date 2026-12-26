@@ -23,6 +23,7 @@ const TARGETS = [
   "repo-launcher-app/mods/repo-launcher/core.js",
   "visual-review-app/mods/visual-review/core.js",
   "handoff-app/mods/handoff/core.js",
+  "session-hub-app/mods/session-hub/core.js",
 ];
 
 const check = process.argv.includes("--check");

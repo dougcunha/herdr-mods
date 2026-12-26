@@ -3,7 +3,7 @@
 A central list of the agent sessions of every machine: find one, mark it, read
 it, continue it, or continue it from a handoff.
 
-Status: decisions made on 2026-12-26. Not started. It comes after the `handoff`
+Status: decisions made on 2026-12-26. Built on 2026-12-26 (setup version 255). It comes after the `handoff`
 mod (`docs/handoff-plan.md`).
 
 ## Sources

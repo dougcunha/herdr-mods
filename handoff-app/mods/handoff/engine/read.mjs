@@ -8,13 +8,16 @@ import { readSession } from "./readers.mjs";
 import { estimateTokens } from "./state.mjs";
 import { renderText } from "./document.mjs";
 
+/** The facts of a session for the dialog. */
+export function describe(session) {
+  const tokens = session.messages.reduce((sum, m) => sum + (m.text ? estimateTokens(renderText(m)) : 0), 0);
+  return { meta: session.meta, tokens, messages: session.messages.length };
+}
+
 export async function read(action, request) {
   const session = await readSession(request);
   if (action === "read") return session;
-  if (action === "info") {
-    const tokens = session.messages.reduce((sum, m) => sum + (m.text ? estimateTokens(renderText(m)) : 0), 0);
-    return { meta: session.meta, tokens, messages: session.messages.length };
-  }
+  if (action === "info") return describe(session);
   throw new Error(`Unknown action: ${action}`);
 }
 

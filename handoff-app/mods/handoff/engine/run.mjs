@@ -1,5 +1,5 @@
 // The command that the mod starts with Node on this computer: node run.mjs <action> <request as JSON>
-//   info, read: see read.mjs
+//   info, read: see read.mjs. info also takes { sessionFile, keepFile: true }: a session in a file
 //   check: { keyEnv? } -> { node, key }                      is there a value in the variable of the key?
 //   make:  { dir, agent, id | sessionFile, mode, saved?, machine?, jev?, writer? } -> { item, stats }
 //          mode "jev":   jev = { url, keyEnv, model?, maxTokens? }
@@ -16,7 +16,7 @@ import { readSession } from "./readers.mjs";
 import { DEFAULTS, fitWithoutScores, jevAsker, pruneWithJev } from "./jev.mjs";
 import { estimateTokens } from "./state.mjs";
 import { agentDocument, jevDocument, parseReply, writerPrompt } from "./document.mjs";
-import { answer, read } from "./read.mjs";
+import { answer, describe, read } from "./read.mjs";
 import { add, drop, prune, setSaved } from "./store.mjs";
 
 const WRITER_TIMEOUT_MS = 8 * 60000;
@@ -26,7 +26,7 @@ const WRITER_MAX_TOKENS = 120000;
 async function source(request) {
   if (!request.sessionFile) return readSession(request);
   // The conversation of another machine, in a temporary file of the mod.
-  try { return JSON.parse(readFileSync(request.sessionFile, "utf8")); } finally { rmSync(request.sessionFile, { force: true }); }
+  try { return JSON.parse(readFileSync(request.sessionFile, "utf8")); } finally { if (!request.keepFile) rmSync(request.sessionFile, { force: true }); }
 }
 
 /** The full path of a program on the PATH, or null. On Windows: an .exe first, then a .cmd shim. */
@@ -100,6 +100,7 @@ export async function run(action, request) {
     case "list": return { items: prune(request.dir) };
     case "save": return { items: setSaved(request.dir, request.id, request.saved) };
     case "drop": return { items: drop(request.dir, request.id) };
+    case "info": return request.sessionFile ? describe(await source(request)) : read(action, request);
     default: return read(action, request);
   }
 }

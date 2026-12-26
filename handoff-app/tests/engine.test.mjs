@@ -113,7 +113,7 @@ test("OpenCode: reads both places of the content and starts at the kept message"
   d.prepare("insert into session_v2 values (?, 'T', 'D:/repo', '{\"id\":\"m\"}', 9)").run(id);
   const add = (mid, type, seq, data) => d.prepare("insert into session_message values (?, ?, ?, ?, ?)").run(mid, id, type, seq, JSON.stringify(data));
   add("m1", "user", 1, { text: "old" });
-  add("m2", "user", 2, { text: "kept" });
+  add("m2", "user", 2, { text: "<bot-developer-instructions>\nYou are…\n</bot-developer-instructions>\nkept" });
   add("m3", "compaction", 3, { status: "completed", summary: "S", metadata: { keepID: "m2" } });
   add("m4", "assistant", 4, { content: [{ type: "tool", id: "c", name: "x", state: { status: "error", input: {}, error: { message: "bad" } } }], tokens: { input: 1, output: 2, cache: { read: 3 } } });
   add("m5", "assistant", 5, { content: [] });
@@ -256,6 +256,14 @@ test("make with Jev writes the document and the index, without a key it writes n
   const { item } = await run("make", request); // no tool call: no request to the server
   assert.deepEqual([item.machine, item.mode, item.saved, item.sourceUpdatedAt], ["ubuntu", "jev", false, 5]);
   assert.match(readFileSync(item.file, "utf8"), /- Machine: ubuntu[\s\S]*## Person\n\nhi/);
+});
+
+test("a session from a file of Session Hub gives its facts, and the file stays", async (t) => {
+  const h = home(t), sessionFile = join(h, "s.json");
+  put(sessionFile, JSON.stringify({ meta: { agent: "codex", id: ID, title: "T" }, messages: [{ role: "user", text: "hi", toolUses: [] }] }));
+  const info = await run("info", { sessionFile, keepFile: true });
+  assert.deepEqual([info.meta.title, info.messages], ["T", 1]);
+  assert.ok(readFileSync(sessionFile, "utf8"));
 });
 
 // ---- store

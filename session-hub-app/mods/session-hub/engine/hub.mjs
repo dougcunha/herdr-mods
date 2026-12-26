@@ -7,7 +7,7 @@
 // It prints one line of JSON. On a problem that line is { error } and the exit code is 1.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { conversation, exportSession, keyOf, knownOf, loadMarks, open, search, setMark, store } from "./index.mjs";
@@ -87,6 +87,8 @@ export async function run(action, request) {
       case "text": return { texts: conversation(db, request.key) ?? [] };
       case "export": {
         const session = exportSession(db, request.key), file = join(dir, "export", `${session.meta.id}.json`);
+        // The older exports are of handoffs that are done.
+        rmSync(dirname(file), { recursive: true, force: true });
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, JSON.stringify(session), "utf8");
         return { file };

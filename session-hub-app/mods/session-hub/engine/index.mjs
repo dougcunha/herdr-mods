@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
-const VERSION = 1; // a new number makes the index again
+const VERSION = 2; // a new number makes the index again
 const SCHEMA = `
   create table sessions (
     key text primary key, machine text not null, agent text not null, id text not null, account text, title text, first text,
