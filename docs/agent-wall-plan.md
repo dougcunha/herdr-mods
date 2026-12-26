@@ -3,7 +3,7 @@
 Status: design agreed in the grilling session of 2026-12-26 (4 rounds), and
 the answer mechanism tested with a prototype on the same day. Phase 1 written
 on 2026-12-26 (setup version 259). Phase 2 written on the same day
-(setup version 260). Phase 3 is open.
+(setup version 260). Phase 3 written on the same day (setup version 261).
 
 ## Goal
 
@@ -76,12 +76,11 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 
 - Small terminals: a menu that is taller than the screen, wrapped labels.
 - Read time for agents on other machines (this computer has none now).
-- `hc send` from a mod: check that the text has no `<hc from>` tag.
 - Other Prompts of Codex and the plan approval of Claude Code.
 - Windows.
 - Cards of agents on other machines, with a real one.
-- A click on an answer in the app with a real agent. The parser is tested on
-  real screens, and the send with a fake `hc`.
+- A click on a permission request, a series of questions or a Codex menu in the
+  app. A click on a single question of Claude Code works (tested on Linux).
 
 ## Facts from phase 1
 
@@ -104,6 +103,17 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 - The edit menu of Codex shows only the file, not the change: no buttons.
 - The approval of a plan has another frame (`▔`) and an option that wants text:
   no buttons.
+
+## Facts from phase 3
+
+- `hc send` from the app adds no `<hc from>` tag: the app has no
+  `HC_TERMINAL_ID` in its environment.
+- A clickable card with a clickable row in it opened both, although the row
+  stopped the click. So the card itself has no click: the header and the Tail
+  have one each.
+- `hc send` with an empty text still presses Enter, so the field refuses it.
+- A program can report a status with `ESC ] 7501 ; state=idle:app=<name> ESC \`.
+  A script that prints it and runs `cat` is a safe agent for tests.
 
 ## Phases
 

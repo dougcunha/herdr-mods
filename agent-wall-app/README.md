@@ -31,7 +31,8 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
   - A permission request shows the whole command or change. An option with a number in the "needs you" color also changes what the agent may do later ("always allow", "don't ask again", "auto mode").
   - In a series of questions, the card shows them one by one, then the step that submits the answers.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
-- **Click a card** to open the real terminal over the grid. The keyboard is in the terminal, so you can type at once. Esc goes to the agent: close the terminal with its X or with a click beside it. The agent keeps running.
+- **Reply:** click **Reply…** at the bottom of a card, or the arrow button on an idle card, and write to the agent. Enter sends, Shift+Enter starts a new line, Esc closes the field and keeps the text. An agent that works gets the message in its own way: most agents read it at the next step or at the end of the turn. When the terminal holds text that you did not send, the reply waits for it, up to 1 minute. An agent that needs you has no Reply field, because the text would answer its menu.
+- **Click the top or the terminal lines of a card** to open the real terminal over the grid. The keyboard is in the terminal, so you can type at once. Esc goes to the agent: close the terminal with its X or with a click beside it. The agent keeps running.
 - **Theme:** the palette button lists the themes that come with Herdr and the ones in `~/.config/herdr-app/themes/`. The choice is only for this layout, and Herdr remembers it.
 - **Lines:** 6, 12 or 20 for all cards. A long line wraps. The text has no colors, and the input box of Claude Code and Codex is left out.
 - **Rename and duplicate:** put the pointer on a card for the pencil and the copy button. They need [Tab Namer](../tab-namer-app) and [Kanban](../kanban-app).
@@ -43,6 +44,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 
 - `hc read <terminal> --lines 0`: every second for an agent that works or needs you (every 5 seconds on another machine), and for the others only when they change. It reads nothing for small cards, or while another layout shows.
 - When you click an option: `hc get`, `hc read` and then `hc keys <terminal> <number>`.
+- When you send a reply: `hc send <terminal> -- <text>`.
 - For **Waiting**: `hc get <terminal> --json` and the Claude Code session files, as [Kanban](../kanban-app) does.
 
 It writes no file and uses no network.

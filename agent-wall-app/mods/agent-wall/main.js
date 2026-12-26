@@ -6,7 +6,7 @@
 //   "themes" the list of the installed themes, a popup (the bar opens it, see openThemes)
 // The parts share their state through shared().
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
+import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, layouts, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
   openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, themes } from "herdr";
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
@@ -15,6 +15,7 @@ import { ScreenReader } from "./reader.js";
 import { tailOf } from "./tail.js";
 import { readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
+import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { demoAgents } from "./demo.js";
 
@@ -142,6 +143,7 @@ export default class AgentWall extends View {
     this.open = new Set(); // idle agents that show as full cards
     this.sent = new Map(); // address -> { sig, key, at }: the last answer
     this.notes = new Map(); // address -> { sig, text }: why an answer was not sent
+    this.replies = new Map(); // address -> { state, open, busy, error, sentAt, last, before }: the Reply field of a card
     this.namer = this.kanban = false;
     this.reader = new ScreenReader(async (address) => {
       const r = await hc(["read", address, "--lines", "0"]);
@@ -213,6 +215,74 @@ export default class AgentWall extends View {
     });
   }
 
+  // ---- replies ----------------------------------------------------------------
+
+  /** Opens the Reply field of a card. The draft stays when the field closes, until it is sent or the agent goes. */
+  openReply(a, cx) {
+    if (a.demo) return;
+    let r = this.replies.get(a.address);
+    if (!r) {
+      const state = TextareaState.new({ placeholder: "Reply. Enter sends, Shift+Enter starts a new line.", value: "" });
+      state.set_auto_grow(1, 8);
+      r = { state, open: false, busy: false, error: null, sentAt: 0, last: "", before: "" };
+      const reply = r;
+      state.on("change", (_e, cx) => {
+        if (state.value() === reply.last) return;
+        reply.before = reply.last;
+        reply.last = state.value();
+        reply.error = null;
+        cx.notify();
+      });
+      state.on("submit", (e, cx) => {
+        if (e?.shift || reply.busy) return;
+        const text = withoutEnter(state.value(), state.selected_range().end, reply.last, reply.before);
+        this.reply(a.address, reply, text, cx);
+      });
+      this.replies.set(a.address, r);
+    }
+    r.open = true;
+    r.state.focus();
+    cx.timer.after(40, () => r.open && r.state.focus());
+    cx.notify();
+  }
+
+  closeReply(r, cx) {
+    r.open = false;
+    r.state.blur();
+    cx.notify();
+  }
+
+  reply(address, r, text, cx) {
+    if (r.busy || !text.trim()) return;
+    r.busy = true;
+    r.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      r.error = await sendReply(exec, address, text);
+      r.busy = false;
+      if (this.replies.get(address) !== r) return; // the agent is gone
+      // Text that the person wrote during the send stays in the field.
+      const same = r.state.value().replace(/\s+/g, "") === text.replace(/\s+/g, "");
+      if (!r.error) r.sentAt = Date.now();
+      if (same) {
+        const next = r.error ? text : "";
+        Object.assign(r, { last: next, before: next, open: Boolean(r.error) });
+        r.state.set_value(next);
+        if (!r.error) r.state.blur();
+      }
+      cx.notify();
+      await cx.sleep(SENT_MS + 100);
+      cx.notify(); // the "Sent" note goes
+    });
+  }
+
+  /** Frees the fields of the agents that are gone. */
+  pruneReplies() {
+    if (!this.replies.size) return;
+    const live = new Set([...agents().map((a) => a.address), ...this.seen.keys()]);
+    for (const [address, r] of this.replies) if (!live.has(address)) { this.replies.delete(address); r.state.release(); }
+  }
+
   // ---- data ------------------------------------------------------------------
 
   /** The agents with the Waiting status, as in kanban: a Claude Code agent that looks finished while its subagents run. */
@@ -265,6 +335,7 @@ export default class AgentWall extends View {
 
   readScreens(cx) {
     if (kitOff() || shared(KEY_DEMO) || window()?.visible === false) return;
+    this.pruneReplies();
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
     const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
       address: a.address, status: a.status, sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
@@ -302,6 +373,7 @@ export default class AgentWall extends View {
     if (isHidden) return [small("restore", "eye", "Show this agent again", () => restore(a.address), true)];
     if (this.over !== a.address) return [];
     return [
+      ...(a.status === "idle" && canReply(a) ? [small("reply", "reply", "Reply", (cx) => this.openReply(a, cx))] : []),
       ...(a.wait ? [small("notwait", "check", "Not waiting", () => setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn }))] : []),
       ...(a.tab && this.namer && !modOff("tab-namer") ? [small("rename", "pencil", "Rename the tab",
         () => openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } }))] : []),
@@ -312,24 +384,25 @@ export default class AgentWall extends View {
     ];
   }
 
+  /** The box of a card. It has no click of its own: only the header and the Tail open the terminal, so a click on the
+   *  Reply field, an answer or a sub-agent never reaches openTerminal. */
   frame(t, a, width) {
     const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
-    return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface).cursor_pointer()
+    return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
       .border_1().border_color(hot ? color : a.status === "done" ? tint(color, "88") : t.border)
       .when(hot, (e) => e.shadow_md())
       .when(Boolean(a.offline), (e) => e.opacity(0.6))
-      .hover((s) => s.bg(t.raised))
       .on_hover((on, cx) => {
         const next = on ? a.address : this.over === a.address ? null : this.over;
         if (next !== this.over) { this.over = next; cx.notify(); }
-      })
-      .on_click(() => openTerminal(a));
+      });
   }
 
   header(t, a, isHidden, extra = []) {
     const { head, space } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
     const sub = [a.sub && "Sub-agent", space !== head && space, a.branch].filter(Boolean).join(" · ");
-    return h_flex().w_full().px(11).py(9).gap(9).items_center()
+    return h_flex().id(`aw-head-${a.address}`).w_full().px(11).py(9).gap(9).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.raised)).on_click(() => openTerminal(a))
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().w_full().truncate().text_size(13).font_bold().text_color(t.foreground).child(head))
@@ -354,7 +427,7 @@ export default class AgentWall extends View {
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
     // window px, so with a zoom of 1.1 a line is not exactly LINE_H.
     const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * zoom) / zoom;
-    return div().w_full().flex_none().px(11).py(8).bg(t.background).border_t(1).border_color(t.border)
+    return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click(() => openTerminal(a)).bg(t.background).border_t(1).border_color(t.border)
       .child(v_flex().w_full().h(count * lineH).overflow_hidden().justify_end()
       .font_family(mono()).text_size(11).line_height(`${lineH}px`).text_color(t.foreground)
       .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
@@ -372,7 +445,7 @@ export default class AgentWall extends View {
         .when(sent && !mine, (e) => e.opacity(0.5))
         .when(!sent, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent)))
         .when(o.lasting, (e) => e.tooltip("This also changes what the agent may do later"))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.answer(a, prompt, o.key, cx); })
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.answer(a, prompt, o.key, cx); })
         .child(div().size(18).flex_none().rounded(5).flex().items_center().justify_center().text_size(10.5).font_bold()
           .bg(tint(o.lasting ? t.blocked : t.accent, "26")).text_color(o.lasting ? t.blocked : t.accent).child(o.key))
         .child(v_flex().flex_1().min_w(0).gap(2)
@@ -396,14 +469,40 @@ export default class AgentWall extends View {
       .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(fresh ? t.blocked : t.dim).child(text))
       .child(h_flex().id(`aw-open-${a.address}`).h(24).px(9).gap(6).flex_none().items_center().rounded(7).text_size(11.5).cursor_pointer()
         .border_1().border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { cx.stop_propagation(); openTerminal(a); })
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal(a); })
         .child(svg(icon("terminal")).size(12).flex_none().text_color(t.muted)).child("Open terminal"));
+  }
+
+  /** The Reply row of a card: a line to click, or the open field. `always`: show the line when the field is closed. */
+  replyRow(t, a, always) {
+    if (!canReply(a)) return [];
+    const r = this.replies.get(a.address);
+    if (!r?.open) {
+      const draft = r?.last.trim(), sent = r && Date.now() - r.sentAt < SENT_MS;
+      if (!always && !draft && !sent) return [];
+      return [h_flex().id(`aw-reply-${a.address}`).w_full().h(30).px(11).gap(7).items_center().border_t(1).border_color(t.border).cursor_text()
+        .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.openReply(a, cx); })
+        .child(svg(icon(sent ? "check" : "reply")).size(12).flex_none().text_color(sent ? t.accent : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(draft ? t.foreground : t.dim)
+          .child(sent ? "Sent" : draft ? `Draft: ${draft.replace(/\s+/g, " ")}` : "Reply…"))];
+    }
+    const note = r.error ?? (r.busy ? "Sending. It waits while the terminal holds text that is not sent." : null);
+    return [v_flex().id(`aw-reply-box-${a.address}`).w_full().px(9).py(8).gap(6).border_t(1).border_color(t.border).cursor_text()
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); r.state.focus(); })
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeReply(r, cx); } })
+      .child(h_flex().w_full().gap(6).items_end()
+        .child(div().flex_1().min_w(0).px(8).py(5).rounded(7).border_1().border_color(t.input ?? t.border).bg(t.background)
+          .child(Textarea.new(r.state).w_full().text_size(12).text_color(t.foreground)))
+        .child(r.busy ? div().size(26).flex_none().flex().items_center().justify_center().child(svg(icon("spinner")).size(14).text_color(t.accent).spin(900))
+          : iconButton(t, `aw-send-${a.address}`, "send", (cx) => this.reply(a.address, r, r.state.value(), cx), { tooltip: "Send", size: 26, glyph: 14, active: Boolean(r.last.trim()) }))
+        .child(iconButton(t, `aw-reply-close-${a.address}`, "close", (cx) => this.closeReply(r, cx), { tooltip: "Close. The text stays.", size: 26, glyph: 12 })))
+      .when(Boolean(note), (e) => e.child(div().w_full().whitespace_normal().text_size(11).text_color(r.error ? t.blocked : t.dim).child(note)))];
   }
 
   subRow(t, a, s) {
     return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().h(26).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
       .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
-      .on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }); })
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }); })
       .child(this.mark(t, s.status))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(s.name))
       .child(div().text_size(10.5).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
@@ -415,12 +514,13 @@ export default class AgentWall extends View {
       .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
       .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
       .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
+      .children(this.replyRow(t, a, true))
       .children(subs.map((s) => this.subRow(t, a, s)));
   }
 
   compactCard(t, { a, subs }, width, isHidden) {
     const more = isHidden ? [] : [this.expandButton(t, a, false)];
-    return this.frame(t, a, width).child(this.header(t, a, isHidden, more)).children(subs.map((s) => this.subRow(t, a, s)));
+    return this.frame(t, a, width).child(this.header(t, a, isHidden, more)).children(isHidden ? [] : this.replyRow(t, a, false)).children(subs.map((s) => this.subRow(t, a, s)));
   }
 
   expandButton(t, a, isOpen) {
