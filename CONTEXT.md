@@ -27,13 +27,37 @@ _Avoid_: Dismiss, cancel
 The span from local midnight to the next midnight that the Daily Log shows; a session belongs to every day that its start-to-end span touches.
 _Avoid_: Period, workday, shift
 
-**Agent Session** (Daily Log):
-One interactive conversation of Claude Code or Codex, read from its session file on a machine, whether or not it ran inside Herdr.
+**Agent Session**:
+One conversation of a coding agent (Claude Code, Codex, Antigravity or OpenCode), read from the store of the agent on a machine, whether or not it ran inside Herdr.
 _Avoid_: Chat, run, terminal
 
 **Headless Session**:
-An Agent Session that a mod, an automation or a parent agent started without a person (`claude -p`, `codex exec`, a subagent); the Daily Log leaves it out by default.
+An Agent Session that a mod, an automation or a parent agent started without a person (`claude -p`, `codex exec`, a subagent); the Daily Log and the Session Hub leave it out by default.
 _Avoid_: Background agent, bot session
+
+**Handoff**:
+A document that carries the work of one Agent Session into a new one, in the same agent or another; the source session does not change.
+_Avoid_: Summary, export, compaction
+
+**Jev Handoff**:
+A Handoff made of the original messages, without the tool calls and results that Jev scores as no longer needed.
+_Avoid_: Compacted session
+
+**Agent Handoff**:
+A Handoff that a separate headless agent writes after it reads the conversation.
+_Avoid_: AI summary
+
+**Saved Handoff**:
+A Handoff that the person chose to keep; it stays until the person deletes it, also when the agent deletes the source session.
+_Avoid_: Backup, archive
+
+**Continue** (Session Hub):
+Opening the same Agent Session again in its source folder; a new session that starts from a document is a Handoff.
+_Avoid_: Restore, reopen
+
+**Favorite** (Session Hub):
+A mark on an Agent Session that makes it easy to find; it copies nothing.
+_Avoid_: Pin, saved session
 
 **Repository Group**:
 The unit of the Daily Log: one repository, keyed by its origin URL, with the sessions, commits and uncommitted changes of the day from all of its worktrees.
