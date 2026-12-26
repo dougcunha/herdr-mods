@@ -79,8 +79,8 @@ Tested on Linux with Claude Code 2.1.358 and Codex 0.180.0 in terminals of
 - Other Prompts of Codex and the plan approval of Claude Code.
 - Windows.
 - Cards of agents on other machines, with a real one.
-- A click on a permission request, a series of questions or a Codex menu in the
-  app. A click on a single question of Claude Code works (tested on Linux).
+- A click on a permission request or a Codex menu in the app. A click on a
+  question and on a series of questions of Claude Code works (tested on Linux).
 
 ## Facts from phase 1
 

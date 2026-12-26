@@ -3,12 +3,12 @@
 //   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, layout switch, window buttons
 //   "wall"   the grid of cards; it reads the screens
 //   "title"  the title row of the terminal dialog (the wall opens it, see openTerminal)
-//   "themes" the list of the installed themes, a popup (the bar opens it, see openThemes)
+//   "gear"   the menu of the settings button, a popup (the bar opens it, see openSettings)
 // The parts share their state through shared().
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, layouts, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
-  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, themes } from "herdr";
+  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking } from "herdr";
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
@@ -88,27 +88,14 @@ function openTerminal(a) {
   });
 }
 
-const THEME_ROW = 30, THEME_HEAD = 26, THEME_PAD = 6, THEME_MAX_H = 460;
-
-/** The themes that fit this layout, dark ones first. A theme with the name of another layout belongs to that layout. */
-function themeList() {
-  const here = shared("layout"), others = new Set(layouts().filter((n) => n !== here));
-  const all = (themes() ?? []).filter((x) => !others.has(x.name)).sort((a, b) => a.name.localeCompare(b.name));
-  return { dark: all.filter((x) => !x.light), light: all.filter((x) => x.light) };
-}
-
-function openThemes() {
-  const { dark, light } = themeList();
-  const height = THEME_PAD * 2 + (dark.length + light.length + 1) * THEME_ROW + (Boolean(dark.length) + Boolean(light.length)) * THEME_HEAD + 9;
-  openOverlay({ mod: MOD, kind: "popup", width: 230, height: Math.min(THEME_MAX_H, height), props: { part: "themes" } });
-}
+const MENU_ROW = 32, MENU_PAD = 5; // px: the settings menu
 
 export default class AgentWall extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["bar", "title", "themes"].includes(this.props.part) ? this.props.part : "wall";
-    if (this.part === "title" || this.part === "themes") return;
+    this.part = ["bar", "title", "gear"].includes(this.props.part) ? this.props.part : "wall";
+    if (this.part === "title" || this.part === "gear") return;
     this.seen = new Map();
     this.tracker = new WaitingTracker({ hc, home, exec });
     this.waitSig = null;
@@ -606,14 +593,14 @@ export default class AgentWall extends View {
       .child(button("aw-close", svg(icon(win ? "win-close" : "close")).size(win ? 16 : 13), () => run("window.close")))];
   }
 
-  /** Opens the settings of this mod in PowerMods, or the settings of Herdr when PowerMods is not installed. */
+  /** The settings button: a menu with the settings of Herdr and of PowerMods, as in kanban. Without PowerMods, the
+   *  settings of Herdr open at once. */
   openSettings(cx) {
     cx.spawn(async () => {
       let hub = false;
       try { hub = Boolean(await readTextFile(`${appHome()}/mods/mods-hub/mod.json`)); } catch {}
-      if (!hub) { run("app.settings"); return; }
-      setShared("mods-hub", { ...(shared("mods-hub") ?? {}), tab: "settings", section: MOD });
-      run("mod.open", { name: "mods-hub" });
+      if (hub) openOverlay({ mod: MOD, kind: "popup", width: 210, height: MENU_PAD * 2 + MENU_ROW * 2, props: { part: "gear" } });
+      else run("app.settings", { section: "look" });
     });
   }
 
@@ -640,27 +627,23 @@ export default class AgentWall extends View {
         .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.88)).on_mouse_down("left", stop)
         .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))
         .child(svg(icon("bot")).size(14).text_color(t.solid_foreground)).child("New agent"))
-      .child(iconButton(t, "aw-themes", "palette", () => openThemes(), { tooltip: "Choose the theme of this layout" }))
       .child(iconButton(t, "aw-settings", "settings", (cx) => this.openSettings(cx), { tooltip: "Open the settings" }))
       .child(this.layoutSwitch(t)).children(this.windowButtons(t));
   }
 
-  // ---- the theme list ----------------------------------------------------------------
+  // ---- the settings menu -------------------------------------------------------------
 
-  /** `app.theme` changes only the shown layout, and Herdr remembers the choice. The list stays open to try more themes. */
-  themeMenu(t) {
-    const { dark, light } = themeList(), now = settings().theme;
-    const head = (label) => h_flex().w_full().h(THEME_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(label);
-    const row = (id, label, on, action) => h_flex().id(`aw-theme-${id}`).w_full().h(THEME_ROW).px(10).gap(8).flex_none().items_center().rounded(6).cursor_pointer()
-      .text_size(12.5).text_color(on ? t.accent : t.foreground).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); action(); })
-      .child(div().flex_1().min_w(0).truncate().child(label))
-      .when(on, (e) => e.child(svg(icon("check")).size(13).flex_none().text_color(t.accent)));
-    const group = (label, list) => (list.length ? [head(label), ...list.map((x) => row(x.name, layoutLabel(x.name), x.name === now, () => run("app.theme", { name: x.name })))] : []);
-    return div().id("aw-theme-list").size_full().overflow_y_scrollbar().child(v_flex().w_full().p(THEME_PAD)
-      .children([...group("Dark", dark), ...group("Light", light)])
-      .child(div().w_full().h(1).my(4).flex_none().bg(t.border))
-      .child(row("more", "More look settings…", false, () => { closeOverlay(props()?.overlay ?? this.props.overlay); run("app.settings", { section: "look" }); })));
+  gearMenu(t) {
+    const row = (id, symbol, label, action) => h_flex().id(`aw-gear-${id}`).w_full().h(MENU_ROW).px(10).gap(10).flex_none().items_center().rounded(6).cursor_pointer()
+      .text_size(13).text_color(t.foreground).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); action(); closeOverlay(props()?.overlay ?? this.props.overlay); })
+      .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted)).child(label);
+    return v_flex().id("aw-gear").w_full().p(MENU_PAD)
+      .child(row("herdr", "settings", "Herdr settings", () => run("app.settings", { section: "look" }))) // the themes are there
+      .child(row("mods", "mods", "PowerMods", () => {
+        setShared("mods-hub", { ...(shared("mods-hub") ?? {}), tab: "settings", section: MOD });
+        run("mod.open", { name: "mods-hub" });
+      }));
   }
 
   // ---- the title row of the terminal dialog ------------------------------------------
@@ -677,7 +660,7 @@ export default class AgentWall extends View {
   render(cx) {
     const t = theme();
     if (this.part === "title") return kitOff() ? offView() : this.title(t);
-    if (this.part === "themes") return kitOff() ? offView() : this.themeMenu(t);
+    if (this.part === "gear") return kitOff() ? offView() : this.gearMenu(t);
     if (kitOff()) return this.part === "bar" ? this.bar(t) : offView();
     this.syncWaiting(cx);
     return this.part === "bar" ? this.bar(t) : this.wall(t, cx);

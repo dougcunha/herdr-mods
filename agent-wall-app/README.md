@@ -17,7 +17,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 
 | Part | What it shows |
 | ---- | ------------- |
-| Bar | The number of agents and how many need you, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the theme button, the settings, the layout switch and the window buttons. |
+| Bar | The number of agents and how many need you, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the settings, the layout switch and the window buttons. |
 | Cards | The name of the tab (or the title of the agent), the space and the Git branch, the status and its age, then the last lines of the terminal. |
 | Questions | An agent of Claude Code or Codex that asks something shows the question and one button for each option, in place of the last lines. |
 | Sub-agents | One line for each agent that this agent started with `hc run`. A sub-agent that needs you also gets a card of its own. |
@@ -33,7 +33,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
 - **Reply:** click **Reply…** at the bottom of a card, or the arrow button on an idle card, and write to the agent. Enter sends, Shift+Enter starts a new line, Esc closes the field and keeps the text. An agent that works gets the message in its own way: most agents read it at the next step or at the end of the turn. When the terminal holds text that you did not send, the reply waits for it, up to 1 minute. An agent that needs you has no Reply field, because the text would answer its menu.
 - **Click the top or the terminal lines of a card** to open the real terminal over the grid. The keyboard is in the terminal, so you can type at once. Esc goes to the agent: close the terminal with its X or with a click beside it. The agent keeps running.
-- **Theme:** the palette button lists the themes that come with Herdr and the ones in `~/.config/herdr-app/themes/`. The choice is only for this layout, and Herdr remembers it.
+- **Settings:** the gear button opens a menu with **Herdr settings** (the theme, the fonts and the rest of the look) and **PowerMods** (the settings of this mod). A theme that you pick while this layout shows is only for this layout.
 - **Lines:** 6, 12 or 20 for all cards. A long line wraps. The text has no colors, and the input box of Claude Code and Codex is left out.
 - **Rename and duplicate:** put the pointer on a card for the pencil and the copy button. They need [Tab Namer](../tab-namer-app) and [Kanban](../kanban-app).
 - **Hide:** put the pointer on a card and click the eye. The list is the same as in [Agent Cards](../agent-cards-app) and [Kanban](../kanban-app). The **Hidden** button shows the hidden agents, with a red dot when one needs you. The **Idle** button hides all idle agents, only in this layout.

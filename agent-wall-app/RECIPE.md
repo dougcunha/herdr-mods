@@ -6,14 +6,14 @@ A Herdr app layout (`agent-wall`) and its mod: each agent is a card with the las
 
 ## What you see
 
-- **Bar** (44 px, `chrome`, `window_drag`): a 28 px tile (a bell in `blocked` when an agent needs the person), the title over the count, a search box (200 px), a 6 / 12 / 20 lines switch, the Idle and Hidden chips, New agent (opens `new-menu`), Theme, Settings, the layout switch, the window buttons when `window().buttons`.
+- **Bar** (44 px, `chrome`, `window_drag`): a 28 px tile (a bell in `blocked` when an agent needs the person), the title over the count, a search box (200 px), a 6 / 12 / 20 lines switch, the Idle and Hidden chips, New agent (opens `new-menu`), Settings, the layout switch, the window buttons when `window().buttons`.
 - **Grid** (14 px padding, 12 px gap): cards of equal width, at least 360 px, as many columns as fit.
 - **Card** (12 px radius, `surface`; border `blocked` or `done` in those statuses): a header with a 28 px program tile, the tab name or the title (bold), the space and the branch, the status with its mark and age; then the Tail, mono 11 px, on `background`, in a box of a fixed height with the text at the bottom; then one 26 px row for each sub-agent.
 - **Prompt** (in place of the Tail of a blocked agent, when `prompts.js` can read the menu): the title, the command or the change in a mono box, the question, one button for each option (a number tile, the label, the description), then a row with **Open terminal**. The height follows the content.
 - **Reply**: a 30 px row "Reply…" at the end of a card; open, a text area that grows from 1 to 8 rows, a send and a close button, and a line for the state or the error. A closed field with text shows "Draft: …".
 - **Hover buttons**: reply (idle cards), rename (`tab-namer`), duplicate (the `clone-menu` of `kanban`), pin, hide.
 - **Idle** and **Hidden** sections at the end: the header only.
-- **Theme list**: a popup (230 px) with `themes()` in 2 groups, Dark and Light, and a row that opens Settings > Look. A click runs `app.theme`. Themes with the name of another layout are left out.
+- **Settings menu**: a popup (210 px) with "Herdr settings" (`app.settings`, section `look`) and "PowerMods". Without `mods-hub`, the button opens the settings of Herdr at once.
 - **Terminal dialog** (`kind: "dialog"`, because a `"window"` does not give the keyboard to its terminal): 72% x 82%, a 36 px title row (the mod with `part: "title"`) and a `{ "terminal": "<address>" }` block.
 - **Status bar** (28 px): `workspace-status`, or a copy of the `status-row` of `main-dock`.
 
