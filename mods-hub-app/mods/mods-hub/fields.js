@@ -7,20 +7,23 @@
 //   bool        values?: [on, off] when the key holds other values than true/false
 //   enum        options: [{ value, label, sound? }]; a value of null or "" removes the key; sound plays on pick
 //   number      min, max, step, scale? (shown = stored / scale), unit?
-//   text        placeholder?
+//   text        placeholder?, env?: a pattern (RegExp, any case). The variables of the environment with a matching name
+//               show above the field; a click writes the name (never the value) into it. See checks.js.
 //   folder-list (an array of folders with forward slashes)
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field
 //   plugin-list the plugins of a mod that has a local Node helper: a switch, Update and Remove for each one, and Add.
 //               helper: { data, server } (see helper-client.js). The helper answers plugins.list, plugins.inspect,
 //               plugins.install, plugins.discard, plugins.enable and plugins.remove. It has no shared() key.
 //   key         action: the keys.json action ("mod.open:mods-hub")
+//   test        a button that tests settings: node <script> <action> <JSON of the shared keys in `keys`>. The script
+//               prints 1 line of JSON, { text } or { error }. script: "mods/<mod>/….mjs"; button?: the text of the button
 //   action      command, args?, button: the text of the button
 //               overlay?: openOverlay options ({ mod, width, height, props }). The button then opens that
 //               dialog and does not run the command: a command of a mod fails when no copy of it is on screen.
 
 import { shared, setShared } from "herdr";
 
-export const TYPES = ["bool", "enum", "number", "text", "folder-list", "folder-map", "key", "action", "plugin-list"];
+export const TYPES = ["bool", "enum", "number", "text", "folder-list", "folder-map", "key", "action", "plugin-list", "test"];
 
 /** The valid fields of a `settings` list. Unknown types and fields without a key are left out. */
 export function cleanFields(list) {
@@ -29,6 +32,7 @@ export function cleanFields(list) {
     && (f.type === "key" ? typeof f.action === "string"
       : f.type === "action" ? typeof f.command === "string"
       : f.type === "plugin-list" ? typeof f.helper?.data === "string" && /^mods\/[\w-]+\/[\w/-]+\.mjs$/.test(f.helper.server ?? "")
+      : f.type === "test" ? typeof f.action === "string" && /^mods\/[\w-]+\/[\w/-]+\.mjs$/.test(f.script ?? "")
       : typeof f.key === "string" && f.key));
 }
 

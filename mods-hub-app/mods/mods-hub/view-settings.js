@@ -4,6 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { appHome, notify, openOverlay, playSound, run } from "herdr";
+import { envNames, renderTest } from "./checks.js";
 import { boundKeys, prettyKeys } from "./keys.js";
 import { renderPlugins } from "./plugins.js";
 import { readField, writeField, sameFolder } from "./fields.js";
@@ -69,7 +70,7 @@ function grid(cards, columns) {
 /** 1 field: the label and the hint at the left, the control at the right (or below, for the wide ones). */
 function fieldCard(t, view, section, f, i) {
   const id = view.fieldId(section, f, i);
-  const wide = ["plugin-list", "folder-list", "folder-map", "key", "text", "enum"].includes(f.type);
+  const wide = ["plugin-list", "folder-list", "folder-map", "key", "text", "enum", "test"].includes(f.type);
   const control = fieldControl(t, view, id, f);
   return v_flex().w_full().flex_none().p(12).gap(9).rounded(10).bg(t.background).border_1().border_color(t.border)
     .child(h_flex().w_full().gap(12).items_center()
@@ -104,10 +105,25 @@ function fieldControl(t, view, id, f) {
       // prepareInputs() makes the state; render must not create it.
       const input = view.inputs.get(id);
       if (!input) return div().text_size(12).text_color(t.dim).child("Loading…");
-      return h_flex().id(`${id}-box`).w_full().h(30).px(10).items_center().rounded(7).bg(t.popover).border_1()
+      const box = h_flex().id(`${id}-box`).w_full().h(30).px(10).items_center().rounded(7).bg(t.popover).border_1()
         .border_color(t.input).cursor_text().on_mouse_down("left", keepFocus)
         .child(Input.new(input).h_full().flex_1().min_w(0).text_size(12));
+      const found = envNames(f);
+      if (!found.length) return box;
+      return v_flex().w_full().gap(7)
+        .child(h_flex().w_full().gap(6).items_center().flex_wrap()
+          .child(div().text_size(11.5).text_color(t.dim).child("Found:"))
+          .children(found.map((name) => {
+            const on = readField(f) === name;
+            return h_flex().id(`${id}-env-${name}`).h(22).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5)
+              .border_1().border_color(on ? tint(t.accent, "66") : t.border).bg(on ? tint(t.accent, "2e") : t.popover)
+              .text_color(on ? t.accent : t.foreground).hover((st) => st.bg(on ? tint(t.accent, "40") : t.hover))
+              .on_click((_e, cx) => { input.set_value(name); writeField(f, name); cx.notify(); })
+              .child(ico(on ? "check" : "plus", 11, on ? t.accent : t.muted)).child(name);
+          })))
+        .child(box);
     }
+    case "test": return renderTest(t, id, f);
     case "plugin-list": return renderPlugins(t, view, id, f);
     case "folder-list": {
       const list = readField(f);

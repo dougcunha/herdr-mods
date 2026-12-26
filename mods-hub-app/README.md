@@ -106,6 +106,8 @@ The filter field above the rows searches the settings of all mods. Type 1 or mor
 - **Repo Launcher:** Reuse open space, Open there as, the shortcut, and a button that opens the launcher for its folders, agent arguments and accounts.
 - **Dock tabs:** button density and where panels open (the same values as in Kanban).
 
+Some text fields take the name of an environment variable (**handoff**). The variables that exist show above the field: click one to use it. A **Test** button runs the test program of its mod with the settings, and shows the result.
+
 Each mod also keeps its own controls, so it works without the hub. The list of settings of a mod is in the `settings` field of its `kit.json`.
 
 A shortcut field writes the `global` section of `~/.config/herdr-app/keys.json`. **Change**, then press the new keys. When the keys run another action, the dialog asks before it replaces it. A new key removes the other keys of the same action, also the macOS key.

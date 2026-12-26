@@ -1,6 +1,7 @@
 // The command that the mod starts with Node on this computer: node run.mjs <action> <request as JSON>
 //   info, read: see read.mjs. info also takes { sessionFile, keepFile: true }: a session in a file
 //   check: { keyEnv? } -> { node, key }                      is there a value in the variable of the key?
+//   test:  { "handoff.jev": …, … } (the shared keys of the settings) -> { text }   asks Jev about a tiny made-up conversation
 //   make:  { dir, agent, id | sessionFile, mode, saved?, machine?, jev?, writer? } -> { item, stats }
 //          mode "jev":   jev = { url, keyEnv, model?, maxTokens? }
 //          mode "agent": writer = { agent: "claude" | "codex", model? }
@@ -17,6 +18,7 @@ import { DEFAULTS, fitWithoutScores, jevAsker, pruneWithJev } from "./jev.mjs";
 import { estimateTokens } from "./state.mjs";
 import { agentDocument, jevDocument, parseReply, writerPrompt } from "./document.mjs";
 import { answer, describe, read } from "./read.mjs";
+import { resolveJev } from "./providers.js";
 import { add, drop, prune, setSaved } from "./store.mjs";
 
 const WRITER_TIMEOUT_MS = 8 * 60000;
@@ -93,10 +95,32 @@ async function make(request) {
   return { item, stats };
 }
 
+// 1 tool call in the past and a new question: the smallest conversation that Jev can judge. No text of the person.
+const SAMPLE = [
+  { role: "user", text: "Which port does the server use?", toolUses: [] },
+  { role: "assistant", text: "", toolUses: [{ tool_use_id: "sample", tool: "Read", input: { file_path: "config.json" } }] },
+  { role: "user", text: "", toolUses: [], toolResults: [{ tool_use_id: "sample", text: '{ "port": 8080 }' }] },
+  { role: "assistant", text: "Port 8080.", toolUses: [] },
+];
+
+/** Tests the Jev settings with a real request. */
+async function testJev(values) {
+  const jev = resolveJev((key) => values[key]);
+  if (!jev) throw new Error("Choose a Jev provider first.");
+  if (!jev.url) throw new Error("Write the Jev address of the custom provider.");
+  if (!jev.keyEnv) throw new Error("Write the name of the variable that holds the key.");
+  const key = process.env[jev.keyEnv];
+  if (!key) throw new Error(`The variable ${jev.keyEnv} is empty. Set it, then start Herdr again.`);
+  const start = Date.now();
+  await pruneWithJev(SAMPLE, jevAsker({ url: jev.url, model: jev.model, key, timeoutMs: 20000 }), { preserveRecent: 1 });
+  return { text: `${jev.name} answered in ${((Date.now() - start) / 1000).toFixed(1)} s with ${jev.model} and ${jev.keyEnv}.` };
+}
+
 export async function run(action, request) {
   switch (action) {
     case "make": return make(request);
     case "check": return { node: process.versions.node, key: Boolean(request.keyEnv && process.env[request.keyEnv]) };
+    case "test": return testJev(request);
     case "list": return { items: prune(request.dir) };
     case "save": return { items: setSaved(request.dir, request.id, request.saved) };
     case "drop": return { items: drop(request.dir, request.id) };

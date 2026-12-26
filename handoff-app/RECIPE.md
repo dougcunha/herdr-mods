@@ -22,7 +22,7 @@ A dialog that continues an agent session in a new session. It reads the session 
 
 ## Built from
 
-- `engine/` runs in Node: `readers.mjs` (the 4 stores, 1 message shape), `state.mjs` and `jev.mjs` (what Jev gets, the scores, the size limit), `document.mjs` (the markdown, the prompt of the writer), `store.mjs` (the index and the files), `run.mjs` (this computer) and `read.mjs` (all that a remote machine needs).
+- `engine/` runs in Node: `readers.mjs` (the 4 stores, 1 message shape), `state.mjs` and `jev.mjs` (what Jev gets, the scores, the size limit), `document.mjs` (the markdown, the prompt of the writer), `store.mjs` (the index and the files), `providers.js` (the Jev providers, also for the mod), `run.mjs` (this computer) and `read.mjs` (all that a remote machine needs).
 - The mod: `source.js` (the session of a terminal, the calls of the engine), `launch.js` (the first prompt, the flags, the place), `settings.js`, `ui.js`, `main.js`.
 - Copies: `core.js` and `base-picker.js` of PowerMods Core, `accounts.js` of Issues.
 - Herdr: `openOverlay`, `knownAgents`, `exec` with `on`, `space.new`, `tab.new`, `space.select`.

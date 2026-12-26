@@ -13,9 +13,10 @@
         { "value": "opencode-zen", "label": "OpenCode Zen" }, { "value": "opencode-go", "label": "OpenCode Go" }, { "value": "custom", "label": "Custom" }
       ]
     },
-    { "id": "jev-key", "type": "text", "key": "handoff.jevKeyEnv", "label": "Variable of the Jev key", "placeholder": "TYPESAFE_API_KEY", "hint": "The name of the environment variable, not the key. Empty: the usual one of the provider (TYPESAFE_API_KEY, OPENROUTER_API_KEY or OPENCODE_API_KEY)." },
+    { "id": "jev-key", "type": "text", "key": "handoff.jevKeyEnv", "label": "Variable of the Jev key", "placeholder": "TYPESAFE_API_KEY", "env": "^(TYPESAFE|OPENROUTER|OPENCODE|JEV).*(KEY|TOKEN)$", "hint": "The name of the environment variable, not the key. Click a found variable to use it. Empty: the usual one of the provider (TYPESAFE_API_KEY, OPENROUTER_API_KEY or OPENCODE_API_KEY)." },
     { "id": "jev-model", "type": "text", "key": "handoff.jevModel", "label": "Jev model", "placeholder": "jev-latest", "hint": "Empty: the default model of the provider." },
     { "id": "jev-url", "type": "text", "key": "handoff.jevUrl", "label": "Jev address", "placeholder": "https://api.typesafe.ai/v1/systemone", "hint": "Only for the Custom provider, or to change the address of another one." },
+    { "id": "jev-test", "type": "test", "script": "mods/handoff/engine/run.mjs", "action": "test", "keys": ["handoff.jev", "handoff.jevKeyEnv", "handoff.jevModel", "handoff.jevUrl"], "label": "Test of the Jev settings", "button": "Test", "hint": "Sends 1 small made-up conversation to the provider, with the settings above. No text of your sessions." },
     { "id": "limit", "type": "number", "key": "handoff.maxTokens", "default": 40000, "min": 5000, "max": 200000, "step": 5000, "label": "Size limit with Jev (tokens)", "hint": "The tool results with the best scores fill the document up to this size. The texts always stay complete." },
     {
       "id": "writer", "type": "enum", "key": "handoff.writer", "default": "claude", "label": "Agent that writes a handoff",

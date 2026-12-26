@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,6 +198,30 @@ test("the Jev client tries again once when Jev is busy, and never shows the key"
   const refused = jevAsker({ url: "u", key: "SECRET", fetcher: async () => ({ ok: false, status: 401, text: async () => "no" }) });
   await assert.rejects(refused("s", {}), (e) => /401/.test(e.message) && !e.message.includes("SECRET"));
   assert.throws(() => jevAsker({ url: "u", key: "" }), /empty/);
+});
+
+test("the test of the settings sends 1 small request and names what is missing", async (t) => {
+  await assert.rejects(run("test", {}), /Choose a Jev provider/);
+  await assert.rejects(run("test", { "handoff.jev": "custom" }), /address/);
+  const values = { "handoff.jev": "custom", "handoff.jevUrl": "", "handoff.jevKeyEnv": "HANDOFF_TEST_KEY", "handoff.jevModel": "m" };
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    requests.push({ key: req.headers.authorization, ...JSON.parse(body) });
+    res.statusCode = req.headers.authorization === "Bearer good" ? 200 : 401;
+    res.end(JSON.stringify({ answers: Object.fromEntries(Object.keys(requests.at(-1).questions).map((q) => [q, { noul: 0.5 }])) }));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.close(); delete process.env.HANDOFF_TEST_KEY; });
+  values["handoff.jevUrl"] = `http://127.0.0.1:${server.address().port}/`;
+  await assert.rejects(run("test", values), /HANDOFF_TEST_KEY is empty/);
+  process.env.HANDOFF_TEST_KEY = "good";
+  assert.match((await run("test", values)).text, /Custom answered in [\d.]+ s with m and HANDOFF_TEST_KEY/);
+  assert.equal(requests.length, 1);
+  assert.equal(Object.keys(requests[0].questions).length, 2);
+  process.env.HANDOFF_TEST_KEY = "bad";
+  await assert.rejects(run("test", values), /401/);
 });
 
 test("a short result is never cut", () => {

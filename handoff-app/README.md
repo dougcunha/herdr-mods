@@ -58,6 +58,11 @@ address. Put the key in the environment variable of the provider
 (`TYPESAFE_API_KEY`, `OPENROUTER_API_KEY` or `OPENCODE_API_KEY`), then start
 Herdr again. The mod never saves the key.
 
+When Herdr has one of these variables, its name shows above **Variable of the
+Jev key**. Click it to put it in the field. **Test** sends 1 small made-up
+conversation to the provider with these settings, and shows the answer time or
+the error. It sends no text of your sessions.
+
 ## What it runs and what leaves your computer
 
 - **Node.js 22.5 or newer**, on this computer and on each remote machine with a

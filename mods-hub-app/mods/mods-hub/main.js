@@ -15,6 +15,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, InputState } from "gpui-base";
 import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, settings } from "herdr";
+import { loadEnvNames } from "./checks.js";
 import { loadPlugins } from "./plugins.js";
 import { tint } from "./ui.js";
 import { actionOf, chordOf, bindKey } from "./keys.js";
@@ -336,6 +337,7 @@ export default class ModsUpdate extends View {
       // Open on the third-party list when one of them has an update (and the kit has none).
       if (this.filter === "kit" && !this.filterSet && this.thirdUpdates().length && !updateAvailable(this.local ?? 0)) this.filter = "third";
       cx.notify();
+      loadEnvNames(this.sections().flatMap((s) => s.fields)).then(() => cx.notify()).catch(() => null);
       this.checkThirdParty(cx, false);
       const files = this.record?.files ?? {}, third = this.record?.third ?? {};
       for (const m of this.mods.filter((m) => m.origin === "kit" || m.origin === "third")) {
