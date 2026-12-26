@@ -32,7 +32,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
   - A permission request shows the whole command or change. An option with a number in the "needs you" color also changes what the agent may do later ("always allow", "don't ask again", "auto mode").
   - In a series of questions, the card shows them one by one, then the step that submits the answers.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
-- **Questions in the last answer:** turn it on in the settings. While Agent Wall shows, it looks once at the last answer of each finished Claude Code and Codex agent of this computer. When the answer asks something, the card gets a mark and an accent border, moves up, and shows each question with its options.
+- **Questions in the last answer:** turn it on in the settings. While Agent Wall shows, it looks once at the last answer of each finished Claude Code and Codex agent, on this computer and on your other machines. When the answer asks something, the card gets a mark and an accent border, moves up, and shows each question with its options.
   - 1 question: a click on an option sends it at once. More questions: choose the answers, then **Send** puts them in one message.
   - The agent gets the question and the option exactly as the card shows them.
   - **Edit in Reply** puts the questions and your choices in the Reply field, for an answer in your own words. **Dismiss** removes the questions of this answer.
@@ -53,11 +53,11 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - `hc read <terminal> --lines 0`: every second for an agent that works or needs you (every 5 seconds on another machine), and for the others only when they change. It reads nothing for small cards, or while another layout shows.
 - When you click an option: `hc get`, `hc read` and then `hc keys <terminal> <number>`.
 - When you send a reply: `hc send <terminal> -- <text>`.
-- For **Questions in the last answer**, only when it is on: `node engine/run.mjs`, which reads the session file and sends the last answer to the Jev provider of [Handoff](../handoff-app) (when you set one up and its key is in the environment of Herdr), and then, when there can be a question, to `claude -p --model haiku` or `codex exec -m gpt-6-luna` with your account. Without Jev, the model gets every answer. This applies to all your projects: keep it off when an answer must not leave your computer.
+- For **Questions in the last answer**, only when it is on: `node engine/run.mjs`, which reads the session file and sends the last answer to the Jev provider of [Handoff](../handoff-app) (when you set one up and its key is in the environment of Herdr), and then, when there can be a question, to `claude -p --model haiku` or `codex exec -m gpt-6-luna` with your account. For an agent on another machine, `hc exec --on <machine> node` reads its session file there and changes nothing on that machine; Jev and the model still run from this computer. Without Jev, the model gets every answer. This applies to all your projects: keep it off when an answer must not leave your computer.
 - For **Waiting**: `hc get <terminal> --json` and the Claude Code session files, as [Kanban](../kanban-app) does.
 
 With **Questions in the last answer** off, it writes no file and uses no network. With it on, it keeps the questions that it found for 14 days in `~/.config/herdr-app/data/agent-wall/questions/`.
 
 ## Settings
 
-In the **Settings** tab of [PowerMods](../mods-hub-app): the lines on each card, the idle agents, the Waiting status, and the questions in the last answer (on or off, the model, and a test with a made-up answer). The questions need Node.js and the hook of [Agent Resume](../agent-resume-app).
+In the **Settings** tab of [PowerMods](../mods-hub-app): the lines on each card, the idle agents, the Waiting status, and the questions in the last answer (on or off, the model, and a test with a made-up answer). The questions need Node.js and the hook of [Agent Resume](../agent-resume-app), also on each other machine with agents.

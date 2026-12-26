@@ -39,7 +39,7 @@
       "key": "agent-wall.questions",
       "default": false,
       "label": "Questions in the last answer",
-      "hint": "While Agent Wall shows, looks for questions in the last answer of each finished Claude Code and Codex agent of this computer, and shows them with buttons. The answer goes to the Jev provider of Handoff, when you set one up, and to the model below. It needs Node.js and the hook of Agent Resume."
+      "hint": "While Agent Wall shows, looks for questions in the last answer of each finished Claude Code and Codex agent, also on other machines, and shows them with buttons. The answer goes to the Jev provider of Handoff, when you set one up, and to the model below. It needs Node.js and the hook of Agent Resume, on each machine."
     },
     {
       "id": "questions-writer",

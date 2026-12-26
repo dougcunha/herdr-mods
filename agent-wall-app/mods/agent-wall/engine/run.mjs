@@ -1,6 +1,6 @@
 // The command that the mod starts with Node on this computer: node run.mjs <action> <request as JSON>
-//   find: { agent, id, dir, writer, settings } -> { key, questions }   the questions in the last answer of a session
-//   last: { agent, id } -> { key }                                     names the last answer: did the session go on?
+//   find: { agent, id, machine?, dir, writer, settings } -> { key, questions }   the questions in the last answer of a session
+//   last: { agent, id, machine? } -> { key }                           names the last answer: did the session go on?
 //   test: { "handoff.jev": …, "agent-wall.questionsWriter": … } -> { text }   looks at a made-up answer
 // settings: the shared keys of the Jev provider (providers.js, a copy of the file of handoff).
 // The mod gives only the id of the session: the text of an answer is never in the arguments of a program.
@@ -10,11 +10,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { lastAnswer } from "./last.mjs";
+import { fileURLToPath } from "node:url";
+import { settledAnswer } from "./last.mjs";
 import { SYSTEM, VERSION, askJev, findQuestions } from "./find.mjs";
 import { resolveJev } from "./providers.js";
 
 const MODEL_TIMEOUT_MS = 60000;
+const REMOTE_TIMEOUT_S = 20;
 const KEEP_MS = 14 * 24 * 3600 * 1000;
 const WRITERS = { claude: { name: "Claude Code", model: "haiku" }, codex: { name: "Codex", model: "gpt-6-luna" } };
 
@@ -65,14 +67,34 @@ function tools({ writer, settings }) {
   };
 }
 
-/** The last answer. The status of an agent can change a moment before its session file. */
-async function settled(request) {
-  for (let i = 0; ; i++) {
-    const last = lastAnswer(request);
-    if (last || i === 3) return last;
-    await new Promise((done) => setTimeout(done, 700));
-  }
+/**
+ * The last answer of a session on another machine. Node runs last.mjs there: it gets the program from stdin, so no file
+ * goes to the machine. The models run on this computer.
+ */
+function remoteAnswer(machine, { agent, id }, tries) {
+  if (!/^[^-\s][^\s]*$/.test(machine)) throw new Error("The name of the machine is not valid.");
+  const program = `${readFileSync(fileURLToPath(new URL("./last.mjs", import.meta.url)), "utf8")}
+process.stdout.write("\\n" + JSON.stringify({ last: await settledAnswer(${JSON.stringify({ agent, id })}, ${tries}) }) + "\\n");\n`;
+  return new Promise((resolve, reject) => {
+    const child = spawn("hc", ["exec", "-i", "--on", machine, "--timeout", String(REMOTE_TIMEOUT_S), "node", "--input-type=module", "-"], { windowsHide: true });
+    let out = "", err = "";
+    const timer = setTimeout(() => child.kill(), (REMOTE_TIMEOUT_S + 10) * 1000);
+    child.stdout.setEncoding("utf8").on("data", (d) => { out += d; });
+    child.stderr.setEncoding("utf8").on("data", (d) => { err += d; });
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    child.on("close", () => {
+      clearTimeout(timer);
+      let answer = null;
+      try { answer = JSON.parse(out.trim().split("\n").pop()); } catch { /* below */ }
+      if (answer && "last" in answer) resolve(answer.last);
+      else reject(new Error(`${machine} gave no answer. It needs Node.js. ${err.trim().split("\n").pop()}`.trim()));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(program);
+  });
 }
+
+const answerOf = (request, tries) => (request.machine ? remoteAnswer(String(request.machine), request, tries) : settledAnswer(request, tries));
 
 function dropOld(dir) {
   for (const f of readdirSync(dir)) {
@@ -82,10 +104,10 @@ function dropOld(dir) {
 }
 
 async function find(request) {
-  const last = await settled(request);
+  const last = await answerOf(request, 4);
   if (!last) return { key: null, questions: [] };
   // 1 file for each answer, so an answer goes to the models only once, also after a restart.
-  const name = createHash("sha256").update(`${VERSION}\n${request.agent}\n${request.id}\n${last.key}\n${last.text}`).digest("hex").slice(0, 32);
+  const name = createHash("sha256").update(`${VERSION}\n${request.agent}\n${request.machine ? `${request.machine}/` : ""}${request.id}\n${last.key}\n${last.text}`).digest("hex").slice(0, 32);
   const file = join(request.dir, `${name}.json`);
   try { return { key: last.key, questions: JSON.parse(readFileSync(file, "utf8")).questions }; } catch { /* a new answer */ }
   const questions = await findQuestions(last.text, tools(request));
@@ -108,7 +130,7 @@ async function test(values) {
   return { text: `${note} ${WRITERS[t.writer].name} (${WRITERS[t.writer].model}) found the question. ${seconds()} s in all.` };
 }
 
-const ACTIONS = { find, test, last: async (request) => ({ key: lastAnswer(request)?.key ?? null }) };
+const ACTIONS = { find, test, last: async (request) => ({ key: (await answerOf(request, 1))?.key ?? null }) };
 
 if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   let answer;

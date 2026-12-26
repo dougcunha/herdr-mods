@@ -35,7 +35,7 @@ The reason for reading the screen is in
 | Needs you | Only the status `blocked`. |
 | Quick Answers | Claude Code and Codex. One single-choice Prompt at a time; a series moves on after each answer. |
 | No Quick Answer | Multiple choice, "Type something else", a command that does not fit, an other agent, or a screen that the parser does not know: only **Open terminal**. |
-| Loose Questions | Off by default. Jev filters, a small model lists the questions with options. Only while the layout shows, only local agents. 1 question sends on a click, more go in one message. The status does not change. |
+| Loose Questions | Off by default. Jev filters, a small model lists the questions with options. Only while the layout shows, also for agents on other machines. 1 question sends on a click, more go in one message. The status does not change. |
 | Reply | A text field on done, idle and working agents. Never on a blocked agent, never with `--force`. |
 | Click on a card | Opens the real terminal in a dialog over the grid, with a title bar and a close button (Esc goes to the agent). The keyboard is in the terminal at once. |
 | Other machines | Included, read less often. When the machine is gone, the card keeps the last Tail with a notice. |
@@ -131,9 +131,11 @@ made-up answers in English.
   person did not say ("I want to review the documents first"). So the mod sends
   only the question and the label that the card shows.
 
-Answers to 1 question and to 4 questions in one message work with a real Claude
-Code agent (Linux). Not tested yet: Codex from the card, Luna with real answers,
-and Windows. Agents on other machines get no Loose Questions.
+Answers to 1 question, to 4 questions in one message, and **Edit in Reply** work
+with a real Claude Code agent (Linux). Not tested yet: **Dismiss**, Codex from
+the card, Luna with real answers, Windows, and a real agent on another machine
+(version 267 reads it through `hc exec -i --on <machine> node`; tested with a
+stand-in for `hc`, and with the real `hc exec -i` on this computer).
 
 ## Facts about images
 

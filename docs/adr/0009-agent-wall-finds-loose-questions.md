@@ -15,4 +15,5 @@ Agents often end a turn with a question in the middle of a long answer. Agent Wa
 - The last answer leaves the computer, to the Jev provider and to the account of the model. So the feature is off by default, and runs only while the layout shows.
 - The agent gets the question and the label exactly as the card shows them, and a question stays only when its quote is in the answer.
 - Before it sends, the mod compares the id of the last answer and the status again. A guess can still be wrong or incomplete, so the last lines stay on the card, with Dismiss and Edit in Reply.
+- For an agent on another machine, Node there reads the session file and the answer comes to this computer, where Jev and the model run. So only this computer needs the Jev key and the account of the model.
 - It needs Node.js and the session label of Agent Resume, and the format of the session files of Claude Code and Codex. When one is missing, the card is as before.

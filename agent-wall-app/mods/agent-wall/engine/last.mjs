@@ -2,6 +2,7 @@
 //
 // lastAnswer({ agent, id, home? }) returns { key, text }, or null when the last entry is not a finished answer:
 // a tool call, a new message of the person, an error. `key` names the answer: another answer has another key.
+// run.mjs also sends this file to Node on another machine, so it imports only what Node has.
 
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { homedir } from "node:os";
@@ -96,4 +97,13 @@ export function lastAnswer({ agent, id, home = homedir(), chunk = TAIL_BYTES }) 
   const file = agent === "claude" ? claudeFile(home, id) : agent === "codex" ? codexFile(join(home, ".codex", "sessions"), id) : null;
   if (!file) return null;
   return (agent === "claude" ? lastOfClaude : lastOfCodex)(newestFirst(file, chunk));
+}
+
+/** The last answer, with some patience: the status of an agent can change a moment before its session file. */
+export async function settledAnswer(request, tries = 4) {
+  for (let i = 1; ; i++) {
+    const last = lastAnswer(request);
+    if (last || i >= tries) return last;
+    await new Promise((done) => setTimeout(done, 700));
+  }
 }

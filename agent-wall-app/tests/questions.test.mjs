@@ -1,9 +1,11 @@
 // Run with node --test agent-wall-app/tests/*.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "../mods/agent-wall/questions.js";
 import { lastAnswer } from "../mods/agent-wall/engine/last.mjs";
 import { findQuestions, readReply } from "../mods/agent-wall/engine/find.mjs";
@@ -70,11 +72,11 @@ test("Jev filters, and the model decides when Jev is not sure or fails", async (
   assert.equal(runs, 3);
 });
 
-test("session: only a known agent of this computer with its own label", () => {
+test("session: only a known agent with its own label, and its machine", () => {
   const labels = { "resume.agent": "claude", "resume.session": ID };
-  assert.deepEqual(sessionOf("claude-code", { address: "t1", labels }), { agent: "claude", id: ID });
+  assert.deepEqual(sessionOf("claude-code", { address: "t1", labels }), { agent: "claude", id: ID, machine: null });
   assert.equal(sessionOf("codex", { address: "t1", labels }), null); // the label of the agent before this one
-  assert.equal(sessionOf("claude-code", { address: "pc/t1", labels }), null);
+  assert.deepEqual(sessionOf("claude-code", { address: "pc/t1", labels }), { agent: "claude", id: ID, machine: "pc" });
   assert.equal(sessionOf("claude-code", { address: "t1" }), null);
   assert.equal(sessionOf("claude-code", undefined), null);
 });
@@ -141,4 +143,17 @@ test("wall: an agent that asked comes after the blocked ones, also when it is id
 test("the Jev providers are the ones of handoff", () => {
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
   assert.equal(read("../mods/agent-wall/engine/providers.js"), read("../../handoff-app/mods/handoff/engine/providers.js"));
+});
+
+test("another machine: Node there reads the answer, and only its key comes to the mod", { skip: process.platform === "win32" }, () => {
+  const home = store(`.claude/projects/-x/${ID}.jsonl`, [user("hi"), says("m9", text("Ção. Push it?"))]);
+  // A stand-in for `hc exec -i --on pc --timeout 20 <program>`: it runs the program here, with another home.
+  const bin = mkdtempSync(join(tmpdir(), "wall-bin-"));
+  writeFileSync(join(bin, "hc"), `#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "exec -i --on pc --timeout" ] || { echo "no machine $4" >&2; exit 1; }\nshift 6\nHOME='${home}' exec "$@"\n`, { mode: 0o755 });
+  const run = (action, request) => JSON.parse(spawnSync(process.execPath, [fileURLToPath(new URL("../mods/agent-wall/engine/run.mjs", import.meta.url)), action, JSON.stringify(request)],
+    { encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}` } }).stdout);
+  assert.deepEqual(run("last", { agent: "claude", id: ID, machine: "pc" }), { key: "m9" });
+  assert.deepEqual(run("last", { agent: "claude", id: "not-there", machine: "pc" }), { key: null });
+  assert.match(run("last", { agent: "claude", id: ID, machine: "vps" }).error, /vps gave no answer.*no machine vps/);
+  assert.match(run("last", { agent: "claude", id: ID, machine: "--json" }).error, /not valid/);
 });

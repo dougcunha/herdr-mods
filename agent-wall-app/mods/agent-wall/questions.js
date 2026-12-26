@@ -1,15 +1,17 @@
 // The questions in the last answer of a finished agent (Loose Questions). The Node engine (engine/) finds them.
 // No imports from Herdr, so a plain Node script can test it.
+import { machineOf } from "./wall.js";
 
 /** The agents whose sessions the engine reads: the app that Herdr reports -> the agent of the engine. */
 export const SOURCES = { "claude-code": "claude", codex: "codex" };
 
 const AT_ONCE = 2, TRIES = 2, RETRY_MS = 60000;
 
-/** The agent and the session of a terminal on this computer: { agent, id }, or null. The labels come from Agent Resume. */
+/** The agent and the session of a terminal: { agent, id, machine } (machine: null for this computer), or null. The labels come from Agent Resume. */
 export function sessionOf(app, terminal) {
   const agent = SOURCES[app], labels = terminal?.labels ?? {}, id = labels["resume.session"];
-  return agent && labels["resume.agent"] === agent && typeof id === "string" && id && !terminal.address.includes("/") ? { agent, id } : null;
+  if (!agent || labels["resume.agent"] !== agent || typeof id !== "string" || !id) return null;
+  return { agent, id, machine: machineOf(terminal.address) };
 }
 
 /** The message for the agent: each question with its answer, exactly as the card shows them. */
@@ -23,14 +25,14 @@ export function answerText(questions, labels) {
 }
 
 /**
- * Keeps the questions of each agent. `find({ agent, id })` resolves with { key, questions }. An agent is looked at once
+ * Keeps the questions of each agent. `find({ agent, id, machine })` resolves with { key, questions }. An agent is looked at once
  * for each turn; the engine keeps its own list, so an answer that it knows costs nothing.
  */
 export class QuestionTracker {
   constructor(find, now = Date.now) {
     this.find = find;
     this.now = now;
-    this.entries = new Map(); // address -> { sig, agent, id, state, tries, at, key, questions, picks, sending, error }
+    this.entries = new Map(); // address -> { sig, agent, id, machine, state, tries, at, key, questions, picks, sending, error }
     this.running = 0;
   }
 
@@ -40,7 +42,7 @@ export class QuestionTracker {
     return e?.state === "ready" && e.questions.length && closed[address] !== e.key ? e : null;
   }
 
-  /** `list`: the finished agents, [{ address, agent, id, turn }]. Forgets all others. Calls `changed()` after
+  /** `list`: the finished agents, [{ address, agent, id, machine, turn }]. Forgets all others. Calls `changed()` after
    *  each look, and resolves when the looks that it started are done. */
   sync(list, changed) {
     const here = new Set(list.map((c) => c.address));
@@ -50,7 +52,7 @@ export class QuestionTracker {
       if (old?.sig === sig) {
         if (old.state === "failed" && old.tries < TRIES && this.now() - old.at >= RETRY_MS) old.state = "queued";
       } else if (!old?.sending) {
-        this.entries.set(c.address, { sig, agent: c.agent, id: c.id, state: "queued", tries: 0, at: 0, key: null, questions: [], picks: {}, sending: false, error: null });
+        this.entries.set(c.address, { sig, agent: c.agent, id: c.id, machine: c.machine ?? null, state: "queued", tries: 0, at: 0, key: null, questions: [], picks: {}, sending: false, error: null });
       }
     }
     return this.next(changed);
@@ -67,7 +69,7 @@ export class QuestionTracker {
     e.tries++;
     this.running++;
     try {
-      const { key, questions } = await this.find({ agent: e.agent, id: e.id });
+      const { key, questions } = await this.find({ agent: e.agent, id: e.id, machine: e.machine });
       Object.assign(e, { state: "ready", key: key ?? null, questions: Array.isArray(questions) ? questions : [] });
     } catch (error) {
       Object.assign(e, { state: "failed", at: this.now() });
@@ -80,7 +82,7 @@ export class QuestionTracker {
 }
 
 /**
- * Sends the answers, when the session did not go on since the card read it. `last({ agent, id })`: the key of the last
+ * Sends the answers, when the session did not go on since the card read it. `last({ agent, id, machine })`: the key of the last
  * answer now. `hc(args)`; `send(address, text)`: see sendReply. Resolves with null, or with the reason why it was not sent.
  */
 export async function sendAnswers({ hc, last, send }, { address, entry, text }) {
@@ -90,7 +92,7 @@ export async function sendAnswers({ hc, last, send }, { address, entry, text }) 
     if (r?.code !== 0) throw new Error(r?.stderr);
     const info = JSON.parse(r.stdout);
     if (!["done", "idle"].includes(info.status?.state) || info.labels?.["resume.session"] !== entry.id) return CHANGED;
-    if ((await last({ agent: entry.agent, id: entry.id })) !== entry.key) return CHANGED;
+    if ((await last({ agent: entry.agent, id: entry.id, machine: entry.machine ?? null })) !== entry.key) return CHANGED;
   } catch { return "Cannot check this agent. Open the terminal."; }
   return send(address, text);
 }

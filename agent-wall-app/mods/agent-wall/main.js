@@ -301,13 +301,13 @@ export default class AgentWall extends View {
 
   // ---- questions in the last answer ---------------------------------------------
 
-  /** Looks at the last answer of each finished agent of this computer that shows on the wall. */
+  /** Looks at the last answer of each finished agent that shows on the wall. An agent of a machine without a connection waits. */
   syncQuestions(cx) {
     if (!questionsOn()) { if (this.questions.entries.size) { this.questions.entries.clear(); cx.notify(); } this.countAsked(); return; }
-    const known = new Map(terminals().map((x) => [x.address, x])), hidden = new Set(hiddenList()), top = new Set(agents().map((a) => a.address)), list = [];
+    const known = new Map(terminals().map((x) => [x.address, x])), hidden = new Set(hiddenList()), ready = this.readyMachines(), top = new Set(agents().map((a) => a.address)), list = [];
     for (const a of this.withWaiting(agents())) {
       const terminal = known.get(a.address), session = sessionOf(a.app, terminal);
-      if ((a.status !== "done" && a.status !== "idle") || !session || hidden.has(a.address) || top.has(terminal.parent)) continue;
+      if ((a.status !== "done" && a.status !== "idle") || !session || (session.machine && !ready.has(session.machine)) || hidden.has(a.address) || top.has(terminal.parent)) continue;
       list.push({ address: a.address, turn: terminal.turn, ...session });
     }
     cx.spawn(async (cx) => { await this.questions.sync(list, () => { this.countAsked(); cx.notify(); }); });
@@ -325,10 +325,14 @@ export default class AgentWall extends View {
     return questionsOn() ? this.questions.get(a.address, closedList()) : null;
   }
 
-  /** The card does not show the questions of this answer again. */
+  readyMachines() { return new Set((machines() ?? []).filter((m) => m.name && m.layout === "ready").map((m) => m.name)); }
+
+  /** The card does not show the questions of this answer again. The list drops the terminals that are gone, but not the
+   *  ones of a machine that is still loading. */
   closeQuestions(a, entry) {
-    const live = new Set(terminals().map((x) => x.address));
-    setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closedList()).filter(([address]) => live.has(address))), [a.address]: entry.key });
+    const live = new Set(terminals().map((x) => x.address)), ready = this.readyMachines();
+    const keep = (address) => live.has(address) || (machineOf(address) && !ready.has(machineOf(address)));
+    setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closedList()).filter(([address]) => keep(address))), [a.address]: entry.key });
     this.countAsked();
   }
 
