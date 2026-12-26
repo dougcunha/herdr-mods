@@ -1,6 +1,6 @@
 // tokenhound: shows the quotas of the TokenHound HUD in the Herdr app.
 //
-// TokenHound (a Windows tray app) writes its HUD content to %LOCALAPPDATA%\TokenHound\hud.json.
+// TokenHound (a tray app for Windows and Linux) writes its HUD content to hud.json (the path: feed.js).
 // This mod reads that file, watches it for changes, and shows it in these roles (props.part):
 //   (none)    the full panel: a Dock panel (dock/panels.json) or a pane.
 //   "status"  the status bar item. A click opens the panel in a dialog.

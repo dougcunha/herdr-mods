@@ -5,7 +5,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, shared, closeOverlay } from "herdr";
-import { elapsedFraction, hasFraction, levelColor, percent, statusColor } from "./feed.js";
+import { elapsedFraction, feedPath, hasFraction, levelColor, percent, statusColor } from "./feed.js";
 import { countdown, duration, fill } from "./text.js";
 
 const ICON = "mods/tokenhound/gauge.svg";
@@ -55,7 +55,7 @@ function stateHint(m) {
   switch (m.state) {
     case "stale": return fill(s.staleHint, { age: duration(m.now - Date.parse(m.doc.writtenAtUtc)) });
     case "stopped": return s.stoppedHint;
-    case "missing": return s.missingHint;
+    case "missing": return fill(s.missingHint, { path: feedPath() });
     case "error": return fill(s.errorHint, { error: m.error ?? "" });
     case "newer": return fill(s.newerHint, { version: m.doc?.schemaVersion, known: 1 });
     case "unsupported": return s.unsupportedHint;

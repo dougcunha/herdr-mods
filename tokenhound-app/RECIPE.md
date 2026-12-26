@@ -1,6 +1,6 @@
 # TokenHound
 
-The quotas of the TokenHound HUD inside the Herdr app: a status bar item with one agent icon and one percent for each provider, a Dock panel with a card for each provider, and an optional sidebar section. The data comes from the file that TokenHound (a Windows tray app) writes: `%LOCALAPPDATA%\TokenHound\hud.json`.
+The quotas of the TokenHound HUD inside the Herdr app: a status bar item with one agent icon and one percent for each provider, a Dock panel with a card for each provider, and an optional sidebar section. The data comes from the file that TokenHound (a tray app for Windows and Linux) writes: `%LOCALAPPDATA%\TokenHound\hud.json` on Windows, `~/.local/share/TokenHound/hud.json` on Linux.
 
 ![TokenHound](preview.png)
 
@@ -27,7 +27,7 @@ All text uses the UI font. Colors are theme names, except the HUD levels: green 
 ## How it behaves
 
 - **Reading.** Every copy reads the file on start and every 30 s (`readTextFile`). After the first good read, it also waits on `watchFolder(<home>/AppData/Local/TokenHound)` and reads the file again when a changed path ends in `hud.json` or a path without an extension is reported (the root: refresh all). TokenHound replaces the file atomically, so a read never sees half a file. A read that is asked for during a read runs once more after it.
-- **State** (from the feed contract): not Windows → `unsupported`; no file → `missing`; bad JSON → `error`; `schemaVersion` > 1 → `newer`; `isRunning: false` → `stopped`; `writtenAtUtc` older than 3 × `heartbeatSeconds` (minimum 5 s) → `stale`; else `live`. `stale` and `stopped` still show the last data, dimmed in the bar and the section.
+- **State** (from the feed contract): not Windows or Linux → `unsupported`; no file → `missing`; bad JSON → `error`; `schemaVersion` > 1 → `newer`; `isRunning: false` → `stopped`; `writtenAtUtc` older than 3 × `heartbeatSeconds` (minimum 5 s) → `stale`; else `live`. `stale` and `stopped` still show the last data, dimmed in the bar and the section.
 - **Countdowns** are computed from `resetTimeUtc` on every render: `Resets now`, `Resets in 7m`, `Resets in 2h 10m`, `Resets in 3d 4h` (minimum 1 minute). Without `resetTimeUtc`, the row shows TokenHound's `resetText`. The 30 s timer moves them.
 - **Fractions** are never computed by the mod. A null `usedFraction` shows TokenHound's `primaryText` (`~120 requests`) and no bar.
 - **Language.** `shared("herdr-mods.lang")`, else `props.lang`, else English. In Portuguese the mod's own texts change and a value with a fraction reads `<pct> usado`; the labels and messages from TokenHound stay in English.
@@ -43,7 +43,7 @@ All text uses the UI font. Colors are theme names, except the HUD levels: green 
 - `mod.json`: `{ "place": "none", "title": "TokenHound" }`. Create it **before** `main.js`.
 - `kit.json`: the kit entry and 5 settings: `tokenhound.showStatus` (bool, default `true`), `tokenhound.statusMetric` (enum `session`/`both`), `tokenhound.hidden` (text), `tokenhound.sectionMinimized` (bool), and a `key` field for `tokenhound.open`.
 - `eye.svg`, `eye-off.svg`, `chevron-down.svg`, `chevron-up.svg`: [Lucide](https://lucide.dev) 0.460.0 (ISC).
-- `feed.js`: the path (`home()` + `/AppData/Local/TokenHound/hud.json`; mods get no environment variables, so `%LOCALAPPDATA%` cannot be read), `readFeed()`, `feedState()`, `visibleProviders()`, `percent()`, `levelColor()`, `statusColor()`.
+- `feed.js`: the path (`home()` + `/AppData/Local/TokenHound/hud.json` on Windows, `/.local/share/TokenHound/hud.json` on Linux; mods get no environment variables, so `%LOCALAPPDATA%` and `$XDG_DATA_HOME` cannot be read), `readFeed()`, `feedState()`, `visibleProviders()`, `percent()`, `levelColor()`, `statusColor()`.
 - `text.js`: the English and Portuguese strings, `fill()`, `duration()` and `countdown()`.
 - `icons.js`: `loadPrograms()` (`knownAgents()` once, in `init`) and `providerIcon()`.
 - `view.js`: `panelView`, `statusView` and `sectionView`, built with `div`, `svg`, `image`, `v_flex`, `h_flex`.

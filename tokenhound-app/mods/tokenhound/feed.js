@@ -1,4 +1,5 @@
-// Reads the HUD feed of TokenHound: %LOCALAPPDATA%\TokenHound\hud.json.
+// Reads the HUD feed of TokenHound: %LOCALAPPDATA%\TokenHound\hud.json on Windows,
+// ~/.local/share/TokenHound/hud.json on Linux.
 // The contract: https://github.com/dougcunha/TokenHound/blob/main/docs/HUD-FEED.md
 //
 // The file has the HUD content: the rings in HUD order, the rows of the hover card,
@@ -10,8 +11,15 @@ import { home, readTextFile, window } from "herdr";
 /** The highest schemaVersion that this mod can read. */
 export const SCHEMA_VERSION = 1;
 
-/** The folder of the feed. Mods get no environment variables, so the path comes from home(). */
-export const feedDir = () => `${home().replace(/\\/g, "/")}/AppData/Local/TokenHound`;
+/** The local data folder under home() for each platform that TokenHound runs on. */
+const DATA_DIRS = { windows: "AppData/Local", linux: ".local/share" };
+const dataDir = () => DATA_DIRS[window()?.platform];
+
+/**
+ * The folder of the feed. Mods get no environment variables, so the path comes from home():
+ * a custom %LOCALAPPDATA% or $XDG_DATA_HOME is not followed.
+ */
+export const feedDir = () => `${home().replace(/\\/g, "/")}/${dataDir()}/TokenHound`;
 export const feedPath = () => `${feedDir()}/hud.json`;
 
 /** True when a watched path is the feed file (the watcher also reports temporary files). */
@@ -22,7 +30,7 @@ export const isFeedPath = (p) => /[\\/]hud\.json$/i.test(String(p || ""));
  * exist; error is set when the file exists but is not valid JSON.
  */
 export async function readFeed() {
-  if (window()?.platform !== "windows") return { doc: null, error: null, unsupported: true };
+  if (!dataDir()) return { doc: null, error: null, unsupported: true };
   const text = await readTextFile(feedPath());
   if (text == null) return { doc: null, error: null };
   try {
@@ -34,7 +42,7 @@ export async function readFeed() {
 
 /**
  * The state of the feed now:
- *   unsupported (not Windows), missing (no file), error (bad JSON), newer (a schema that
+ *   unsupported (not Windows or Linux), missing (no file), error (bad JSON), newer (a schema that
  *   this mod does not know), stopped (TokenHound exited), stale (no write for 3 heartbeats),
  *   live.
  */

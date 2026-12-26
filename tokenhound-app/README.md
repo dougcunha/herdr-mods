@@ -18,12 +18,13 @@ One mod, `tokenhound`, with 3 places:
 
 ## What it needs
 
-- Windows and [TokenHound](https://github.com/dougcunha/TokenHound) **0.1.16 or newer**, running. TokenHound writes its HUD to `%LOCALAPPDATA%\TokenHound\hud.json` (the contract: [docs/HUD-FEED.md](https://github.com/dougcunha/TokenHound/blob/main/docs/HUD-FEED.md)).
-- On macOS and Linux the mod shows `Windows only`.
+- Windows or Linux, and [TokenHound](https://github.com/dougcunha/TokenHound) running: **0.1.16 or newer** on Windows, **newer than 0.2.6** on Linux (up to 0.2.6 the Linux app almost never writes the file, so the mod shows `Not updated` or `TokenHound not found`). TokenHound writes its HUD to `%LOCALAPPDATA%\TokenHound\hud.json` on Windows and to `~/.local/share/TokenHound/hud.json` on Linux (the contract: [docs/HUD-FEED.md](https://github.com/dougcunha/TokenHound/blob/main/docs/HUD-FEED.md)).
+- On macOS the mod shows `Windows and Linux only`.
+- On Linux the mod reads the default folder only. It does not follow a custom `$XDG_DATA_HOME`.
 
 ## What it runs
 
-Nothing. The mod only reads `%LOCALAPPDATA%\TokenHound\hud.json` (outside its own folder) and watches that folder for changes. It runs no program and uses no network. It never writes the file.
+Nothing. The mod only reads the `hud.json` file of TokenHound (outside its own folder) and watches that folder for changes. It runs no program and uses no network. It never writes the file.
 
 ## Install
 

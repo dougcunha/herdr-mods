@@ -68,7 +68,7 @@ Dock uses its own copy of Herdr’s `main` layout. Changes to the built-in layou
 | [Session Hub](session-hub-app/README.md) | Search the agent sessions of every machine, mark them, read them, and continue one. |
 | [Handoff](handoff-app/README.md) | Continue a session in a new one, with any agent, folder, worktree, or machine, from a handoff document. |
 | [Tab Namer](tab-namer-app/README.md) | Press `F2` to rename a tab or ask an agent to suggest a name from the session. |
-| [TokenHound](tokenhound-app/README.md) | Check provider quotas and reset times. Requires Windows and [TokenHound](https://github.com/dougcunha/TokenHound) 0.1.16 or later. |
+| [TokenHound](tokenhound-app/README.md) | Check provider quotas and reset times. Requires [TokenHound](https://github.com/dougcunha/TokenHound): 0.1.16 or later on Windows, later than 0.2.6 on Linux. |
 
 ### Planning, code review, and CI
 
