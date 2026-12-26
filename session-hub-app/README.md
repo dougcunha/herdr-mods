@@ -22,11 +22,15 @@ Find a session, mark it, read it, continue it, or continue it from a handoff.
   is enough. The conversation opens at the first match. Tool results are not
   searched.
 - **Filters**: favorites, sessions with a saved handoff, agent, machine and tag.
-- **Headless** also shows the sessions that a program or another agent started
+- **Include headless** also shows the sessions that a program or another agent started
   (`claude -p`, `codex exec`, sub-agents). They are hidden by default.
-- **Group by** date, folder or agent. ↑ and ↓ move in the list.
+- Group sessions by **Date**, **Folder** or **Agent**. ↑ and ↓ move in the list.
+- In a narrow tab, click a session or press Enter to read it. **Back to sessions** returns to the list.
+- **Latest messages** jumps to the end of a long conversation.
 
 ## Marks
+
+Choose **Name & tags** to rename a session or edit its tags. Press Enter to add a tag.
 
 The star, the name and the tags live only in the hub: the agent does not see
 them, and a favorite copies nothing. When an agent deletes a session (Claude
@@ -48,7 +52,7 @@ shows when `handoff` is installed.
 ## Machines
 
 The hub shows the last read at once, then reads what changed on this computer and
-on every machine that answers. A machine with a warning sign did not answer or
+on every machine that answers. Open **Filters** to see machines. A machine with a warning sign did not answer or
 has a problem: put the pointer on it. Its sessions stay in the list and in the
 search. Nothing runs while the hub is closed.
 

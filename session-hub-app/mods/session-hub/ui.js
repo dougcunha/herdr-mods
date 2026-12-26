@@ -5,7 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { MOD } from "./settings.js";
 
 const icon = (name) => `mods/${MOD}/${name}.svg`;
-const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
+export const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
 const press = (e, onClick) => e.cursor_pointer()
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); });
@@ -55,19 +55,19 @@ export function chip(t, id, label, on, onClick, { symbol = null, program = null,
     .child(div().max_w(180).truncate().child(label));
 }
 
-export function iconButton(t, id, name, onClick, { tooltip = "", size = 28 } = {}) {
+export function iconButton(t, id, name, onClick, { tooltip = "", size = 28, color = t.muted } = {}) {
   return press(h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded(7).hover((s) => s.bg(t.hover)).tooltip(tooltip), onClick)
-    .child(svg(icon(name)).size(14).text_color(t.muted));
+    .child(svg(icon(name)).size(16).text_color(color));
 }
 
 export function button(t, id, label, onClick, { primary = false, symbol = null, disabled = false } = {}) {
   const fg = primary ? t.accent_foreground ?? "#ffffff" : t.foreground;
-  return h_flex().id(id).h(28).px(12).gap(7).flex_none().items_center().rounded(7).text_size(12).font_medium()
+  return h_flex().id(id).h(32).px(13).gap(7).flex_none().items_center().rounded(7).text_size(12).font_medium()
     .bg(primary ? t.accent : t.raised).border_1().border_color(primary ? t.accent : t.border).text_color(fg)
     .opacity(disabled ? 0.45 : 1)
     .when(!disabled, (e) => press(e, onClick).hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))))
     .when(Boolean(symbol), (e) => e.child(svg(icon(symbol)).size(11).text_color(fg)))
-    .child(label);
+    .child(div().max_w(210).truncate().child(label));
 }
 
 /** A warning with an action. */

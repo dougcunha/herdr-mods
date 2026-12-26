@@ -6,11 +6,11 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
-import { appHome, checking, closeOverlay, machines, nextCommand, openOverlay, props, readTextFile, run, theme } from "herdr";
+import { appHome, checking, closeOverlay, machines, nextCommand, openOverlay, props, readTextFile, run, settings, theme } from "herdr";
 import { engine } from "./engine.js";
 import { AGENTS, MOD, modOff } from "./settings.js";
 import { continueSession, liveTerminal, placesOf } from "./continue.js";
-import { ago, baseName, button, chip, count, iconButton, input, notice } from "./ui.js";
+import { ago, baseName, button, chip, count, iconButton, input, notice, tint } from "./ui.js";
 import { DEMO } from "./demo.js";
 
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
@@ -36,6 +36,7 @@ const GROUPS = {
 
 export default class SessionHub extends View {
   init(_props, cx) {
+    this.width = 1180;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
     this.filter = {}; this.group = "date"; this.limit = PAGE;
@@ -46,7 +47,7 @@ export default class SessionHub extends View {
     this.error = ""; this.asking = null; // "place": where Continue opens; "live": the session runs now
     this.handoffMod = false; this.demo = false;
 
-    this.query = InputState.new({ placeholder: "Search titles, folders, tags and conversations" });
+    this.query = InputState.new({ placeholder: "Search sessions and messages" });
     this.query.on("change", (_e, cx) => this.searchSoon(cx));
     this.nameInput = InputState.new({ placeholder: "Name of this session" });
     this.nameInput.on("submit", (_e, cx) => this.saveName(cx));
@@ -66,7 +67,9 @@ export default class SessionHub extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "demo") { this.demo = true; Object.assign(this, DEMO()); this.filter = {}; this.query.set_value(""); this.nameInput.set_value(""); }
+        if (c === "demo") { this.searchSeq = (this.searchSeq ?? 0) + 1; this.demo = true; Object.assign(this, DEMO()); this.filter = {}; this.query.set_value(""); this.nameInput.set_value(""); }
+        else if (c === "filters") this.expanded = !this.expanded;
+        else if (c === "edit") this.editing = !this.editing;
         else if (c === "refresh") this.refresh(cx);
         else if (c === "headless") this.setFilter({ headless: !this.filter.headless }, cx);
         else if (c === "down" || c === "up") this.move(c === "down" ? 1 : -1, cx);
@@ -75,7 +78,7 @@ export default class SessionHub extends View {
         else if (c.startsWith("open-")) this.open(c.slice(5), cx);
         else if (c === "handoff") this.handoff(cx);
         else if (c.startsWith("find-")) { this.query.set_value(c.slice(5).replaceAll("+", " ")); this.searchSoon(cx); }
-        else if (c.startsWith("group-")) this.group = c.slice(6);
+        else if (c.startsWith("group-")) { this.group = c.slice(6); this.reveal(); }
         cx.notify();
       }
     });
@@ -103,7 +106,7 @@ export default class SessionHub extends View {
       if (text !== this.searched && this.texts) this.from = this.firstMatch(this.texts);
       this.searched = text;
       this.error = "";
-      if (!this.row()) this.select(result.rows[0]?.key ?? null, cx);
+      if (!this.row()) { this.select(result.rows[0]?.key ?? null, cx); this.reveal(); }
     } catch (e) { if (n === this.searchSeq) this.error = message(e); }
     cx.notify();
   }
@@ -145,6 +148,7 @@ export default class SessionHub extends View {
 
   select(key, cx) {
     if (key === this.selected) return;
+    this.editing = false; this.showDetail = false;
     this.selected = key; this.texts = null; this.from = 0; this.asking = null;
     const row = this.row();
     this.nameInput.set_value(row?.name ?? "");
@@ -172,7 +176,22 @@ export default class SessionHub extends View {
   move(by, cx) {
     const rows = this.shownRows(), i = rows.findIndex((r) => r.key === this.selected);
     const next = rows[Math.max(0, Math.min(rows.length - 1, i + by))];
-    if (next) this.select(next.key, cx);
+    if (next) {
+      const detail = this.showDetail;
+      this.select(next.key, cx);
+      this.showDetail = detail;
+      this.reveal();
+    }
+  }
+
+  reveal() {
+    // Each group heading occupies one scroll item.
+    let index = 0;
+    for (const [, rows] of this.groups()) {
+      const offset = rows.findIndex((r) => r.key === this.selected);
+      if (offset >= 0) return this.scroll.scroll_to_item(index + 1 + offset);
+      index += rows.length + 1;
+    }
   }
 
   // ---- marks
@@ -249,29 +268,51 @@ export default class SessionHub extends View {
     if (modOff(MOD)) return offView();
     const t = theme();
     return v_flex().id("session-hub").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
+      .on_size_change(({ width }, cx) => {
+        const w = Math.round(width / (settings().zoom || 1));
+        if (w !== this.width) { this.width = w; cx.notify(); }
+      })
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && props()?.overlay) { this.close(); cx.stop_propagation(); }
+        else if (e.key === "enter" && this.width < 800 && !this.showDetail && Boolean(this.row())) {
+          this.showDetail = true; cx.notify(); cx.stop_propagation();
+        }
         else if (e.key === "down" || e.key === "up") { this.move(e.key === "down" ? 1 : -1, cx); cx.stop_propagation(); }
       })
       .child(this.header(t))
-      .child(this.filters(t))
+      .when(this.expanded, (e) => e.child(this.filters(t)))
       .child(h_flex().flex_1().min_h(0).items_stretch()
-        .child(this.list(t))
-        .child(this.details(t)));
+        .when(this.width >= 800 || !this.showDetail || !this.row(), (e) => e.child(this.list(t)))
+        .when(Boolean(this.row()) && (this.width >= 800 || this.showDetail), (e) => e.child(this.details(t))));
+  }
+
+  reset(cx) {
+    this.filter = {};
+    this.query.set_value("");
+    this.setFilter({}, cx);
+    this.query.focus();
   }
 
   header(t) {
-    const busy = this.reading.size > 0;
-    return h_flex().flex_none().gap(12).px(14).py(10).items_center().border_b_1().border_color(t.border)
-      .child(svg(icon("sessions")).size(18).flex_none().text_color(t.accent))
-      .child(div().flex_none().text_size(14).font_medium().child("Session Hub"))
-      .child(h_flex().flex_1().h(30).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(t.background)
-        .child(svg(icon("search")).size(13).flex_none().text_color(t.dim))
-        .child(Input.new(this.query).flex_1().h_full().text_size(12.5)))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${this.result.total} session${this.result.total === 1 ? "" : "s"}`))
-      .child(busy ? h_flex().size(28).flex_none().items_center().justify_center().child(svg(icon("spinner")).size(14).text_color(t.accent).spin(900))
-        : iconButton(t, "hub-refresh", "refresh", (cx) => this.refresh(cx), { tooltip: "Read the sessions again" }))
+    const busy = this.reading.size > 0, n = Object.keys(this.filter).length;
+    const compact = this.width < 800;
+    return h_flex().flex_none().gap(10).px(16).py(13).items_center().border_b_1().border_color(t.border)
+      .when(!compact, (e) => e
+        .child(h_flex().size(34).rounded(10).bg(tint(t.accent, "20")).items_center().justify_center()
+          .child(svg(icon("sessions")).size(21).text_color(t.accent)))
+        .child(div().mr(12).text_size(17).font_semibold().child("Session Hub")))
+      .child(h_flex().flex_1().min_w(0).h(35).px(11).gap(9).items_center().rounded(9).border_1().border_color(t.input).bg(t.background)
+        .child(svg(icon("search")).size(16).flex_none().text_color(t.muted))
+        .child(Input.new(this.query).flex_1().min_w(0).h_full().text_size(13))
+        .when(Boolean(this.query.value()), (e) => e.child(iconButton(t, "clear-query", "close", (cx) => {
+          this.query.set_value(""); this.searchSoon(cx); this.query.focus();
+        }, { tooltip: "Clear search", size: 22 }))))
+      .child(button(t, "filters", n ? `Filters (${n})` : "Filters", (cx) => { this.expanded = !this.expanded; cx.notify(); },
+        { symbol: Object.keys(this.problems).length ? "alert" : "filters", primary: this.expanded || n > 0 }))
+      .when(n > 0 && !compact, (e) => e.child(button(t, "clear", "Reset", (cx) => this.reset(cx))))
+      .child(busy ? h_flex().size(28).flex_none().items_center().justify_center().child(svg(icon("spinner")).size(16).text_color(t.accent).spin(900))
+        : iconButton(t, "hub-refresh", "refresh", (cx) => this.refresh(cx), { tooltip: "Refresh sessions" }))
       .when(Boolean(props()?.overlay), (e) => e.child(iconButton(t, "hub-close", "close", () => this.close(), { tooltip: "Close" })));
   }
 
@@ -279,20 +320,22 @@ export default class SessionHub extends View {
     const f = this.filter, { agents, tags } = this.result;
     const flip = (patch) => (cx) => this.setFilter(patch, cx);
     const names = [...new Set([...machines().filter((m) => m.name && !m.temporary).map((m) => m.name), ...Object.keys(this.result.machines ?? {}).filter(Boolean)])].sort();
-    const problem = (key) => this.problems[key];
-    const line = div().w(1).h(16).flex_none().bg(t.border);
-    return h_flex().flex_none().gap(6).px(14).py(8).flex_wrap().items_center().border_b_1().border_color(t.border).bg(t.surface)
-      .child(chip(t, "f-favorite", "Favorites", Boolean(f.favorite), flip({ favorite: !f.favorite }), { symbol: "star" }))
-      .child(chip(t, "f-handoff", "With handoff", Boolean(f.handoff), flip({ handoff: !f.handoff }), { symbol: "handoff" }))
-      .child(line)
-      .children(Object.entries(AGENTS).map(([id, a]) => chip(t, `f-${id}`, `${a.name} ${agents[id] ?? 0}`, f.agent === id, flip({ agent: f.agent === id ? undefined : id }), { program: { icon: a.icon, tint: a.tint } })))
-      .when(names.length > 0, (e) => e.child(div().w(1).h(16).flex_none().bg(t.border))
-        .children([null, ...names].map((m) => chip(t, `f-m-${m ?? "local"}`, m ?? "This computer", f.machine === m, flip({ machine: f.machine === m ? undefined : m }), {
-          symbol: problem(m ?? "") ? "alert" : "server", tooltip: problem(m ?? "") ?? "",
-        }))))
-      .child(div().w(1).h(16).flex_none().bg(t.border))
-      .child(chip(t, "f-headless", "Headless", Boolean(f.headless), flip({ headless: !f.headless }), { tooltip: "Also show the sessions that a program or another agent started" }))
-      .children(Object.keys(tags).sort().slice(0, 20).map((tag) => chip(t, `f-t-${tag}`, `#${tag}`, f.tag === tag, flip({ tag: f.tag === tag ? undefined : tag }))));
+    const line = (label, choices) => h_flex().flex_none().items_start()
+      .child(div().w(78).pt(4).text_color(t.muted).child(label))
+      .child(h_flex().flex_1().min_w(0).gap(6).flex_wrap().children(choices));
+    return v_flex().id("filter-options").max_h(160).overflow_y_scrollbar().gap(8).px(18).py(12).border_b_1().border_color(t.border).bg(t.surface)
+      .child(line("Show", [
+        chip(t, "f-favorite", "Favorites", Boolean(f.favorite), flip({ favorite: !f.favorite }), { symbol: "star" }),
+        chip(t, "f-handoff", "With handoff", Boolean(f.handoff), flip({ handoff: !f.handoff }), { symbol: "handoff" }),
+        chip(t, "f-headless", "Include headless", Boolean(f.headless), flip({ headless: !f.headless }), { tooltip: "Include sessions started by programs or agents" }),
+        chip(t, "f-reset", "Reset all", false, (cx) => this.reset(cx)),
+      ]))
+      .child(line("Agent", Object.entries(AGENTS).map(([id, a]) => chip(t, `f-${id}`, `${a.name}  ${agents[id] ?? 0}`, f.agent === id, flip({ agent: f.agent === id ? undefined : id }), { program: a }))))
+      .child(line("Machine", [null, ...names].map((m) => chip(t, `f-m-${m ?? "local"}`, m ?? "This computer", f.machine === m, flip({ machine: f.machine === m ? undefined : m }), {
+        symbol: this.problems[m ?? ""] ? "alert" : "server", tooltip: this.problems[m ?? ""] ?? "",
+      }))))
+      .when(Object.keys(tags).length > 0, (e) => e.child(line("Tags", Object.keys(tags).sort().map((tag) =>
+        chip(t, `f-t-${tag}`, `#${tag}`, f.tag === tag, flip({ tag: f.tag === tag ? undefined : tag }))))));
   }
 
   /** The rows in the order of the screen: the groups in the order of their newest session. */
@@ -306,15 +349,23 @@ export default class SessionHub extends View {
   list(t) {
     const { rows, total } = this.result;
     const waiting = !rows.length && this.reading.size > 0;
-    return v_flex().w(430).flex_none().min_h(0).border_r_1().border_color(t.border)
-      .child(h_flex().flex_none().gap(6).px(12).py(7).items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child("Group by"))
-        .children(Object.entries(GROUPS).map(([id, [label]]) => chip(t, `g-${id}`, label, this.group === id, (cx) => { this.group = id; cx.notify(); }))))
-      .child(v_flex().id("hub-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(8).pb(8)
-        .when(!rows.length, (e) => e.child(div().p(12).text_color(t.dim).child(this.error || (waiting ? "Reading the sessions of your agents…" : "No session fits."))))
-        .children(this.groups().map(([name, list]) => v_flex().flex_none()
-          .child(div().px(6).pt(10).pb(4).text_size(11).font_medium().text_color(t.dim).child(name))
-          .children(list.map((r) => this.item(t, r)))))
+    return v_flex().w(Math.min(440, this.width * 0.38)).when(this.width < 800 || !this.row(), (e) => e.w_full())
+      .flex_none().min_h(0).bg(t.background).border_r_1().border_color(t.border)
+      .child(h_flex().flex_none().gap(5).px(14).py(12).items_center().flex_wrap()
+        .child(div().flex_1().font_semibold().text_size(14).child(`${total} session${total === 1 ? "" : "s"}`))
+        .children(Object.entries(GROUPS).map(([id, [label]]) => chip(t, `g-${id}`, label, this.group === id, (cx) => {
+          this.group = id; this.reveal(); cx.notify();
+        }, { tooltip: `Group by ${label.toLowerCase()}` }))))
+      .child(v_flex().id("hub-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(9).pb(8)
+        .when(!rows.length, (e) => e.child(v_flex().p(16).gap(12).items_center().text_color(t.muted)
+          .child(this.error || (waiting ? "Reading sessions…" : "No matching sessions"))
+          .when(!waiting && Boolean(this.query.value() || Object.keys(this.filter).length), (x) =>
+            x.child(button(t, "empty-reset", "Clear search and filters", (cx) => this.reset(cx))))))
+        .children(this.groups().flatMap(([name, list]) => [
+          h_flex().flex_none().gap(8).px(7).pt(10).pb(6).items_center().text_size(11.5).font_semibold().text_color(t.muted)
+            .child(div().truncate().child(name.toUpperCase())).child(div().flex_1().h(1).bg(t.border)),
+          ...list.map((r) => this.item(t, r)),
+        ]))
         .when(rows.length < total, (e) => e.child(h_flex().justify_center().py(10)
           .child(button(t, "hub-more", `Show ${Math.min(PAGE, total - rows.length)} more`, (cx) => { this.limit += PAGE; cx.spawn((cx) => this.search(cx)); })))));
   }
@@ -322,16 +373,17 @@ export default class SessionHub extends View {
   item(t, r) {
     const on = r.key === this.selected, a = AGENTS[r.agent];
     const facts = [baseName(r.cwd), r.branch, r.machine, r.account !== "default" && r.account].filter(Boolean).join(" · ");
-    return h_flex().id(`row-${r.key}`).flex_none().gap(9).px(8).py(7).items_start().rounded(8).cursor_pointer()
-      .bg(on ? t.selected : "#00000000").when(!on, (e) => e.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.select(r.key, cx); cx.notify(); })
-      .child(div().pt(2).flex_none().child(a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14)))
-      .child(v_flex().flex_1().min_w(0).gap(2)
+    return h_flex().id(`row-${r.key}`).flex_none().gap(10).px(10).py(10).items_start().rounded(10).cursor_pointer()
+      .border_1().border_color(on ? tint(t.accent, "88") : "#00000000")
+      .bg(on ? tint(t.accent, "1e") : "#00000000").when(!on, (e) => e.hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => { this.select(r.key, cx); this.showDetail = this.width < 800; this.handle.focus(); cx.notify(); })
+      .child(this.avatar(t, a))
+      .child(v_flex().flex_1().min_w(0).gap(4)
         .child(h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).truncate().font_medium().text_color(r.deleted ? t.muted : t.foreground).child(titleOf(r)))
-          .when(r.handoffs > 0, (e) => e.child(svg(icon("handoff")).size(11).flex_none().text_color(t.dim)))
-          .when(r.favorite, (e) => e.child(svg(icon("star-on")).size(11).flex_none().text_color(t.ansi3))))
-        .child(h_flex().gap(8).text_size(11).text_color(t.dim)
+          .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold().text_color(r.deleted ? t.muted : t.foreground).child(titleOf(r)))
+          .when(r.handoffs > 0, (e) => e.child(svg(icon("handoff")).size(13).flex_none().text_color(t.muted)))
+          .when(r.favorite, (e) => e.child(svg(icon("star-on")).size(14).flex_none().text_color(t.ansi3))))
+        .child(h_flex().gap(8).text_size(11.5).text_color(t.muted)
           .child(div().flex_1().min_w(0).truncate().child(facts))
           .child(div().flex_none().child(r.context ? `${count(r.context)} tok` : "—"))
           .child(div().flex_none().child(r.updated ? ago(r.updated) : "")))
@@ -341,7 +393,12 @@ export default class SessionHub extends View {
           .children(r.tags.map((tag) => this.label(t, `#${tag}`, t.accent))))));
   }
 
-  label(t, text, color) { return div().px(5).py(1).rounded(4).text_size(10.5).bg(`${color}1c`).text_color(color).child(text); }
+  avatar(t, a) {
+    return h_flex().size(30).flex_none().items_center().justify_center().rounded(9).bg(t.raised)
+      .child(a.tint ? svg(a.icon).size(18).text_color(t.foreground) : image(a.icon).size(18));
+  }
+
+  label(t, text, color) { return div().px(5).py(1).rounded(4).text_size(10.5).bg(tint(color, "20")).text_color(color).max_w(180).truncate().child(text); }
 
   /** The found text: char 1 and char 2 mark the words. */
   hit(t, text) {
@@ -352,34 +409,43 @@ export default class SessionHub extends View {
 
   details(t) {
     const r = this.row();
-    if (!r) return div().flex_1();
-    const live = liveTerminal(r), can = this.canContinue(r);
-    const why = r.deleted ? "The agent deleted this session." : this.offline(r) ? `${r.machine} does not answer.` : "";
-    const facts = [
-      AGENTS[r.agent].name, r.account !== "default" && r.account, r.model, r.context && `${count(r.context)} tokens in context`,
-      r.created && `started ${ago(r.created)}`, r.updated && `last activity ${ago(r.updated)}`, r.headless && "headless", live && "runs now",
-    ].filter(Boolean).join(" · ");
+    const live = liveTerminal(r), can = this.canContinue(r), a = AGENTS[r.agent];
+    const why = r.deleted ? "Deleted by the agent" : this.offline(r) ? `${r.machine} is offline` : !r.cwd ? "Unknown folder" : "";
+    const path = [r.machine, r.cwd, r.branch].filter(Boolean).join("  ·  ");
+    const facts = [r.account !== "default" && r.account, r.model, r.context && `${count(r.context)} tokens`,
+      r.created && `started ${ago(r.created)}`, r.headless && "headless"].filter(Boolean).join("  ·  ");
     return v_flex().flex_1().min_w(0).min_h(0)
-      .child(v_flex().flex_none().gap(8).px(16).py(12).border_b_1().border_color(t.border)
-        .child(h_flex().gap(8).items_start()
-          .child(v_flex().flex_1().min_w(0).gap(2)
-            .child(div().text_size(15).font_medium().truncate().child(titleOf(r)))
-            .child(div().text_size(11.5).text_color(t.muted).child(facts))
-            .child(div().text_size(11.5).text_color(t.dim).truncate().child([r.machine, r.cwd, r.branch].filter(Boolean).join(" · "))))
-          .child(iconButton(t, "d-star", r.favorite ? "star-on" : "star", (cx) => this.mark({ favorite: !r.favorite }, cx), { tooltip: r.favorite ? "Remove from the favorites" : "Add to the favorites" })))
-        .child(h_flex().gap(8).items_center().flex_wrap()
-          .child(button(t, "d-continue", live ? "Continue (runs now)…" : "Continue…", (cx) => this.askContinue(cx), { primary: true, symbol: "play", disabled: !can }))
-          .when(this.handoffMod && !modOff("handoff"), (e) => e.child(button(t, "d-handoff", r.handoffs ? "Handoff (saved)…" : "Handoff…", (cx) => this.handoff(cx), { symbol: "handoff" })))
-          .child(div().text_size(11.5).text_color(t.dim).child(why)))
-        .when(this.asking === "live", (e) => e.child(notice(t, "This session runs in a terminal now. 2 programs in 1 session can mix its history.", h_flex().gap(6)
+      .child(v_flex().id(`summary-${r.key}`).when(this.editing || Boolean(this.asking) || r.tags.length > 4 || this.width < 800, (e) => e.max_h(295).overflow_y_scrollbar()).gap(10).px(20).py(16).border_b_1().border_color(t.border)
+        .when(this.width < 800, (e) => e.child(h_flex().child(button(t, "back", "Back to sessions", (cx) => {
+          this.showDetail = false; this.reveal(); cx.notify();
+        }, { symbol: "sessions" }))))
+        .child(h_flex().items_center().gap(8).flex_none()
+          .child(this.avatar(t, a))
+          .child(div().font_semibold().child(a.name))
+          .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(facts))
+          .when(Boolean(live), (e) => e.child(this.label(t, "Running", t.ansi2)))
+          .child(iconButton(t, "d-star", r.favorite ? "star-on" : "star", (cx) => this.mark({ favorite: !r.favorite }, cx),
+            { tooltip: r.favorite ? "Remove from favorites" : "Add to favorites", color: r.favorite ? t.ansi3 : t.muted })))
+        .child(div().id("session-title").flex_none().text_size(20).font_semibold().truncate().tooltip(titleOf(r).slice(0, 500)).child(titleOf(r)))
+        .child(h_flex().flex_none().items_center().gap(7).text_color(t.muted)
+          .child(svg(icon("folder")).size(14).flex_none())
+          .child(div().id("session-folder").flex_1().min_w(0).truncate().tooltip(path).child(path))
+          .when(Boolean(r.updated), (e) => e.child(div().flex_none().child(ago(r.updated)))))
+        .child(h_flex().flex_none().gap(8).items_center().flex_wrap()
+          .child(button(t, "d-continue", this.asking ? "Cancel" : "Continue…", (cx) => this.askContinue(cx), { primary: true, symbol: this.asking ? "close" : "play", disabled: !can }))
+          .when(this.handoffMod && !modOff("handoff"), (e) => e.child(button(t, "d-handoff", r.handoffs ? "Saved handoff…" : "Handoff…", (cx) => this.handoff(cx), { symbol: "handoff" })))
+          .child(button(t, "d-edit", this.editing ? "Done" : "Name & tags", (cx) => { this.editing = !this.editing; cx.notify(); }))
+          .when(!this.editing, (e) => e.children(r.tags.map((tag) => this.label(t, `#${tag}`, t.accent))))
+          .when(Boolean(why), (e) => e.child(div().text_size(12).text_color(t.blocked).child(why))))
+        .when(this.asking === "live", (e) => e.child(notice(t, "This session runs in a terminal now. Opening it twice can mix its history.", h_flex().gap(6).flex_wrap()
           .child(button(t, "d-go", "Go to the terminal", () => this.goTo(r)))
           .child(button(t, "d-anyway", "Open anyway…", (cx) => { this.asking = "place"; cx.notify(); })))))
         .when(this.asking === "place", (e) => e.child(this.places(t, r)))
         .when(Boolean(this.error), (e) => e.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
-        .child(h_flex().gap(6).items_center().flex_wrap()
+        .when(this.editing, (e) => e.child(h_flex().flex_none().gap(6).items_center().flex_wrap()
           .child(input(t, Input.new(this.nameInput)).w(230))
           .children(r.tags.map((tag) => chip(t, `d-tag-${tag}`, `#${tag} ×`, true, (cx) => this.mark({ tags: r.tags.filter((x) => x !== tag) }, cx), { tooltip: "Remove this tag" })))
-          .child(input(t, Input.new(this.tagInput)).w(130))))
+          .child(input(t, Input.new(this.tagInput)).w(130)))))
       .child(this.conversation(t, r));
   }
 
@@ -394,18 +460,22 @@ export default class SessionHub extends View {
 
   conversation(t, r) {
     const texts = this.texts;
-    const box = v_flex().id(`talk-${r.key}-${this.from}`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12);
+    const box = v_flex().id(`talk-${r.key}-${this.from}`).flex_1().min_h(0).overflow_y_scrollbar().px(20).py(16).gap(16);
     if (!texts) return box.child(div().text_color(t.dim).child(this.demo ? "" : "Reading…"));
     if (!texts.length) return box.child(div().text_color(t.dim).child(r.headless ? r.first ?? "" : "This session has no text."));
     const to = Math.min(texts.length, this.from + TALK);
     const page = (id, label, from) => h_flex().justify_center().flex_none().child(button(t, id, label, (cx) => { this.from = from; cx.notify(); }));
     return box
+      .child(h_flex().flex_none().gap(8).items_center().text_color(t.muted).text_size(11.5)
+        .child(div().font_semibold().child("CONVERSATION"))
+        .child(div().flex_1().child(`${texts.length} message${texts.length === 1 ? "" : "s"}`))
+        .when(to < texts.length, (e) => e.child(page("latest", "Latest messages", texts.length - TALK))))
       .when(this.from > 0, (e) => e.child(page("talk-before", `Earlier messages (${this.from})`, Math.max(0, this.from - TALK))))
       .children(texts.slice(this.from, to).map((m, i) => {
         const mine = m.role === "user", text = m.text.length > LONG ? `${m.text.slice(0, LONG)}\n\n… ${m.text.length - LONG} more characters` : m.text;
-        return v_flex().flex_none().gap(3).when(mine, (e) => e.p(10).rounded(8).bg(t.surface).border_1().border_color(t.border))
-          .child(div().text_size(11).font_medium().text_color(mine ? t.accent : t.dim).child(mine ? "You" : AGENTS[r.agent].name))
-          .child(div().w_full().text_size(12.5).child(TextView.markdown(`talk-${r.key}-${this.from + i}`, text).raw_html(false).selectable(true)));
+        return v_flex().flex_none().gap(6).px(13).when(mine, (e) => e.py(12).rounded(10).bg(tint(t.accent, "14")).border_l(3).border_color(t.accent))
+          .child(div().text_size(12).font_semibold().text_color(mine ? t.accent : t.foreground).child(mine ? "You" : AGENTS[r.agent].name))
+          .child(div().w_full().text_size(13.5).child(TextView.markdown(`talk-${r.key}-${this.from + i}`, text).raw_html(false).selectable(true)));
       }))
       .when(to < texts.length, (e) => e.child(page("talk-after", `Later messages (${texts.length - to})`, to)));
   }
