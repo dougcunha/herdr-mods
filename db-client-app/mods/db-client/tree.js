@@ -3,13 +3,15 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { rpc } from "./client.js";
-import { S, activeTab, connection, dbKey, driver, driverOf, homeDatabase, objectName } from "./state.js";
+import { S, activeTab, connection, dbKey, driver, driverOf, hasRows, homeDatabase, objectName } from "./state.js";
 import { CLEAR, ENV_LABEL, button, chip, envColor, ico, iconButton, plural, field, spinner, tint, zoom } from "./ui.js";
 
 const ROW = 25;
-const GROUPS = [["table", "Tables", "table"], ["view", "Views", "view"], ["procedure", "Procedures", "routine"], ["function", "Functions", "routine"]];
-const TYPES = [["all", "All"], ["table", "Tables"], ["view", "Views"], ["routine", "Routines"]];
-const wanted = (type, kind) => type === "all" || type === kind || (type === "routine" && (kind === "procedure" || kind === "function"));
+// The kinds of objects: [kind, label of the group, icon, type filter].
+const GROUPS = [["table", "Tables", "table", "table"], ["view", "Views", "view", "view"], ["materialized view", "Materialized views", "view", "view"], ["procedure", "Procedures", "routine", "routine"], ["function", "Functions", "routine", "routine"],
+  ["trigger", "Triggers", "zap", "other"], ["sequence", "Sequences", "list", "other"], ["type", "Types", "puzzle", "other"], ["synonym", "Synonyms", "external", "other"]];
+const TYPES = [["all", "All"], ["table", "Tables"], ["view", "Views"], ["routine", "Routines"], ["other", "Other"]];
+const wanted = (type, kind) => type === "all" || GROUPS.some((g) => g[0] === kind && g[3] === type);
 export const objectId = (connectionId, database, o) => `o|${dbKey(connectionId, database)}|${o.kind}|${o.schema}|${o.name}|${o.oid ?? ""}`;
 export const objectIcon = (kind) => GROUPS.find((g) => g[0] === kind)?.[2] ?? "table";
 
@@ -25,17 +27,20 @@ export function treeRows({ query, type, onlyConnected }) {
     state(id, depth);
     const list = S.data.get(id);
     if (!list) return;
-    const objects = list.filter((o) => wanted(type, o.kind) && (!words.length || hit(objectName(o)))), schemas = [...new Set(objects.map((o) => o.schema))], bySchema = schemas.length > 1 && !words.length;
+    const objects = list.filter((o) => wanted(type, o.kind) && (!words.length || hit(objectName(o)))), bySchema = new Map();
+    // An empty schema shows too, but not while a filter hides objects.
+    if (type === "all") for (const s of S.data.get(`schemas|${key}`) ?? []) if (hit(s)) bySchema.set(s, []);
+    for (const o of objects) { if (!bySchema.has(o.schema)) bySchema.set(o.schema, []); bySchema.get(o.schema).push(o); }
     const groups = (part, sid, at) => {
       for (const [kind, label, symbol] of GROUPS) {
         const items = part.filter((o) => o.kind === kind);
         if (!items.length) continue;
         const gid = `g|${sid}|${kind}`, open = words.length > 0 || S.open.has(gid);
-        rows.push({ id: gid, depth: at, kind: "group", label, detail: items.length.toLocaleString("en-US"), symbol, open });
+        rows.push({ id: gid, depth: at, kind: "group", label, detail: items.length.toLocaleString("en-US"), symbol, open, connection: c.id, database });
         if (!open) continue;
         for (const o of items) {
-          const oid = objectId(c.id, database, o), leaf = kind === "procedure" || kind === "function", oOpen = leaf ? null : S.open.has(oid);
-          rows.push({ id: oid, depth: at + 1, kind: "object", label: (words.length && schemas.length > 1 ? objectName(o) : o.name) + (o.args != null ? `(${o.args})` : ""), detail: o.rows != null ? `${o.estimate ? "~" : ""}${o.rows.toLocaleString("en-US")}` : "", symbol, open: oOpen, connection: c.id, database, object: o });
+          const oid = objectId(c.id, database, o), oOpen = hasRows(o) ? S.open.has(oid) : null;
+          rows.push({ id: oid, depth: at + 1, kind: "object", label: o.name + (o.args != null ? `(${o.args})` : ""), detail: o.rows != null ? `${o.estimate ? "~" : ""}${o.rows.toLocaleString("en-US")}` : o.detail ?? "", symbol, open: oOpen, connection: c.id, database, object: o });
           if (!oOpen) continue;
           state(oid, at + 2);
           const info = S.data.get(oid);
@@ -51,12 +56,14 @@ export function treeRows({ query, type, onlyConnected }) {
         }
       }
     };
-    if (bySchema) for (const s of schemas) {
-      const sid = `s|${key}|${s}`, open = S.open.has(sid), part = objects.filter((o) => o.schema === s);
-      rows.push({ id: sid, depth, kind: "schema", label: s, detail: String(part.length), symbol: "layers", open });
+    // A database without schemas (SQLite) has its objects in the schema "".
+    for (const [s, part] of bySchema) {
+      const sid = `s|${key}|${s}`, open = part.length ? words.length > 0 || S.open.has(sid) : null;
+      if (!s) { groups(part, sid, depth); continue; }
+      rows.push({ id: sid, depth, kind: "schema", label: s, detail: part.length.toLocaleString("en-US"), symbol: "layers", open, connection: c.id, database });
       if (open) groups(part, sid, depth + 1);
-    } else groups(objects, `s|${key}|`, depth);
-    if (!objects.length && !words.length) rows.push({ id: `n|${key}`, depth, kind: "none", label: "No objects" });
+    }
+    if (!bySchema.size && !words.length) rows.push({ id: `n|${key}`, depth, kind: "none", label: "No objects" });
   };
 
   const favorites = S.favorites.filter((f) => connection(f.connection) && hit(objectName(f.object)));
@@ -116,14 +123,26 @@ export const treeMethods = {
   loadConnection(cx, id, force = false) {
     return this.inWork(cx, async (cx) => {
       await this.load(cx, id, id, (cx) => rpc(cx, "tree.databases", { connection: id }), force);
-      if (S.data.has(id) && driverOf(id)?.features?.databases === false) await this.load(cx, `d|${dbKey(id, null)}`, id, (cx) => rpc(cx, "tree.objects", { connection: id, database: null }), force);
+      if (S.data.has(id) && driverOf(id)?.features?.databases === false) await this.readObjects(cx, id, null, force);
     });
+  },
+  /** The schemas and the objects of a database. The only schema opens by itself, the first time. */
+  readObjects(cx, id, database, force) {
+    const key = dbKey(id, database), first = !S.data.has(`d|${key}`);
+    return this.load(cx, `d|${key}`, id, async (cx) => {
+      const list = await rpc(cx, "tree.objects", { connection: id, database });
+      // The list of the objects has the schemas in use, so the tree works without this one.
+      const schemas = await rpc(cx, "tree.schemas", { connection: id, database }).catch(() => []), names = new Set([...schemas, ...list.map((o) => o.schema)]);
+      S.data.set(`schemas|${key}`, schemas);
+      if (first && names.size === 1) S.open.add(`s|${key}|${[...names][0]}`);
+      return list;
+    }, force);
   },
   loadObjects(cx, id, database, force = false) {
     const key = dbKey(id, database);
     // The columns are for the completion: the next use reads them again.
     if (force) S.data.delete(`cols|${key}`);
-    return this.inWork(cx, (cx) => this.load(cx, `d|${key}`, id, (cx) => rpc(cx, "tree.objects", { connection: id, database }), force));
+    return this.inWork(cx, (cx) => this.readObjects(cx, id, database, force));
   },
   loadColumns(cx, id, database) {
     const key = `cols|${dbKey(id, database)}`;
@@ -150,7 +169,7 @@ export const treeMethods = {
   },
   /** A double click, or Enter: a table shows its data, a routine its source, the others open or close. */
   openRow(r, cx) {
-    if (r.kind === "object") return r.object.kind === "table" || r.object.kind === "view" ? this.openData(r, cx) : this.openSource(r, cx);
+    if (r.kind === "object") return hasRows(r.object) ? this.openData(r, cx) : this.openSource(r, cx);
     if (r.kind === "column") return this.insertText(r.label, cx);
     this.toggleRow(r, cx);
   },
@@ -160,7 +179,8 @@ export const treeMethods = {
       await this.loadConnection(cx, r.id, true);
       for (const d of S.data.get(r.id) ?? []) if (S.open.has(`d|${dbKey(r.id, d.name)}`)) await this.loadObjects(cx, r.id, d.name, true);
     });
-    if (r.kind === "database") { for (const k of [...S.data.keys()]) if (k.startsWith(`o|${dbKey(r.connection, r.database)}|`)) { S.data.delete(k); S.open.delete(k); } return this.loadObjects(cx, r.connection, r.database, true); }
+    // An object with no columns has nothing of its own to read: the list of the database has it.
+    if (r.connection && (["database", "schema", "group"].includes(r.kind) || (r.kind === "object" && !hasRows(r.object)))) { for (const k of [...S.data.keys()]) if (k.startsWith(`o|${dbKey(r.connection, r.database)}|`)) { S.data.delete(k); S.open.delete(k); } return this.loadObjects(cx, r.connection, r.database, true); }
     if (r.kind === "object") return this.loadTable(cx, r, true);
   },
 

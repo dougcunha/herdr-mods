@@ -183,3 +183,5 @@ export const quoteName = (name, dialect = {}) => {
 };
 /** `schema.name`, quoted. An empty schema is left out. */
 export const quotePath = (parts, dialect) => parts.filter(Boolean).map((p) => quoteName(p, dialect)).join(".");
+/** The DROP of an object of the tree. `on`: the table of a trigger, for a database where the table owns the name. */
+export const dropSql = ({ kind, schema, name, args, on }, dialect) => `DROP ${kind.toUpperCase()} ${on ? `${quoteName(name, dialect)} ON ${quotePath([schema, on], dialect)}` : quotePath([schema, name], dialect)}${args != null ? `(${args})` : ""}`;

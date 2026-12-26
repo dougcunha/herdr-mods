@@ -39,4 +39,6 @@ export const homeDatabase = (id) => {
 };
 /** The key of the objects of a database. A driver with 1 database uses "" for it. */
 export const dbKey = (id, database) => `${id}|${database ?? ""}`;
+/** True for an object with columns and rows. */
+export const hasRows = (o) => ["table", "view", "materialized view"].includes(o.kind);
 export const objectName = (o) => (o.schema ? `${o.schema}.${o.name}` : o.name);

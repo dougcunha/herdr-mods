@@ -48,6 +48,7 @@ for (const [driver, e] of Object.entries(ENGINES)) test(`API: ${driver}`, { skip
       assert.deepEqual((await api["run.page"]({ job: r.job })).rows.map((x) => x[1]), ["bob"]);
       assert.equal((await api.export({ kind: "csv", connection, database, job: r.job })).count, 1);
     });
+    await t.test("the schemas", async () => assert.deepEqual(await api["tree.schemas"]({ connection, database }), e.schema ? [e.schema] : []));
     await t.test("the statement at the cursor, and the place of an error", async () => {
       const sql = "SELECT 1 AS a;\nSELECT nope FROM people;";
       assert.equal((await run(sql, { at: 3 })).sets[0].columns[0].name, "a");

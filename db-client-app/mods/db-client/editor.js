@@ -10,7 +10,7 @@ import { S, connection, dbKey, dialectOf, driverOf, maxRows } from "./state.js";
 import { button, duration, empty, envColor, ico, iconButton, kbd, mono, notice, pill, plural, spinner, tint, toggle, zoom } from "./ui.js";
 
 const PAGE = 500, STRIP = 27;
-const KIND = { column: ["C", "ansi4"], table: ["T", "accent"], view: ["V", "ansi5"], keyword: ["K", "dim"], function: ["ƒ", "ansi6"], alias: ["A", "ansi3"], schema: ["S", "ansi2"] };
+const KIND = { column: ["C", "ansi4"], table: ["T", "accent"], view: ["V", "ansi5"], "materialized view": ["V", "ansi5"], synonym: ["Y", "ansi2"], keyword: ["K", "dim"], function: ["ƒ", "ansi6"], alias: ["A", "ansi3"], schema: ["S", "ansi2"] };
 const DANGER = { "drop-database": "Drops a database", drop: "Drops an object", truncate: "Deletes all rows of a table", "delete-all": "DELETE without WHERE", "update-all": "UPDATE without WHERE" };
 
 export const editorMethods = {

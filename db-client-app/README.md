@@ -8,7 +8,7 @@ A database client inside Herdr for **SQL Server**, **PostgreSQL** and **SQLite**
 
 - **Connections.** Each one has a name, an environment (**Dev**, **Test**, **Production**, with a color), a read-only switch and its own auto commit default. **Test** checks it before you save.
 - **Find connections in the project.** Reads `appsettings*.json`, `.env` files and SQLite files in the folder of the active space, and opens the form with the values. Nothing is saved before you click **Save**.
-- **Tree.** Databases, schemas, tables, views, procedures, functions, columns, indexes, keys and triggers. Filter by text and type, show only the open connections, or press Enter in the filter to search all databases. Right-click an item for its actions. **Favorites** stay at the top.
+- **Tree.** Each database shows all of its schemas, also the empty ones. A schema has groups for its tables, views, materialized views, procedures, functions, triggers, sequences, types and synonyms, and a table has its columns, indexes, keys and triggers. Double-click a table to see its data, or another object to see its source. SQLite has no schemas, so its groups are directly in the database. Filter by text and type, show only the open connections, or press Enter in the filter to search all databases. Right-click an item for its actions. **Favorites** stay at the top.
 - **SQL editors.** Syntax colors, and suggestions of tables, columns, aliases, keywords and functions in the strip below the editor. Each editor has its own session. Its tabs come back after a restart.
 - **Transactions.** With **Auto commit** off, the editor opens a transaction at the first statement and shows **Commit** and **Rollback**. If you close Database, the transaction and a running query go on. A transaction rolls back after 10 minutes without use, and about 1 minute after Herdr closes.
 - **Results.** Sort with a click on a column, filter by a value, hide, resize and move columns, open a long value, and copy or export rows as CSV, JSON, Markdown or INSERT.
@@ -59,8 +59,8 @@ It writes only in `~/.config/herdr-app/data/db-client/`, and the files that you 
 
 ## Notes for each database
 
-- **SQL Server.** The Windows login needs the Microsoft ODBC Driver 17 or 18 for SQL Server. Without an ODBC driver, the SQL Server login uses `tedious`, which rounds large decimal values. A backup is a file on the **server**.
-- **PostgreSQL.** The row counts of the tree are the estimates of the server.
+- **SQL Server.** The tree does not show `sys`, `INFORMATION_SCHEMA`, and the schemas of the fixed roles. It shows `guest` only when it has objects. The Windows login needs the Microsoft ODBC Driver 17 or 18 for SQL Server. Without an ODBC driver, the SQL Server login uses `tedious`, which rounds large decimal values. A backup is a file on the **server**.
+- **PostgreSQL.** The tree does not show `information_schema`, the `pg_*` schemas, and aggregate functions. The row counts of the tree are the estimates of the server.
 - **SQLite.** The file is the database: rename and delete work on the file. The mod turns on foreign keys.
 
 ## Driver plugins
@@ -81,10 +81,11 @@ A plugin is a folder with 2 files. [`examples/memory`](examples/memory) is a com
 | `features` | Optional: `databases: false` (1 database for each connection), `backup` (`"file"` or `"server"`), `backupExt` |
 | `connect(config, { load })` | Gives a session. `load(name)` gives an npm package. Throw an error with `code: "LOGIN"` for a refused login and `"CONNECT"` for a lost connection |
 | `databases(s)` | `[{ name, system?, offline?, detail? }]` |
-| `objects(s)` | `[{ kind: "table" \| "view" \| "procedure" \| "function", schema, name, rows? }]` |
+| `objects(s)` | `[{ kind, schema, name, rows?, detail? }]`. `kind` is `"table"`, `"view"`, `"materialized view"`, `"procedure"`, `"function"`, `"trigger"`, `"sequence"`, `"type"` or `"synonym"`. `detail` is the dim text at the right. `on` is the table of a trigger, when `DROP TRIGGER` needs `ON <table>` |
+| `schemas(s)` | Optional: `[name]` of all schemas. Without it, the tree shows only the schemas that have objects |
 | `columns(s)` | `[{ schema, table, name, type }]` of all tables, for the suggestions |
 | `table(s, { schema, name })` | `{ columns: [{ name, type, nullable, default, pk }], indexes, keys, triggers, ddl? }` |
-| `source(s, object)` | The text of a view or a routine |
+| `source(s, object)` | The SQL that makes an object that is not a table |
 | Optional | `createSql`, `renameSql`, `dropSql`, `sessions`, `adminDatabase`, `backup`, `restore`, `backupInfo`: see `helper/drivers/postgres.mjs` |
 
 A session has `run(sql, { maxRows, stopAtMax })` → `{ sets: [{ columns: [{ name, type }], rows, truncated }], messages: [{ text, level }], affected: [n] }`, `cancel()`, `close()` and `transaction()` → true while a transaction is open. A value is `null`, a boolean, a number or a text.

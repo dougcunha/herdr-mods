@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import driver from "../mods/db-client/helper/drivers/sqlite.mjs";
-import { checkCancel, checkDriver, first } from "./suite.mjs";
+import { checkCancel, checkDriver, checkSources, first } from "./suite.mjs";
 
 test("SQLite", { timeout: 60_000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-dbclient-"));
@@ -18,6 +18,7 @@ test("SQLite", { timeout: 60_000 }, async (t) => {
     "CREATE INDEX ix_child ON child(parent_id); CREATE VIEW v_child AS SELECT id, parent_id FROM child",
     "CREATE TRIGGER tr_child AFTER INSERT ON child BEGIN UPDATE parent SET name = 'b' WHERE id = 1; SELECT 1; END",
     "INSERT INTO parent(name) VALUES('a'); INSERT INTO child VALUES(1,1,'it''s'),(2,1,NULL)"] });
+  await t.test("triggers", () => checkSources(driver, s, [["trigger", "tr_child", "child"]]));
   await t.test("exact values", async () => assert.deepEqual(first(await s.run("SELECT 9007199254740993, 1.5, x'01ff', NULL, 'é'")), ["9007199254740993", 1.5, "0x01ff", null, "é"]));
   await t.test("the DDL has the index and the trigger", async () => assert.match((await driver.table(s, { name: "child" })).ddl, /CREATE TABLE child[\s\S]*ix_child[\s\S]*tr_child/));
   await t.test("cancel", () => checkCancel(s, "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) FROM r"));

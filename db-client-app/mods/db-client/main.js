@@ -16,7 +16,7 @@ import { sheetMethods } from "./sheets.js";
 import { MOD, S, activeTab, connection, dialectOf, driver, homeDatabase, objectName, place, setPlace, uid } from "./state.js";
 import { changeCount, tableMethods } from "./table.js";
 import { treeMethods } from "./tree.js";
-import { quotePath } from "./sql-text.js";
+import { dropSql, quotePath } from "./sql-text.js";
 import { CLEAR, button, empty, envColor, ico, iconButton, kbd, spinner, tint, zoom } from "./ui.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled"). Then it draws nothing and closes its overlay.
@@ -180,7 +180,7 @@ export default class Database extends View {
   openSource(r, cx) { this.act(cx, async (cx) => { const { sql } = await this.guard(cx, r.connection, () => rpc(cx, "tree.ddl", { connection: r.connection, database: r.database, object: r.object })); this.later((cx) => this.newSql(r, cx, { sql, title: r.object.name })); }); }
   dropObject(r, verb, cx) {
     this.act(cx, async (cx) => {
-      const c = connection(r.connection), o = r.object, production = c.environment === "production", drop = verb === "DROP", sql = `${drop ? `DROP ${o.kind.toUpperCase()}` : verb} ${quotePath([o.schema, o.name], dialectOf(c.id))}${o.args != null ? `(${o.args})` : ""}`;
+      const c = connection(r.connection), o = r.object, production = c.environment === "production", drop = verb === "DROP", sql = drop ? dropSql(o, dialectOf(c.id)) : `${verb} ${quotePath([o.schema, o.name], dialectOf(c.id))}`;
       const text = drop || c.driver !== "sqlite" ? sql : `DELETE FROM ${quotePath([o.schema, o.name], dialectOf(c.id))}`;
       if (!(await this.confirm(cx, { title: `${drop ? "Drop" : "Truncate"} ${objectName(o)}`, text: `${c.name}${r.database ? ` · ${r.database}` : ""}. You cannot undo it.`, list: text, danger: true, label: drop ? "Drop" : "Truncate", word: production ? o.name : null }))) return;
       const tab = `drop-${uid()}`, { job } = await rpc(cx, "run.start", { tab, connection: c.id, database: r.database, sql: text, confirmed: true });
@@ -327,7 +327,7 @@ export default class Database extends View {
       const on = x.id === S.active, c = connection(x.connection), n = x.kind === "data" ? changeCount(S.tables.get(x.id)) : 0, r = S.runs.get(x.id);
       return h_flex().id(`tab-${x.id}`).h_full().max_w(210).flex_none().pl(10).pr(5).gap(6).items_center().cursor_pointer().border_r(1).border_color(t.border).bg(on ? t.background : CLEAR).when(!on, (e) => e.hover((s) => s.bg(t.hover)))
         .tooltip([x.title, c?.name, x.database].filter(Boolean).join(" · ")).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.select(x.id, cx); }).on_mouse_down("middle", (_e, cx) => this.closeTab(x.id, cx))
-        .child(r?.state === "running" ? spinner(t, 12) : ico(x.kind === "data" ? (x.object.kind === "view" ? "view" : "table") : "sql", 12, c ? envColor(t, c.environment) : t.dim))
+        .child(r?.state === "running" ? spinner(t, 12) : ico(x.kind === "data" ? (x.object.kind === "table" ? "table" : "view") : "sql", 12, c ? envColor(t, c.environment) : t.dim))
         .child(div().min_w(0).truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(x.title)).when(n > 0 || Boolean(r?.tx), (e) => e.child(div().size(6).flex_none().rounded(3).bg(t.ansi3)))
         .child(iconButton(t, `tx-${x.id}`, "close", (cx) => this.closeTab(x.id, cx), { size: 18, tooltip: "Close (Ctrl+W)" }));
     })).child(iconButton(t, "tab-new", "plus", (cx) => this.newSql(null, cx), { tooltip: "New SQL editor (Ctrl+T)", disabled: !this.target() }));

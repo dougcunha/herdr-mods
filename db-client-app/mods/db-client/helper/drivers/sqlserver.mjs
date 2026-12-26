@@ -1,6 +1,8 @@
 // SQL Server. Two ways to connect: msnodesqlv8 (ODBC: exact decimals, and the login of the Windows user) and
 // tedious (JavaScript only, no ODBC driver needed, no login of the Windows user).
 
+import { quotePath } from "../../sql-text.js";
+import { tableDdl } from "../dml.mjs";
 import { cell, fail } from "../values.mjs";
 
 const lit = (s) => (s == null ? "NULL" : `N'${String(s).replace(/'/g, "''")}'`);
@@ -146,7 +148,18 @@ async function pure(config, tds) {
   };
 }
 
-const OBJECTS = { U: "table", V: "view", P: "procedure", FN: "function", IF: "function", TF: "function" };
+const OBJECTS = { U: "table", V: "view", P: "procedure", PC: "procedure", FN: "function", IF: "function", TF: "function", FS: "function", FT: "function", TR: "trigger", SN: "synonym", SO: "sequence" };
+const on = (v) => Number(v) === 1 || v === true;
+const typeName = (t, len, p, sc) => (/^n(var)?char$/.test(t) ? `${t}(${len < 0 ? "max" : len / 2})` : /char$|binary$/.test(t) ? `${t}(${len < 0 ? "max" : len})`
+  : /^(decimal|numeric)$/.test(t) ? `${t}(${p},${sc})` : /^(datetime2|time|datetimeoffset)$/.test(t) ? `${t}(${sc})` : t);
+
+/** The CREATE TYPE … AS TABLE. In a table type, a constraint has no name and an index is in the list of the columns. */
+function typeDdl(object, info, d) {
+  const plain = info.indexes.filter((i) => !i.constraint && !i.primary), column = (c) => (/ DESC$/.test(c) ? `${quotePath([c.slice(0, -5)], d)} DESC` : quotePath([c], d));
+  const lines = plain.map((i) => `,\n  INDEX ${quotePath([i.name], d)}${i.unique ? " UNIQUE" : ""}${i.clustered ? " CLUSTERED" : ""} (${i.columns.map(column).join(", ")})`).join("");
+  return tableDdl(object, { ...info, indexes: info.indexes.filter((i) => !plain.includes(i)), triggers: [] }, d)
+    .replace(/^CREATE TABLE (.*) \($/m, (_m, path) => `CREATE TYPE ${path} AS TABLE (`).replace(/^ {2}CONSTRAINT \[(?:[^\]]|\]\])*\] /gm, "  ").replace(/\n\);\n$/, () => `${lines}\n);\n`);
+}
 
 export default {
   contract: 1,
@@ -195,10 +208,19 @@ export default {
     return r.sets[0].rows.map(([name, system, state]) => ({ name, system: Number(system) === 1, offline: state !== "ONLINE", detail: state === "ONLINE" ? "" : state.toLowerCase() }));
   },
 
+  /** The schemas of the server (sys, INFORMATION_SCHEMA, guest and those of the fixed roles) are not here. */
+  async schemas(s) {
+    const r = await s.run("SELECT name FROM sys.schemas WHERE schema_id > 4 AND schema_id < 16384 OR schema_id = 1 ORDER BY name", { maxRows: 10_000 });
+    return r.sets[0].rows.map(([name]) => name);
+  },
+
   async objects(s) {
-    const r = await s.run(`SELECT RTRIM(o.type), s.name, o.name, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0,1))
-      FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE o.is_ms_shipped = 0 AND o.type IN ('U','V','P','FN','IF','TF') ORDER BY s.name, o.name`, { maxRows: 200_000 });
-    return r.sets[0].rows.map(([type, schema, name, rows]) => ({ kind: OBJECTS[type], schema, name, rows: type === "U" ? Number(rows ?? 0) : null }));
+    const r = await s.run(`SELECT RTRIM(o.type), s.name, o.name, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0,1)), OBJECT_NAME(o.parent_object_id), y.base_object_name
+      FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id LEFT JOIN sys.synonyms y ON y.object_id = o.object_id
+      WHERE o.is_ms_shipped = 0 AND o.type IN (${Object.keys(OBJECTS).map((x) => `'${x}'`).join(",")}) ORDER BY s.name, o.name;
+      SELECT s.name, t.name, t.is_table_type FROM sys.types t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_user_defined = 1 ORDER BY s.name, t.name`, { maxRows: 200_000 });
+    return [...r.sets[0].rows.map(([type, schema, name, rows, parent, target]) => ({ kind: OBJECTS[type], schema, name, rows: type === "U" ? Number(rows ?? 0) : null, ...((parent ?? target) && { detail: parent ?? target }) })),
+      ...r.sets[1].rows.map(([schema, name, table]) => ({ kind: "type", schema, name, rows: null, ...(on(table) && { detail: "table type" }) }))];
   },
 
   async columns(s) {
@@ -207,8 +229,8 @@ export default {
     return r.sets[0].rows.map(([schema, table, name, type]) => ({ schema, table, name, type }));
   },
 
-  async table(s, { schema, name }) {
-    const id = `OBJECT_ID(${lit(`[${schema.replace(/]/g, "]]")}].[${name.replace(/]/g, "]]")}]`)})`;
+  /** id: the SQL of the object id, for a table type. */
+  async table(s, { schema, name }, id = `OBJECT_ID(${lit(`[${schema.replace(/]/g, "]]")}].[${name.replace(/]/g, "]]")}]`)})`) {
     const r = await s.run(`SELECT c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, d.definition, cc.definition,
         CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns ic JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END
       FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id
@@ -220,10 +242,8 @@ export default {
       JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id WHERE f.parent_object_id = ${id} ORDER BY f.name, k.constraint_column_id;
       SELECT name, definition FROM sys.check_constraints WHERE parent_object_id = ${id} ORDER BY name;
       SELECT name FROM sys.triggers WHERE parent_id = ${id} ORDER BY name`, { maxRows: 5000 });
-    const [cols, idx, fks, checks, triggers] = r.sets.map((x) => x.rows), on = (v) => Number(v) === 1 || v === true;
+    const [cols, idx, fks, checks, triggers] = r.sets.map((x) => x.rows);
     if (!cols.length) throw fail(`${schema}.${name} does not exist.`);
-    const type = ([, t, len, p, sc]) => (/^n(var)?char$/.test(t) ? `${t}(${len < 0 ? "max" : len / 2})` : /char$|binary$/.test(t) ? `${t}(${len < 0 ? "max" : len})`
-      : /^(decimal|numeric)$/.test(t) ? `${t}(${p},${sc})` : /^(datetime2|time|datetimeoffset)$/.test(t) ? `${t}(${sc})` : t);
     const indexes = new Map(), keys = new Map();
     for (const [n, unique, primary, constraint, col, desc, included, kind, filter] of idx) {
       if (!indexes.has(n)) indexes.set(n, { name: n, unique: on(unique), primary: on(primary), constraint: on(constraint), clustered: kind === "CLUSTERED", filter, columns: [], include: [] });
@@ -234,15 +254,29 @@ export default {
       keys.get(n).columns.push(col); keys.get(n).refColumns.push(rc);
     }
     return {
-      columns: cols.map((c) => ({ name: c[0], type: type(c), nullable: on(c[5]), identity: on(c[6]), computed: c[9] ?? null, default: c[8] ?? null, pk: on(c[10]), generated: c[1] === "timestamp" })),
+      columns: cols.map((c) => ({ name: c[0], type: typeName(...c.slice(1, 5)), nullable: on(c[5]), identity: on(c[6]), computed: c[9] ?? null, default: c[8] ?? null, pk: on(c[10]), generated: c[1] === "timestamp" })),
       indexes: [...indexes.values()], keys: [...keys.values(), ...checks.map(([n, definition]) => ({ name: n, kind: "check", definition }))], triggers: triggers.map(([n]) => ({ name: n })),
     };
   },
 
-  async source(s, { schema, name }) {
+  async source(s, { kind, schema, name }) {
+    const path = quotePath([schema, name], this.dialect), mine = `SCHEMA_NAME(x.schema_id) = ${lit(schema)} AND x.name = ${lit(name)}`;
+    const one = async (sql) => { const row = (await s.run(sql)).sets[0].rows[0]; if (!row) throw fail(`${schema}.${name} does not exist.`); return row; };
+    if (kind === "synonym") return `CREATE SYNONYM ${path} FOR ${(await one(`SELECT x.base_object_name FROM sys.synonyms x WHERE ${mine}`))[0]};\n`;
+    if (kind === "sequence") {
+      const text = (c) => `CAST(x.${c} AS nvarchar(50))`;
+      const [type, precision, start, step, min, max, cycle, cached, size] = await one(`SELECT TYPE_NAME(x.user_type_id), x.precision, ${["start_value", "increment", "minimum_value", "maximum_value"].map(text).join(", ")}, x.is_cycling, x.is_cached, x.cache_size FROM sys.sequences x WHERE ${mine}`);
+      return `CREATE SEQUENCE ${path} AS ${typeName(type, 0, precision, 0)}\n  START WITH ${start}\n  INCREMENT BY ${step}\n  MINVALUE ${min}\n  MAXVALUE ${max}\n  ${on(cycle) ? "CYCLE" : "NO CYCLE"}\n  ${on(cached) ? `CACHE${size ? ` ${size}` : ""}` : "NO CACHE"};\n`;
+    }
+    if (kind === "type") {
+      const [table, base, len, precision, scale, nullable, id, clr] = await one(`SELECT x.is_table_type, TYPE_NAME(x.system_type_id), x.max_length, x.precision, x.scale, x.is_nullable, (SELECT y.type_table_object_id FROM sys.table_types y WHERE y.user_type_id = x.user_type_id), x.is_assembly_type FROM sys.types x WHERE ${mine}`);
+      if (on(clr)) throw fail(`${name} is a type of an assembly (CLR). It has no SQL source.`);
+      if (!on(table)) return `CREATE TYPE ${path} FROM ${typeName(base, len, precision, scale)}${on(nullable) ? "" : " NOT NULL"};\n`;
+      return typeDdl({ schema, name }, await this.table(s, { schema, name }, Number(id)), this.dialect);
+    }
     const r = await s.run(`SELECT m.definition FROM sys.sql_modules m JOIN sys.objects o ON o.object_id = m.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE s.name = ${lit(schema)} AND o.name = ${lit(name)}`);
     const text = r.sets[0].rows[0]?.[0];
-    if (!text) throw fail(`The source of ${name} is encrypted, or you have no permission to read it.`);
+    if (!text) throw fail(`The source of ${name} is encrypted or not in SQL (CLR), or you have no permission to read it.`);
     return text;
   },
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { quoteName, quotePath } from "../mods/db-client/sql-text.js";
+import { dropSql, quoteName, quotePath } from "../mods/db-client/sql-text.js";
 
 export const packages = process.env.DB_CLIENT_PACKAGES;
 export const load = async (name) => createRequire(join(packages, "package.json"))(name);
@@ -60,6 +60,21 @@ export async function checkDriver(t, driver, s, { ddl, schema }) {
     assert.equal(await s.transaction(), false);
     assert.equal(await count(), before);
   });
+}
+
+/** Each object of `names` is in the list with its kind and detail, and its source makes it again after a DROP. */
+export async function checkSources(driver, s, names) {
+  const find = async (kind, name) => (await driver.objects(s)).find((o) => o.kind === kind && o.name === name);
+  for (const [kind, name, detail] of names) {
+    const o = await find(kind, name);
+    assert.ok(o, `${kind} ${name}`);
+    assert.equal(o.detail, detail, name);
+    const sql = await driver.source(s, o);
+    await s.run(dropSql(o, driver.dialect));
+    assert.equal(await find(kind, name), undefined, name);
+    await s.run(sql);
+    assert.equal(await driver.source(s, await find(kind, name)), sql);
+  }
 }
 
 /** A query that takes seconds stops soon after cancel(). */

@@ -95,6 +95,8 @@ export async function createApi(dir) {
     // ---- the tree
     "tree.databases": ({ connection }) => meta(connection, null, (s, d) => d.databases(s)),
     "tree.objects": ({ connection, database }) => meta(connection, database, (s, d) => d.objects(s)),
+    /** The names of the schemas, also of the empty ones. A driver with no schemas, or a plugin that cannot list them, gives []. */
+    "tree.schemas": ({ connection, database }) => meta(connection, database, (s, d) => d.schemas?.(s) ?? []),
     "tree.table": ({ connection, database, object }) => structure(connection, database, object),
     "tree.columns": ({ connection, database }) => meta(connection, database, (s, d) => d.columns(s)),
     async "tree.ddl"({ connection, database, object }) {

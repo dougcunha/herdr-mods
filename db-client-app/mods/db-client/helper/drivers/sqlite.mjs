@@ -67,8 +67,8 @@ export default {
   databases: async (s) => [{ name: path.basename(s.file), system: false, detail: "" }],
 
   async objects(s) {
-    const r = await s.run("SELECT type, name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name", { maxRows: 100_000 });
-    return r.sets[0].rows.map(([kind, name]) => ({ kind, schema: "", name, rows: null }));
+    const r = await s.run("SELECT type, name, CASE type WHEN 'trigger' THEN tbl_name END FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name", { maxRows: 100_000 });
+    return r.sets[0].rows.map(([kind, name, detail]) => ({ kind, schema: "", name, rows: null, ...(detail && { detail }) }));
   },
 
   async columns(s) {
@@ -97,8 +97,8 @@ export default {
     };
   },
 
-  async source(s, { name }) {
-    const r = await s.run(`SELECT sql FROM sqlite_master WHERE name = ${lit(name)}`);
+  async source(s, { kind, name }) {
+    const r = await s.run(`SELECT sql FROM sqlite_master WHERE type = ${lit(kind)} AND name = ${lit(name)}`);
     return `${r.sets[0].rows[0]?.[0] ?? ""};\n`;
   },
 

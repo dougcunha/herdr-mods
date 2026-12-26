@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import driver from "../mods/db-client/helper/drivers/postgres.mjs";
 import { quoteName } from "../mods/db-client/sql-text.js";
-import { checkCancel, checkDriver, first, load, packages, TEST_DB } from "./suite.mjs";
+import { checkCancel, checkDriver, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
 
 const url = process.env.DB_CLIENT_PG ? new URL(process.env.DB_CLIENT_PG) : null, q = (n) => quoteName(n, driver.dialect);
 const base = url && { host: url.hostname, port: url.port, user: url.username, password: url.password };
@@ -21,6 +21,17 @@ test("PostgreSQL", { skip: !url || !packages, timeout: 60_000 }, async (t) => {
       "CREATE INDEX ix_child ON child(parent_id)", "CREATE VIEW v_child AS SELECT id, parent_id FROM child",
       "CREATE FUNCTION f_tr(a int, b text) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$", "CREATE FUNCTION f_tr() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
       "CREATE TRIGGER tr_child AFTER INSERT ON child FOR EACH ROW EXECUTE FUNCTION f_tr()", "INSERT INTO parent(name) VALUES('a')", "INSERT INTO child VALUES(1,1,'it''s'),(2,1,NULL)", "CREATE TYPE mood AS ENUM ('ok')"] });
+    await t.test("schemas, also an empty one", async () => {
+      await s.run('CREATE SCHEMA "empty one"');
+      assert.deepEqual(await driver.schemas(s), ["empty one", "public"]);
+    });
+    await t.test("triggers, sequences, types and materialized views", async () => {
+      for (const sql of ["CREATE SEQUENCE sq AS integer START 5 INCREMENT 2 MAXVALUE 99 CYCLE", "CREATE TYPE \"empty one\".pair AS (a int, \"b c\" varchar(5))", "CREATE TYPE size AS ENUM ('s', 'it''s')", "CREATE TYPE span AS RANGE (SUBTYPE = date)",
+        "CREATE DOMAIN positive AS numeric(9,2) DEFAULT 1 NOT NULL CHECK (VALUE > 0)", "CREATE MATERIALIZED VIEW mv AS SELECT id FROM child", "CREATE TABLE ident(id int GENERATED ALWAYS AS IDENTITY)"]) await s.run(sql);
+      await checkSources(driver, s, [["trigger", "tr_child", "child"], ["sequence", "sq"], ["type", "pair", "composite"], ["type", "size", "enum"], ["type", "span", "range"], ["type", "positive", "domain"], ["materialized view", "mv"]]);
+      assert.ok(!(await driver.objects(s)).some((o) => /^ident_/.test(o.name) || (o.kind === "type" && o.name === "child")));
+      assert.equal((await driver.table(s, { schema: "public", name: "mv" })).columns.length, 1);
+    });
     await t.test("exact values", async () => {
       const r = await s.run("SELECT 9007199254740993::bigint, 1.10::numeric, '2024-01-02 03:04:05.123456'::timestamp, true, NULL::int, '\\x01ff'::bytea, '{\"a\": 1}'::jsonb, 'ok'::mood, ARRAY[1,2]");
       assert.deepEqual(first(r), ["9007199254740993", "1.10", "2024-01-02 03:04:05.123456", true, null, "0x01ff", '{"a": 1}', "ok", "{1,2}"]);

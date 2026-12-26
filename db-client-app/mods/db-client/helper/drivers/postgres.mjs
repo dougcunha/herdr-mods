@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { quotePath } from "../../sql-text.js";
 import { fail } from "../values.mjs";
 
 const lit = (s) => (s == null ? "NULL" : `'${String(s).replace(/'/g, "''")}'`);
@@ -151,14 +152,25 @@ export default {
     return r.sets[0].rows.map(([name, open]) => ({ name, system: name === "postgres", offline: !open, detail: "" }));
   },
 
+  async schemas(s) {
+    const r = await s.run(`SELECT n.nspname FROM pg_namespace n WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' ORDER BY 1`, { maxRows: 10_000 });
+    return r.sets[0].rows.map(([name]) => name);
+  },
+
   async objects(s) {
-    const r = await s.run(`SELECT CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'view' ELSE 'table' END k, n.nspname s, c.relname o, CASE WHEN c.relkind IN ('r','p') THEN greatest(c.reltuples, 0)::bigint END r, NULL a, c.oid::bigint i
-        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-      UNION ALL SELECT CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, n.nspname, p.proname, NULL, pg_get_function_identity_arguments(p.oid), p.oid::bigint
-        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind IN ('f','p') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 2, 3`, { maxRows: 200_000 });
+    const r = await s.run(`SELECT CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' ELSE 'table' END k, n.nspname s, c.relname o, CASE WHEN c.relkind IN ('r','p') THEN greatest(c.reltuples, 0)::bigint END r, NULL a, c.oid::bigint i, CASE c.relkind WHEN 'f' THEN 'foreign' END e
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f','S') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+        AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'i'))
+      UNION ALL SELECT CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, n.nspname, p.proname, NULL, pg_get_function_identity_arguments(p.oid), p.oid::bigint, NULL
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind IN ('f','p','w') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+      UNION ALL SELECT 'trigger', n.nspname, t.tgname, NULL, NULL, t.oid::bigint, c.relname
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+      UNION ALL SELECT 'type', n.nspname, t.typname, NULL, NULL, t.oid::bigint, CASE t.typtype WHEN 'e' THEN 'enum' WHEN 'd' THEN 'domain' WHEN 'r' THEN 'range' ELSE 'composite' END
+        FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace LEFT JOIN pg_class c ON c.oid = t.typrelid WHERE (t.typtype IN ('e','d','r') OR (t.typtype = 'c' AND c.relkind = 'c')) AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 2, 3`, { maxRows: 200_000 });
     // reltuples is an estimate, and it is -1 (here 0) before the first ANALYZE.
-    return r.sets[0].rows.map(([kind, schema, name, rows, args, oid]) => ({ kind, schema, name, rows: rows || null, estimate: true, ...(args != null && { args, oid }) }));
+    return r.sets[0].rows.map(([kind, schema, name, rows, args, oid, detail]) => ({ kind, schema, name, rows: rows || null, estimate: true, ...(args != null && { args, oid }), ...(/^(trigger|type)$/.test(kind) && { oid }), ...(kind === "trigger" && { on: detail }), ...(detail && { detail }) }));
   },
 
   async columns(s) {
@@ -188,9 +200,28 @@ export default {
 
   async source(s, { kind, schema, name, oid }) {
     const id = `(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ${lit(schema)} AND c.relname = ${lit(name)})`;
-    if (kind === "view") {
+    const path = quotePath([schema, name], this.dialect), row = async (sql) => (await s.run(sql)).sets[0].rows[0];
+    if (kind === "trigger") return `${(await row(`SELECT pg_get_triggerdef(${Number(oid)}, true)`))[0]};\n`;
+    if (kind === "sequence") {
+      const r = await row(`SELECT data_type::text, start_value::text, increment_by::text, min_value::text, max_value::text, cache_size::text, cycle FROM pg_sequences WHERE schemaname = ${lit(schema)} AND sequencename = ${lit(name)}`);
+      if (!r) throw fail(`${schema}.${name} does not exist.`);
+      const [type, start, step, min, max, cache, cycle] = r;
+      return `CREATE SEQUENCE ${path} AS ${type}\n  START WITH ${start}\n  INCREMENT BY ${step}\n  MINVALUE ${min}\n  MAXVALUE ${max}\n  CACHE ${cache}\n  ${cycle ? "CYCLE" : "NO CYCLE"};\n`;
+    }
+    if (kind === "type") {
+      const [type, body] = await row(`SELECT t.typtype::text, CASE t.typtype
+          WHEN 'e' THEN (SELECT string_agg('  ' || quote_literal(e.enumlabel), E',\\n' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid)
+          WHEN 'c' THEN (SELECT string_agg('  ' || quote_ident(a.attname) || ' ' || format_type(a.atttypid, a.atttypmod), E',\\n' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped)
+          WHEN 'r' THEN (SELECT '  SUBTYPE = ' || format_type(g.rngsubtype, NULL) FROM pg_range g WHERE g.rngtypid = t.oid)
+          ELSE format_type(t.typbasetype, t.typtypmod) || coalesce(E'\\n  DEFAULT ' || t.typdefault, '') || CASE WHEN t.typnotnull THEN E'\\n  NOT NULL' ELSE '' END
+            || coalesce((SELECT string_agg(E'\\n  CONSTRAINT ' || quote_ident(k.conname) || ' ' || pg_get_constraintdef(k.oid), '' ORDER BY k.conname) FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c'), '') END
+        FROM pg_type t WHERE t.oid = ${Number(oid)}`) ?? [];
+      if (!type) throw fail(`${schema}.${name} does not exist.`);
+      return type === "d" ? `CREATE DOMAIN ${path} AS ${body};\n` : `CREATE TYPE ${path} AS ${{ e: "ENUM ", r: "RANGE " }[type] ?? ""}(\n${body ?? ""}\n);\n`;
+    }
+    if (kind === "view" || kind === "materialized view") {
       const r = await s.run(`SELECT pg_get_viewdef(${id}, true), (SELECT relkind::text FROM pg_class WHERE oid = ${id})`);
-      const [body, relkind] = r.sets[0].rows[0], path = `"${schema.replace(/"/g, '""')}"."${name.replace(/"/g, '""')}"`;
+      const [body, relkind] = r.sets[0].rows[0];
       return relkind === "m" ? `CREATE MATERIALIZED VIEW ${path} AS\n${body}` : `CREATE OR REPLACE VIEW ${path} AS\n${body}`;
     }
     const r = await s.run(`SELECT pg_get_functiondef(${Number(oid)})`);

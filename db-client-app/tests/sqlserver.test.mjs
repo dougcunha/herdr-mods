@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import driver from "../mods/db-client/helper/drivers/sqlserver.mjs";
 import { quoteName } from "../mods/db-client/sql-text.js";
-import { checkCancel, checkDriver, first, load, packages, TEST_DB } from "./suite.mjs";
+import { checkCancel, checkDriver, checkSources, first, load, packages, TEST_DB } from "./suite.mjs";
 
 const address = process.env.DB_CLIENT_MSSQL, q = (n) => quoteName(n, driver.dialect);
 const open = (database) => driver.connect({ address, login: "windows", database, timeout: 5 }, { load });
@@ -20,6 +20,15 @@ test("SQL Server", { skip: !address || !packages, timeout: 60_000 }, async (t) =
       "CREATE TABLE child(id int NOT NULL PRIMARY KEY, parent_id int NULL REFERENCES parent(id) ON DELETE CASCADE, [odd ]]\"name] nvarchar(20) NULL)",
       "CREATE INDEX ix_child ON child(parent_id)", "CREATE VIEW v_child AS SELECT id, parent_id FROM child", "CREATE TRIGGER tr_child ON child AFTER INSERT AS RETURN",
       "SET NOCOUNT ON; INSERT parent(name) VALUES('a'); INSERT child VALUES(1,1,'it''s'),(2,1,NULL); SET NOCOUNT OFF"] });
+    await t.test("schemas, also an empty one", async () => {
+      await s.run("CREATE SCHEMA [empty one]");
+      assert.deepEqual(await driver.schemas(s), ["dbo", "empty one"]);
+    });
+    await t.test("triggers, sequences, types and synonyms", async () => {
+      for (const sql of ["CREATE SEQUENCE sq AS decimal(18,0) START WITH 5 INCREMENT BY 2 CACHE 10", "CREATE TYPE [empty one].code FROM nvarchar(20) NOT NULL", "CREATE SYNONYM syn FOR dbo.parent",
+        "CREATE TYPE lines AS TABLE (id int NOT NULL PRIMARY KEY, [a ]] b] decimal(9,2) NULL DEFAULT 1, n int CHECK (n > 0), INDEX ix_n (n DESC))"]) await s.run(sql);
+      await checkSources(driver, s, [["trigger", "tr_child", "child"], ["sequence", "sq"], ["type", "code"], ["synonym", "syn", "[dbo].[parent]"], ["type", "lines", "table type"]]);
+    });
     await t.test("exact values", async () => {
       const r = await s.run(`SELECT CAST(9007199254740993 AS bigint), CAST(1.10 AS decimal(9,2)), CAST('2024-01-02 03:04:05.1234567' AS datetime2), CAST('2024-01-02' AS date), CAST('03:04:05' AS time(0)), 0x01FF, CAST(1 AS bit), CAST(NULL AS int), REPLICATE(CAST('x' AS varchar(max)), 9000)`);
       const row = first(r);

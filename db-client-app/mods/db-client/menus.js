@@ -2,7 +2,7 @@
 
 import { rpc } from "./client.js";
 import { isCut, lineOf, moveColumn, pickedRows, shownColumns } from "./grid.js";
-import { S, PLACES, connection, driver, driverOf, homeDatabase, objectName, place } from "./state.js";
+import { S, PLACES, connection, driver, driverOf, hasRows, homeDatabase, objectName, place } from "./state.js";
 import { objectId } from "./tree.js";
 
 const PLACE_LABEL = { modal: "Modal", window: "Window", tab: "Tab" };
@@ -49,8 +49,10 @@ export const menuMethods = {
         { label: "Drop the database…", symbol: "trash", danger: true, disabled: fixed, run: (cx) => this.openDrop(at, cx) },
       ];
     }
+    if (r.kind === "schema") return [{ label: "New SQL editor", symbol: "sql", run: (cx) => this.newSql({ connection: r.connection, database: r.database }, cx) }, refresh, "-", { label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) }];
+    if (r.kind === "group") return r.connection ? [refresh] : [];
     if (r.kind !== "object") return r.kind === "column" ? [{ label: "Copy the name", symbol: "copy", run: (cx) => cx.write_to_clipboard(r.label) }, { label: "Insert in the editor", symbol: "sql", disabled: this.active()?.kind !== "sql", run: (cx) => this.insertText(r.label, cx) }] : [];
-    const o = r.object, data = o.kind === "table" || o.kind === "view", id = objectId(r.connection, r.database, o), pinned = S.favorites.some((x) => objectId(x.connection, x.database, x.object) === id);
+    const o = r.object, data = hasRows(o), id = objectId(r.connection, r.database, o), pinned = S.favorites.some((x) => objectId(x.connection, x.database, x.object) === id);
     return [
       ...(data ? [{ label: "Show the data", symbol: "table", key: "Enter", run: (cx) => this.openData(r, cx) }, { label: "SELECT in an editor", symbol: "sql", run: (cx) => this.newSelect(r, cx) }] : []),
       { label: o.kind === "table" ? "Show the CREATE TABLE" : "Show the source", symbol: "eraser", run: (cx) => this.openSource(r, cx) },

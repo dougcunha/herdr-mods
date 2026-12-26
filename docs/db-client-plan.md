@@ -106,6 +106,9 @@ Each phase ends with a usable version, 1 local commit and a new setup version.
   start the helper, and its end must not stop the main window.
 - **PowerDock:** Database is a guest panel. The bars got `"place": "mod"`.
 - **Key** `Alt+B`, and a row limit of 10,000 for a query (a setting).
+- **Schemas (version 252).** The tree always has the schema level, also with 1 schema or an empty schema.
+  The only schema of a database opens by itself. Triggers, sequences, types, synonyms and
+  materialized views have their own groups.
 - **Restore over a database** in PostgreSQL uses `--clean`. It is not 1 transaction.
 
 ## Risks to test first

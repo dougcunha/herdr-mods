@@ -57,7 +57,7 @@ export function suggest({ sql, offset, dialect: d = {}, columns = [], objects = 
   const columnsOf = (ref, rank) => { for (const c of columns) if (same(c.table, ref.name) && (!ref.schema || same(c.schema, ref.schema))) add(nameText(c.name, d), "column", c.type, rank, c.name); };
   const addTables = (rank, schema = null) => {
     for (const o of objects) {
-      if (o.kind !== "table" && o.kind !== "view" && !(o.kind === "function" && rank > 3)) continue;
+      if (!["table", "view", "materialized view", "synonym"].includes(o.kind) && !(o.kind === "function" && rank > 3)) continue;
       if (schema !== null && !same(o.schema, schema)) continue;
       const path = schema === null && o.schema && !same(o.schema, d.defaultSchema) ? `${nameText(o.schema, d)}.` : "";
       add(path + nameText(o.name, d), o.kind, schema === null ? o.schema : "", rank, o.name);
