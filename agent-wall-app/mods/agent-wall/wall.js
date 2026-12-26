@@ -70,7 +70,7 @@ export function withOffline(agents, seen, gone) {
 /** An agent that is finished but asked something in its last answer (see questions.js) comes after the blocked ones. */
 const rankOf = (a) => { const i = ORDER.indexOf(a.status); return a.asks ? 0.5 : i < 0 ? ORDER.length : i; };
 
-/** Splits the cards: the grid, the idle ones and the hidden ones. `count`: agents that need the person. */
+/** Splits the cards: the grid, the idle ones and the hidden ones. `need`: agents that need the person. `asked`: finished agents with Loose Questions. */
 export function sections(cards, { hidden = new Set(), query = "", branchOf = () => "" } = {}) {
   const q = query.trim().toLowerCase();
   const match = ({ a }) => !q || `${a.title} ${a.program?.name ?? a.app ?? ""} ${a.space_name} ${a.tab_name} ${branchOf(a) ?? ""}`.toLowerCase().includes(q);
@@ -83,6 +83,7 @@ export function sections(cards, { hidden = new Set(), query = "", branchOf = () 
     hidden: away.filter(match),
     total: shown.length, idleTotal: shown.filter(small).length, hiddenTotal: away.length,
     need: shown.filter((c) => c.a.status === "blocked" && !c.a.offline).length,
+    asked: shown.filter((c) => c.a.asks).length,
     hiddenNeed: away.some((c) => c.a.status === "blocked"),
   };
 }

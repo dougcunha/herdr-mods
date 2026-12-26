@@ -135,7 +135,7 @@ test("wall: an agent that asked comes after the blocked ones, also when it is id
   const a = (address, status, more = {}) => ({ address, status, title: address, space_name: "", tab_name: "", ...more });
   const s = sections(wallCards([a("i", "idle"), a("d", "done"), a("q", "idle", { asks: true }), a("b", "blocked")], []));
   assert.equal(s.main.map((c) => c.a.address).join(" "), "b q d");
-  assert.deepEqual([s.idle.length, s.idleTotal, s.need], [1, 1, 1]);
+  assert.deepEqual([s.idle.length, s.idleTotal, s.need, s.asked], [1, 1, 1, 1]);
 });
 
 test("the Jev providers are the ones of handoff", () => {

@@ -17,7 +17,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 
 | Part | What it shows |
 | ---- | ------------- |
-| Bar | The number of agents and how many need you, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the settings, the layout switch and the window buttons. |
+| Bar | The number of agents, how many need you and how many asked something in their last answer, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the settings, the layout switch and the window buttons. |
 | Cards | The name of the tab (or the title of the agent), the space and the Git branch, the status and its age, then the last lines of the terminal. |
 | Questions | An agent of Claude Code or Codex that asks something shows the question and one button for each option, in place of the last lines. |
 | Questions in the last answer | A finished agent that asked something in its text shows the question with buttons below the last lines. Off until you turn it on. |

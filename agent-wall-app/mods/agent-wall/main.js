@@ -31,6 +31,7 @@ const KEY_QUERY = "agent-wall.query";
 const KEY_QUESTIONS = "agent-wall.questions"; // true: look for questions in the last answer of finished agents
 const KEY_WRITER = "agent-wall.questionsWriter"; // "claude" | "codex": the small model that lists them
 const KEY_CLOSED = "agent-wall.questionsClosed"; // { "<terminal>": key of the answer that was answered or dismissed }
+const KEY_ASKED = "agent-wall.asked"; // how many agents have such questions: the wall counts them, the bar shows the number
 const JEV_KEYS = ["handoff.jev", "handoff.jevKeyEnv", "handoff.jevModel", "handoff.jevUrl"]; // the provider that handoff uses
 const KEY_DEMO = "agent-wall.demo";
 
@@ -302,14 +303,20 @@ export default class AgentWall extends View {
 
   /** Looks at the last answer of each finished agent of this computer that shows on the wall. */
   syncQuestions(cx) {
-    if (!questionsOn()) { if (this.questions.entries.size) { this.questions.entries.clear(); cx.notify(); } return; }
+    if (!questionsOn()) { if (this.questions.entries.size) { this.questions.entries.clear(); cx.notify(); } this.countAsked(); return; }
     const known = new Map(terminals().map((x) => [x.address, x])), hidden = new Set(hiddenList()), top = new Set(agents().map((a) => a.address)), list = [];
     for (const a of this.withWaiting(agents())) {
       const terminal = known.get(a.address), session = sessionOf(a.app, terminal);
       if ((a.status !== "done" && a.status !== "idle") || !session || hidden.has(a.address) || top.has(terminal.parent)) continue;
       list.push({ address: a.address, turn: terminal.turn, ...session });
     }
-    cx.spawn(async (cx) => { await this.questions.sync(list, () => cx.notify()); });
+    cx.spawn(async (cx) => { await this.questions.sync(list, () => { this.countAsked(); cx.notify(); }); });
+    this.countAsked();
+  }
+
+  countAsked() {
+    const n = shared(KEY_DEMO) ? 0 : this.data().asked;
+    if ((shared(KEY_ASKED) ?? 0) !== n) setShared(KEY_ASKED, n || null);
   }
 
   /** The questions of a card: { questions, picks, … }, or null. */
@@ -322,6 +329,7 @@ export default class AgentWall extends View {
   closeQuestions(a, entry) {
     const live = new Set(terminals().map((x) => x.address));
     setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closedList()).filter(([address]) => live.has(address))), [a.address]: entry.key });
+    this.countAsked();
   }
 
   /** The label of the chosen option of each question, undefined for the ones without a choice. */
@@ -723,13 +731,15 @@ export default class AgentWall extends View {
     const root = h_flex().id("aw-bar").size_full().min_w(0).pl(lights).pr(10).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border);
     // Off: the bar keeps the way out of this layout.
     if (off) return root.child(div().flex_1().text_size(12).text_color(t.muted).child("Agent Wall is off. Turn it on in PowerMods.")).child(this.layoutSwitch(t)).children(this.windowButtons(t));
-    const d = this.data(), lines = lineCount();
+    const d = this.data(), lines = lineCount(), asked = shared(KEY_DEMO) ? d.asked : Number(shared(KEY_ASKED)) || 0;
     return root
       .child(div().size(28).rounded(9).flex_none().flex().items_center().justify_center().bg(tint(d.need ? t.blocked : t.accent, "26"))
         .child(svg(icon(d.need ? "bell" : "wall")).size(15).text_color(d.need ? t.blocked : t.accent)))
       .child(v_flex().flex_none()
         .child(div().text_size(13).font_medium().text_color(t.foreground).child("Agent Wall"))
-        .child(div().text_size(11).text_color(d.need ? t.blocked : t.dim).child(d.need ? `${plural(d.total, "agent")} · ${d.need} need${d.need === 1 ? "s" : ""} you` : plural(d.total, "agent"))))
+        .child(h_flex().text_size(11).text_color(d.need ? t.blocked : t.dim)
+          .child(d.need ? `${plural(d.total, "agent")} · ${d.need} need${d.need === 1 ? "s" : ""} you` : plural(d.total, "agent"))
+          .when(asked > 0, (e) => e.child(div().id("aw-asked").pl(4).text_color(t.accent).tooltip("Finished agents that asked something in their last answer").child(`· ${asked} asked`)))))
       .child(h_flex().id("aw-tools").flex_1().min_w(0).gap(10).items_center().overflow_x_scrollbar()
         .child(searchBox(t, "aw-search", this.query, () => { this.query.set_value(""); setShared(KEY_QUERY, ""); }))
         .child(segmented(t, LINES.map((n) => ({ id: `aw-lines-${n}`, label: `${n} lines`, active: n === lines, tooltip: `Show the last ${n} lines on each card`, onClick: () => setShared(KEY_LINES, String(n)) }))))

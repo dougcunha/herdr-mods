@@ -131,9 +131,9 @@ made-up answers in English.
   person did not say ("I want to review the documents first"). So the mod sends
   only the question and the label that the card shows.
 
-A click on the option of 1 question works with a real Claude Code agent (Linux).
-Not tested yet: more than 1 question in the app, Luna with real answers, and
-Windows. Agents on other machines get no Loose Questions.
+Answers to 1 question and to 4 questions in one message work with a real Claude
+Code agent (Linux). Not tested yet: Codex from the card, Luna with real answers,
+and Windows. Agents on other machines get no Loose Questions.
 
 ## Facts about images
 
