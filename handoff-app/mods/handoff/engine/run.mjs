@@ -1,29 +1,32 @@
-// The command that the mod starts with Node: node run.mjs <action> <request as JSON>
-//   info: { agent, id } -> { meta, tokens, messages }        the facts of a session, for the dialog
-//   read: { agent, id } -> { meta, messages }                the whole conversation (for a remote machine)
-//   make: { agent, id | sessionFile, mode, out, machine?, jev?, writer? } -> { file, tokens, stats? }
-//         mode "jev":   jev = { url, keyEnv, model?, maxTokens? }
-//         mode "agent": writer = { agent: "claude" | "codex", model? }
-// It prints one line of JSON. On a problem that line is { error } and the exit code is 1.
+// The command that the mod starts with Node on this computer: node run.mjs <action> <request as JSON>
+//   info, read: see read.mjs
+//   check: { keyEnv? } -> { node, key }                      is there a value in the variable of the key?
+//   make:  { dir, agent, id | sessionFile, mode, saved?, machine?, jev?, writer? } -> { item, stats }
+//          mode "jev":   jev = { url, keyEnv, model?, maxTokens? }
+//          mode "agent": writer = { agent: "claude" | "codex", model? }
+//   list:  { dir } -> { items }                              also removes the old ones (store.mjs)
+//   save:  { dir, id, saved } -> { items }
+//   drop:  { dir, id } -> { items }
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import { readSession } from "./readers.mjs";
 import { DEFAULTS, fitWithoutScores, jevAsker, pruneWithJev } from "./jev.mjs";
 import { estimateTokens } from "./state.mjs";
-import { agentDocument, jevDocument, parseReply, renderText, writerPrompt } from "./document.mjs";
+import { agentDocument, jevDocument, parseReply, writerPrompt } from "./document.mjs";
+import { answer, read } from "./read.mjs";
+import { add, drop, prune, setSaved } from "./store.mjs";
 
 const WRITER_TIMEOUT_MS = 8 * 60000;
 // The writer reads the conversation with cut results: the texts carry the work.
 const WRITER_MAX_TOKENS = 120000;
 
-const textTokens = (messages) => messages.reduce((sum, m) => sum + (m.text ? estimateTokens(renderText(m)) : 0), 0);
-
 async function source(request) {
   if (!request.sessionFile) return readSession(request);
-  return JSON.parse(readFileSync(request.sessionFile, "utf8"));
+  // The conversation of another machine, in a temporary file of the mod.
+  try { return JSON.parse(readFileSync(request.sessionFile, "utf8")); } finally { rmSync(request.sessionFile, { force: true }); }
 }
 
 /** The full path of a program on the PATH, or null. On Windows: an .exe first, then a .cmd shim. */
@@ -83,24 +86,22 @@ async function make(request) {
     if (!body) throw new Error("The agent did not write a handoff.");
     text = agentDocument(meta, body);
   } else throw new Error(`Unknown mode: ${request.mode}`);
-  mkdirSync(dirname(request.out), { recursive: true });
-  writeFileSync(request.out, text, "utf8");
-  return { file: request.out, tokens: estimateTokens(text), stats };
+  const item = add(request.dir, text, {
+    agent: meta.agent, session: meta.id, machine: meta.machine, title: meta.title, cwd: meta.cwd,
+    mode: request.mode, tokens: estimateTokens(text), sourceUpdatedAt: meta.updatedAt, saved: request.saved === true,
+  });
+  return { item, stats };
 }
 
 export async function run(action, request) {
-  if (action === "make") return make(request);
-  const session = await readSession(request);
-  if (action === "read") return session;
-  if (action === "info") return { meta: session.meta, tokens: textTokens(session.messages), messages: session.messages.length };
-  throw new Error(`Unknown action: ${action}`);
-}
-
-if (process.argv[1]?.replace(/\\/g, "/").endsWith("/engine/run.mjs")) {
-  try {
-    process.stdout.write(`${JSON.stringify(await run(process.argv[2], JSON.parse(process.argv[3] ?? "{}")))}\n`);
-  } catch (e) {
-    process.stdout.write(`${JSON.stringify({ error: String(e?.message ?? e) })}\n`);
-    process.exitCode = 1;
+  switch (action) {
+    case "make": return make(request);
+    case "check": return { node: process.versions.node, key: Boolean(request.keyEnv && process.env[request.keyEnv]) };
+    case "list": return { items: prune(request.dir) };
+    case "save": return { items: setSaved(request.dir, request.id, request.saved) };
+    case "drop": return { items: drop(request.dir, request.id) };
+    default: return read(action, request);
   }
 }
+
+if (/[\\/]run\.mjs$/.test(process.argv[1] ?? "")) await answer(run);

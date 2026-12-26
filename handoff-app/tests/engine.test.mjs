@@ -8,6 +8,7 @@ import { claudeUserText, readSession, uriFolder } from "../mods/handoff/engine/r
 import { cutResult, fitWithoutScores, jevAsker, pruneWithJev } from "../mods/handoff/engine/jev.mjs";
 import { parseReply, renderConversation, writerPrompt } from "../mods/handoff/engine/document.mjs";
 import { run, writerArgs } from "../mods/handoff/engine/run.mjs";
+import { add, drop, prune, setSaved } from "../mods/handoff/engine/store.mjs";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 
@@ -225,9 +226,50 @@ test("the headless writers cannot use tools or change files", () => {
 });
 
 test("make refuses an unknown mode and writes nothing", async (t) => {
-  const h = home(t);
-  const sessionFile = join(h, "s.json"), out = join(h, "x", "out.md");
+  const h = home(t), sessionFile = join(h, "s.json"), dir = join(h, "data");
   put(sessionFile, JSON.stringify({ meta: { agent: "codex", id: ID }, messages: talk(1, 10) }));
-  await assert.rejects(run("make", { mode: "other", sessionFile, out }), /Unknown mode/);
-  assert.throws(() => readFileSync(out));
+  await assert.rejects(run("make", { mode: "other", sessionFile, dir }), /Unknown mode/);
+  assert.throws(() => readFileSync(join(dir, "index.json")));
+  assert.throws(() => readFileSync(sessionFile), "the temporary conversation is gone");
+});
+
+test("make with Jev writes the document and the index, without a key it writes nothing", async (t) => {
+  const h = home(t), sessionFile = join(h, "s.json"), dir = join(h, "data");
+  const session = JSON.stringify({ meta: { agent: "codex", id: ID, title: "T", cwd: "D:/repo", updatedAt: 5 }, messages: [{ role: "user", text: "hi", toolUses: [] }] });
+  put(sessionFile, session);
+  const request = { mode: "jev", sessionFile, dir, machine: "ubuntu", jev: { url: "http://127.0.0.1:9", keyEnv: "HANDOFF_TEST_KEY" } };
+  await assert.rejects(run("make", request), /empty/);
+  assert.deepEqual((await run("list", { dir })).items, []);
+  process.env.HANDOFF_TEST_KEY = "x";
+  t.after(() => { delete process.env.HANDOFF_TEST_KEY; });
+  put(sessionFile, session);
+  const { item } = await run("make", request); // no tool call: no request to the server
+  assert.deepEqual([item.machine, item.mode, item.saved, item.sourceUpdatedAt], ["ubuntu", "jev", false, 5]);
+  assert.match(readFileSync(item.file, "utf8"), /- Machine: ubuntu[\s\S]*## Person\n\nhi/);
+});
+
+// ---- store
+
+test("an old handoff goes, a saved one stays, and a damaged index is not overwritten", (t) => {
+  const dir = home(t), day = 86400000;
+  const facts = { agent: "claude", session: ID };
+  const old = add(dir, "old", facts, 1000), kept = add(dir, "kept", facts, 2000);
+  setSaved(dir, kept.id, true);
+  const fresh = add(dir, "fresh", facts, 31 * day);
+  assert.deepEqual(prune(dir, 31 * day + 3000).map((i) => i.id), [fresh.id, kept.id]);
+  assert.throws(() => readFileSync(old.file));
+  assert.equal(readFileSync(kept.file, "utf8"), "kept");
+  drop(dir, kept.id);
+  assert.throws(() => readFileSync(kept.file));
+  put(join(dir, "index.json"), "{");
+  assert.throws(() => add(dir, "x", facts));
+  assert.equal(readFileSync(join(dir, "index.json"), "utf8"), "{");
+});
+
+test("drop never leaves the folder of the handoffs", (t) => {
+  const h = home(t), dir = join(h, "data");
+  put(join(h, "precious", "a.txt"), "a");
+  add(dir, "x", { agent: "claude" });
+  drop(dir, "../precious");
+  assert.equal(readFileSync(join(h, "precious", "a.txt"), "utf8"), "a");
 });

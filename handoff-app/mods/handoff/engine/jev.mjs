@@ -15,12 +15,6 @@ export const DEFAULTS = {
 };
 const REQUEST_OVERHEAD_TOKENS = 20;
 
-export const PROVIDERS = {
-  typesafe: { name: "TypeSafe", url: "https://api.typesafe.ai/v1/systemone", keyEnv: "TYPESAFE_API_KEY" },
-  openrouter: { name: "OpenRouter", url: "https://openrouter.ai/api/v1/systemone", keyEnv: "OPENROUTER_API_KEY" },
-  opencode: { name: "OpenCode Zen", url: "https://opencode.ai/zen/v1/systemone", keyEnv: "OPENCODE_API_KEY" },
-};
-
 /** The two questions about one call: does the call stay, and does its result stay complete? */
 export function questionsFor(call) {
   return {

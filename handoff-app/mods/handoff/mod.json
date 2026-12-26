@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Handoff",
+  "overlay": { "kind": "dialog", "width": 720, "height": 720 },
+  "palette": [
+    { "title": "Handoff: continue this agent in a new session", "command": "mod.open", "args": { "name": "handoff" }, "group": "PowerMods", "words": "handoff continue session context jev compact transfer agent" }
+  ]
+}

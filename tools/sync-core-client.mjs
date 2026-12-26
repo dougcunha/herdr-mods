@@ -22,6 +22,7 @@ const TARGETS = [
   "quick-actions-app/mods/quick-actions/core.js",
   "repo-launcher-app/mods/repo-launcher/core.js",
   "visual-review-app/mods/visual-review/core.js",
+  "handoff-app/mods/handoff/core.js",
 ];
 
 const check = process.argv.includes("--check");
@@ -37,7 +38,7 @@ for (const t of TARGETS) {
   console.log(`copied: ${t}`);
 }
 const picker = readFileSync(join(root, "powermods-core-app/client/base-picker.js"), "utf8");
-for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board)-app\//.test(path))) {
+for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board|handoff)-app\//.test(path))) {
   const file = join(root, dirname(t), "base-picker.js");
   let now;
   try { now = readFileSync(file, "utf8"); } catch { /* missing */ }

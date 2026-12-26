@@ -1,0 +1,27 @@
+{
+  "app": "handoff-app",
+  "description": "Continues the work of a Claude Code, Codex, Antigravity or OpenCode session in a new session of any agent, with a handoff document: the history without the tool calls that Jev finds no longer needed, or a summary that an agent writes. Needs Node 22.5+. Jev and the agent get the conversation.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/handoff-app",
+  "credit": { "text": "The Jev engine is based on fast-jev-compaction by Tamara Tran (MIT).", "url": "https://github.com/tamaratran/fast-jev-compaction" },
+  "settings": [
+    { "id": "key", "type": "key", "action": "mod.open:handoff", "label": "Shortcut", "hint": "Opens Handoff for the focused agent. Saved in keys.json." },
+    {
+      "id": "jev", "type": "enum", "key": "handoff.jev", "default": null, "label": "Jev provider",
+      "hint": "Jev decides which tool calls stay. The provider gets the conversation. The mod reads the key from an environment variable and never saves it.",
+      "options": [
+        { "value": null, "label": "Off" }, { "value": "typesafe", "label": "TypeSafe" }, { "value": "openrouter", "label": "OpenRouter" },
+        { "value": "opencode-zen", "label": "OpenCode Zen" }, { "value": "opencode-go", "label": "OpenCode Go" }, { "value": "custom", "label": "Custom" }
+      ]
+    },
+    { "id": "jev-key", "type": "text", "key": "handoff.jevKeyEnv", "label": "Variable of the Jev key", "placeholder": "TYPESAFE_API_KEY", "hint": "The name of the environment variable, not the key. Empty: the usual one of the provider (TYPESAFE_API_KEY, OPENROUTER_API_KEY or OPENCODE_API_KEY)." },
+    { "id": "jev-model", "type": "text", "key": "handoff.jevModel", "label": "Jev model", "placeholder": "jev-latest", "hint": "Empty: the default model of the provider." },
+    { "id": "jev-url", "type": "text", "key": "handoff.jevUrl", "label": "Jev address", "placeholder": "https://api.typesafe.ai/v1/systemone", "hint": "Only for the Custom provider, or to change the address of another one." },
+    { "id": "limit", "type": "number", "key": "handoff.maxTokens", "default": 40000, "min": 5000, "max": 200000, "step": 5000, "label": "Size limit with Jev (tokens)", "hint": "The tool results with the best scores fill the document up to this size. The texts always stay complete." },
+    {
+      "id": "writer", "type": "enum", "key": "handoff.writer", "default": "claude", "label": "Agent that writes a handoff",
+      "hint": "Used by New with an agent. It runs headless, with your account, and only writes text.",
+      "options": [{ "value": "claude", "label": "Claude Code" }, { "value": "codex", "label": "Codex" }]
+    },
+    { "id": "writer-model", "type": "text", "key": "handoff.writerModel", "label": "Model of that agent", "placeholder": "sonnet", "hint": "Empty: sonnet for Claude Code, the default model for Codex." }
+  ]
+}
