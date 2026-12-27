@@ -103,6 +103,16 @@ const statusColor = (t, status) => (status === WAITING ? t.ansi5 || t.accent : t
 const SHELL_NAME = "kanban-shell";
 const SHELL_ID = "shell";
 
+// Esc closes the terminal dialog of an agent (see onEscape). Herdr gives Esc to the terminal, so these bindings take
+// the key first, in the terminals of this layout. The second one is for the find bar of a terminal. A binding stays
+// until Herdr restarts, so the title row of the dialog makes them, and only while the setting is off.
+const KEY_AGENT_DIALOG = "kanban.agentDialog"; // { id, terminal }: the terminal dialog that a card opened last
+const ESCAPES = [
+  { keystroke: "escape", action: "kanban.escape", context: "layout == kanban > Terminal" },
+  { keystroke: "escape", action: "kanban.escape-find", context: "layout == kanban > Terminal > Input" },
+];
+const escToTerminal = () => shared("agent-wall.escToTerminal") === true; // shared with agent-wall
+
 // The side panel of the layout (node "panel", stack "panel-body"): Herdr's own Files and Changes mods.
 const PANELS = [
   { id: "files", label: "Files", icon: icon("files") },
@@ -268,7 +278,7 @@ const STR = {
     scopeSpaceTip: "Showing only the current space. Click to show every space.",
     board: "Board", terminals: "Terminals", boardTip: "Show the board", terminalsTip: "Show the terminals of the current space",
     detailOn: "Hide the terminal panel. The board takes the whole area and a card opens its agent in a dialog.",
-    detailOff: "Show the terminal panel", closeAgent: "Close the terminal. The agent keeps running.", agentLabel: "Agent", shellLabel: "Shell",
+    detailOff: "Show the terminal panel", closeAgent: "Close the terminal. The agent keeps running.", closeAgentEsc: "Close the terminal (Esc). The agent keeps running.", agentLabel: "Agent", shellLabel: "Shell",
     newAgent: "New agent", hide: "Hide this column", showCol: "Show {name}", hideCol: "Hide {name}",
     emptyCol: "No agents here", emptyColSearch: "No match",
     allHidden: "All columns are hidden", allHiddenHint: "Show a column to see its agents.", showAll: "Show all columns",
@@ -324,7 +334,7 @@ const STR = {
     scopeSpaceTip: "Mostrando só o espaço atual. Clique para mostrar todos os espaços.",
     board: "Quadro", terminals: "Terminais", boardTip: "Mostrar o quadro", terminalsTip: "Mostrar os terminais do espaço atual",
     detailOn: "Ocultar o painel do terminal. O quadro ocupa a área toda e um card abre o agente em um diálogo.",
-    detailOff: "Mostrar o painel do terminal", closeAgent: "Fechar o terminal. O agente continua em execução.", agentLabel: "Agente", shellLabel: "Shell",
+    detailOff: "Mostrar o painel do terminal", closeAgent: "Fechar o terminal. O agente continua em execução.", closeAgentEsc: "Fechar o terminal (Esc). O agente continua em execução.", agentLabel: "Agente", shellLabel: "Shell",
     newAgent: "Novo agente", hide: "Ocultar esta coluna", showCol: "Mostrar {name}", hideCol: "Ocultar {name}",
     emptyCol: "Nenhum agente aqui", emptyColSearch: "Nada encontrado",
     allHidden: "Todas as colunas estão ocultas", allHiddenHint: "Mostre uma coluna para ver os agentes dela.", showAll: "Mostrar todas as colunas",
@@ -467,6 +477,7 @@ export default class Kanban extends View {
     if (["panel-title", "agent-title", "git-tabs", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.part)) {
       this.overlay = this.props.overlay ?? props()?.overlay;
       if (this.part === "panel-title") this.takeKeys(cx);
+      if (this.part === "agent-title" && !escToTerminal()) cx.bind_keys(ESCAPES);
       return;
     }
     // Which Claude Code agents wait for subagents. Both parts run one: they count the cards too.
@@ -522,7 +533,8 @@ export default class Kanban extends View {
           this.openPinMenu({ id }, barButtons().pinned.includes(id));
           continue;
         }
-          if (cmd === "panel-open") this.stepPanelOpen();
+          if (cmd === "escape" || cmd === "escape-find") this.onEscape(cmd === "escape-find");
+          else if (cmd === "panel-open") this.stepPanelOpen();
           else if (cmd === "apps") this.openApps();
           else if (cmd === "gear") this.openGear();
           else if (cmd === "buttons") this.openButtons();
@@ -818,18 +830,34 @@ export default class Kanban extends View {
     if (this.detailHidden()) this.openAgentDialog(a);
   }
 
-  /** The real terminal of an agent in a dialog, as in agent-wall. The dialog gives the keyboard to its terminal, so
-   *  Esc goes to the agent: the X or a click beside the dialog closes it. */
+  /** The real terminal of an agent in a dialog, as in agent-wall. The dialog gives the keyboard to its terminal.
+   *  The X, a click beside the dialog or Esc (see onEscape) closes it. */
   openAgentDialog(a) {
     const name = a.program?.name || a.app || "Agent";
     const title = { part: "agent-title", terminal: a.address, head: this.cardTitle(a, name).text || name, space: a.space_name || "", lang: this.lang };
-    openOverlay({
+    const id = openOverlay({
       kind: "dialog", width: 0.72, height: 0.82,
       layout: { type: "column", background: "background", children: [
         { id: "agent-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "kanban", props: title } },
         { id: "agent-dialog-terminal", type: "block", content: { terminal: a.address } },
       ] },
     });
+    setShared(KEY_AGENT_DIALOG, { id, terminal: a.address });
+  }
+
+  /** Esc in a terminal of this layout: closes the terminal dialog, or sends the key on to the terminal that has the
+   *  keyboard. `find`: the find bar of a terminal has the keyboard. Then `focused().terminal` can be a terminal
+   *  behind the dialog, so the key goes to no terminal. No command closes that bar: its X does. */
+  onEscape(find) {
+    const f = focused(), dialog = shared(KEY_AGENT_DIALOG);
+    // A dialog opens only while the terminal panel is hidden. `pane` is set when a pane of the Terminals view has the keyboard.
+    const over = dialog && this.detailHidden()
+      && (find ? this.view() === "board-view" : !f?.pane && f?.terminal === dialog.terminal);
+    if (over && !escToTerminal()) {
+      setShared(KEY_AGENT_DIALOG, null); // an old entry takes 1 Esc at most
+      return closeOverlay(dialog.id);
+    }
+    if (!find && f?.terminal) run("terminal.send_key", { keys: "escape", terminal: f.terminal });
   }
 
   agentTitle(t) {
@@ -841,7 +869,7 @@ export default class Kanban extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(String(p.space ?? "")))
       .child(iconButton(t, "kb-agent-side", "panel", () => { close(); run("layout.show", { id: "detail" }); },
         { tooltip: this.s("detailOff"), size: 26, glyph: 14 }))
-      .child(iconButton(t, "kb-agent-close", "close", close, { tooltip: this.s("closeAgent"), size: 26, glyph: 13 }));
+      .child(iconButton(t, "kb-agent-close", "close", close, { tooltip: this.s(escToTerminal() ? "closeAgent" : "closeAgentEsc"), size: 26, glyph: 13 }));
   }
 
   /** Reads dock/panels.json. A missing file is an empty list. A broken file keeps the last good list. */

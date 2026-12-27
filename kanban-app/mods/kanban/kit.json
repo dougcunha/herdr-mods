@@ -48,6 +48,14 @@
       ]
     },
     {
+      "id": "escToTerminal",
+      "type": "bool",
+      "key": "agent-wall.escToTerminal",
+      "default": false,
+      "label": "Send Esc to the terminal",
+      "hint": "For the dialog that a card opens while the terminal panel is hidden. Off: Esc closes the dialog, and the agent keeps running. On: Esc goes to the agent, which can stop its work. The same switch as in Agent Wall."
+    },
+    {
       "id": "waiting",
       "type": "bool",
       "key": "kanban.waiting",
