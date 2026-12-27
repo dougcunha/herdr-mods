@@ -2,10 +2,11 @@
 // names of the buttons. This layout has no side panel and no tabs, so each panel and view opens in a dialog.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared, setShared, run, openOverlay, closeOverlay, readTextFile, watchFolder, appHome, props } from "herdr";
+import { shared, setShared, run, openOverlay, closeOverlay, readTextFile, watchFolder, appHome, props, focused, panes, spaces } from "herdr";
 import * as fs from "fs/promises";
 import { MOD, icon, tint, stop, iconButton } from "./ui.js";
 import { dockItems, findPanel, pinnedIds, readEntries } from "./dock.js";
+import { targetOf } from "./target.js";
 
 const KEY_BUTTONS = "kanban.barButtons"; // { pinned: [button id] }, shared with the Dock and Kanban bars
 const KEY_DENSITY = "kanban.density"; // "auto" | "compact" | "normal", shared with the same bars
@@ -136,11 +137,13 @@ export function closedPanel(view) {
 
 export function panelTitle(t, view) {
   const { panel, tab } = view.props, close = () => closeOverlay(view.overlay);
+  const to = targetOf({ focused: focused(), panes: panes(), spaces: spaces() });
   return h_flex().id("aw-panel-title").size_full().pl(14).pr(6).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .track_focus(view.handle)
     .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } })
     .child(glyph(panel.icon, 14, t.accent))
     .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(panel.label))
+    .when(Boolean(to), (e) => e.child(div().flex_none().max_w(260).truncate().text_size(12).text_color(t.muted).child(to?.space ?? "")))
     .child(h_flex().flex_1().min_w(0).gap(2).pl(6).items_center().children(panel.tabs.length < 2 ? [] : panel.tabs.map((x) => div().id(`aw-tab-${x.id}`)
       .h(24).px(9).flex().items_center().rounded(6).text_size(12).cursor_pointer()
       .when(x.id === tab, (e) => e.bg(t.raised).text_color(t.foreground)).when(x.id !== tab, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover)))

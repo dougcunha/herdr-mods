@@ -5,6 +5,7 @@ export function cardActions(a, { hidden, expanded, rename, duplicate }) {
   if (hidden) return [{ id: "restore", icon: "eye", label: "Show this agent again", active: true }];
   const actions = [];
   if (!a.demo) {
+    if (!a.offline) actions.push({ id: "select", icon: "target", label: "Select for the bar buttons" });
     if (a.status === "idle" && canReply(a)) actions.push({ id: "reply", icon: "reply", label: "Reply" });
     if (a.wait) actions.push({ id: "notwait", icon: "check", label: "Not waiting" });
     if (a.tab && rename) actions.push({ id: "rename", icon: "pencil", label: "Rename the tab" });

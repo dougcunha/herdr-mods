@@ -23,6 +23,7 @@ import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
 import { cardActions } from "./actions.js";
+import { selectCommand, targetOf } from "./target.js";
 import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 import { watchEntries, dockButtons, dockButton, softDock, iconsOnly, namesLabel, stepNames, togglePanel, openApps, openButtonEditor,
   initPanel, closedPanel, panelTitle, appsMenu, unpinMenu } from "./dock-ui.js";
@@ -103,11 +104,19 @@ function waitText(wait) {
   return `Waits for ${parts.filter(Boolean).join(" · ")}`;
 }
 
+/** Gives an agent the focus of Herdr, so the buttons of the other mods (Git, CI, Specs) work in its space. */
+function select(a, parent = null) {
+  if (a.demo || a.offline) return;
+  const command = selectCommand(a, parent, { panes: panes(), spaces: spaces() });
+  if (command) run(command.name, command.args);
+}
+
 /** The real terminal in a dialog over the wall. A dialog gives the keyboard to its terminal when it opens; a "window"
  *  does not, and `pane.focus` picks the pane in the tab. The X, a click beside it or Esc (see onEscape) closes it. */
 let opened = null; // { id, terminal }: the last terminal dialog
-function openTerminal(a) {
+function openTerminal(a, parent = null) {
   if (a.demo || a.offline) return;
+  select(a, parent); // before the dialog, which then takes the keyboard
   const title = { mod: MOD, props: { part: "title", terminal: a.address, ...names(a) } };
   const id = openOverlay({
     kind: "dialog", width: 0.72, height: 0.82,
@@ -540,6 +549,7 @@ export default class AgentWall extends View {
   act(a, id, cx) {
     switch (id) {
       case "restore": return restore(a.address);
+      case "select": return select(a);
       case "reply": return this.openReply(a, cx);
       case "notwait": return setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn });
       case "rename": return openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } });
@@ -557,9 +567,9 @@ export default class AgentWall extends View {
   /** The box of a card. It has no click of its own: only the header and the Tail open the terminal, so a click on the
    *  Reply field, an answer or a sub-agent never reaches openTerminal. */
   frame(t, a, width, hidden = false) {
-    const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
+    const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline, mine = this.selected === a.address;
     return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
-      .border_1().border_color(hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
+      .border(mine ? 2 : 1).border_color(mine ? t.accent : hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         const actions = this.cardActions(a, hidden);
@@ -578,8 +588,10 @@ export default class AgentWall extends View {
   header(t, a, isHidden) {
     const { head, space } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
     const sub = [a.sub && "Sub-agent", space !== head && space, a.branch].filter(Boolean).join(" · ");
-    return h_flex().id(`aw-head-${a.address}`).w_full().px(11).py(9).gap(9).items_center().cursor_pointer()
-      .hover((s) => s.bg(t.raised)).on_click(() => openTerminal(a))
+    const mine = this.selected === a.address;
+    return h_flex().id(`aw-head-${a.address}`).w_full().px(mine ? 10 : 11).py(9).gap(9).items_center().cursor_pointer()
+      .when(mine, (e) => e.bg(tint(t.accent, "33")))
+      .hover((s) => s.bg(mine ? tint(t.accent, "44") : t.raised)).on_click(() => openTerminal(a))
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().w_full().truncate().text_size(13 * this.scale).font_bold().text_color(t.foreground).child(head))
@@ -719,7 +731,7 @@ export default class AgentWall extends View {
   subRow(t, a, s) {
     return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().min_h(26 * this.scale).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
       .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
-      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }); })
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }, a); })
       .child(this.mark(t, s.status))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5 * this.scale).text_color(t.muted).child(s.name))
       .child(div().text_size(10.5 * this.scale).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
@@ -750,6 +762,7 @@ export default class AgentWall extends View {
   wall(t, cx) {
     const d = this.data(), idle = showIdle() ? d.idle : [], hidden = showHidden() ? d.hidden : [];
     if (!shared(KEY_DEMO)) setAgentOrder([...d.main, ...d.idle].filter((c) => !c.a.offline).map((c) => c.a.address));
+    this.selected = shared(KEY_DEMO) ? null : targetOf({ focused: focused(), panes: panes(), spaces: spaces() })?.terminal;
     this.scale = Math.max(80, Math.min(160, Number(shared("agent-wall.fontScale")) || 100)) / 100;
     const min = Math.max(280, Math.min(960, Number(shared("agent-wall.width")) || 360));
     const { card: width } = gridOf(Math.max(0, this.width - PAD * 2 - SCROLLBAR), { min, gap: GAP });
@@ -816,6 +829,18 @@ export default class AgentWall extends View {
       .child(button("aw-close", svg(icon(win ? "win-close" : "close")).size(win ? 16 : 13), () => run("window.close")))];
   }
 
+  /** The selected space, beside the buttons that work in it. */
+  targetChip(t, names) {
+    const to = targetOf({ focused: focused(), panes: panes(), spaces: spaces() });
+    if (!to) return [];
+    const where = [to.space, to.branch].filter(Boolean).join(" · ");
+    return [h_flex().id("aw-target").h(30).max_w(names ? 260 : 150).px(9).gap(6).flex_none().items_center().rounded(9).text_size(12)
+      .bg(tint(t.accent, "1c")).border_1().border_color(tint(t.accent, "66")).text_color(t.foreground)
+      .tooltip(`The buttons of the bar work in ${where}${to.machine ? ` on ${to.machine}` : ""}. Click a card to select its space.`)
+      .child(svg(icon("target")).size(13).flex_none().text_color(t.accent))
+      .child(div().min_w(0).truncate().child(names ? where : to.space))];
+  }
+
   /** The settings button: a menu with the settings of Herdr, the names of the bar buttons, the editor of the bar
    *  buttons (a menu of kanban) and PowerMods. */
   openSettings(cx) {
@@ -856,7 +881,7 @@ export default class AgentWall extends View {
         .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))
         .child(svg(icon("bot")).size(14).text_color(t.solid_foreground)).child("New agent"))
       // The same order and gaps as in the Dock and Kanban bars, so the buttons stay in place when the layout changes.
-      .child(h_flex().flex_none().gap(6).items_center().children(dockButtons(t, this, names))
+      .child(h_flex().flex_none().gap(6).items_center().children(this.targetChip(t, names)).children(dockButtons(t, this, names))
         .child(iconButton(t, "aw-settings", "settings", (cx) => this.openSettings(cx), { tooltip: "Settings" }))
         .child(this.layoutSwitch(t, names)).children(this.windowButtons(t)));
   }
