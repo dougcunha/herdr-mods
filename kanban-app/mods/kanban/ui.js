@@ -1,7 +1,7 @@
 // Visual pieces of the Kanban mod: icon buttons, chips, a segmented control and the search box.
 import { div, svg, image } from "gpui-kit";
 import { h_flex, Input } from "gpui-base";
-import { settings } from "herdr";
+import { run, settings } from "herdr";
 
 export const MOD = "kanban"; // folder name under ~/.config/herdr-app/mods
 export const icon = (name) => `mods/${MOD}/${name}.svg`;
@@ -23,6 +23,15 @@ export function iconButton(t, id, name, onClick, { active = false, color, toolti
     .on_mouse_down("left", stop)
     .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
     .child(svg(icon(name)).size(glyph).text_color(fg));
+}
+
+/** The button in the title row of a terminal dialog that sends Esc to the terminal, while the key itself closes the dialog. The same as in agent-wall. */
+export function escButton(t, id, terminal, label, tooltip) {
+  return div().id(id).h(24).px(9).flex_none().flex().items_center().rounded(7).border_1().border_color(t.border).cursor_pointer()
+    .text_size(11).font_medium().text_color(t.muted).tooltip(tooltip).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.send_key", { keys: "escape", terminal }); })
+    .child(label);
 }
 
 /** A column toggle in the top bar: a colored dot, the name and the card count.

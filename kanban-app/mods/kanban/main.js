@@ -20,7 +20,7 @@ import * as fs from "fs/promises";
 import * as api from "herdr";
 import { atEvent, buildPlacementMenu, canMove, dispatchPowerDockAction, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu, shownPanel } from "./bar-bridge.js";
 import { createPrimaryController } from "./primary-controller.js";
-import { icon, tint, mono, iconButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
+import { icon, tint, mono, iconButton, escButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
 import {
   reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
   formatRemaining, formatOverdue, fallbackTickReminders,
@@ -278,7 +278,7 @@ const STR = {
     scopeSpaceTip: "Showing only the current space. Click to show every space.",
     board: "Board", terminals: "Terminals", boardTip: "Show the board", terminalsTip: "Show the terminals of the current space",
     detailOn: "Hide the terminal panel. The board takes the whole area and a card opens its agent in a dialog.",
-    detailOff: "Show the terminal panel", closeAgent: "Close the terminal. The agent keeps running.", closeAgentEsc: "Close the terminal (Esc). The agent keeps running.", agentLabel: "Agent", shellLabel: "Shell",
+    detailOff: "Show the terminal panel", closeAgent: "Close the terminal. The agent keeps running.", closeAgentEsc: "Close the terminal (Esc). The agent keeps running.", sendEsc: "Send Esc", sendEscTip: "Send Esc to the agent: stops its work or closes its menu", agentLabel: "Agent", shellLabel: "Shell",
     newAgent: "New agent", hide: "Hide this column", showCol: "Show {name}", hideCol: "Hide {name}",
     emptyCol: "No agents here", emptyColSearch: "No match",
     allHidden: "All columns are hidden", allHiddenHint: "Show a column to see its agents.", showAll: "Show all columns",
@@ -334,7 +334,7 @@ const STR = {
     scopeSpaceTip: "Mostrando só o espaço atual. Clique para mostrar todos os espaços.",
     board: "Quadro", terminals: "Terminais", boardTip: "Mostrar o quadro", terminalsTip: "Mostrar os terminais do espaço atual",
     detailOn: "Ocultar o painel do terminal. O quadro ocupa a área toda e um card abre o agente em um diálogo.",
-    detailOff: "Mostrar o painel do terminal", closeAgent: "Fechar o terminal. O agente continua em execução.", closeAgentEsc: "Fechar o terminal (Esc). O agente continua em execução.", agentLabel: "Agente", shellLabel: "Shell",
+    detailOff: "Mostrar o painel do terminal", closeAgent: "Fechar o terminal. O agente continua em execução.", closeAgentEsc: "Fechar o terminal (Esc). O agente continua em execução.", sendEsc: "Enviar Esc", sendEscTip: "Enviar Esc ao agente: interrompe o trabalho ou fecha o menu dele", agentLabel: "Agente", shellLabel: "Shell",
     newAgent: "Novo agente", hide: "Ocultar esta coluna", showCol: "Mostrar {name}", hideCol: "Ocultar {name}",
     emptyCol: "Nenhum agente aqui", emptyColSearch: "Nada encontrado",
     allHidden: "Todas as colunas estão ocultas", allHiddenHint: "Mostre uma coluna para ver os agentes dela.", showAll: "Mostrar todas as colunas",
@@ -867,6 +867,7 @@ export default class Kanban extends View {
       .when(Boolean(a), (e) => e.child(this.glyph(a, t, true).size(20).rounded(6)))
       .child(div().flex_none().max_w("60%").truncate().text_size(13).font_medium().text_color(t.foreground).child(String(p.head ?? "")))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(String(p.space ?? "")))
+      .when(!escToTerminal(), (e) => e.child(escButton(t, "kb-agent-esc", p.terminal, this.s("sendEsc"), this.s("sendEscTip"))))
       .child(iconButton(t, "kb-agent-side", "panel", () => { close(); run("layout.show", { id: "detail" }); },
         { tooltip: this.s("detailOff"), size: 26, glyph: 14 }))
       .child(iconButton(t, "kb-agent-close", "close", close, { tooltip: this.s(escToTerminal() ? "closeAgent" : "closeAgentEsc"), size: 26, glyph: 13 }));

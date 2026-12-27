@@ -10,7 +10,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, layouts, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
   openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, focused } from "herdr";
-import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
+import { MOD, icon, tint, mono, stop, remoteColor, iconButton, escButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
 import { finishColors, lineColors, wordsOf, previewOf, requestColors } from "./colors.js";
@@ -868,6 +868,7 @@ export default class AgentWall extends View {
       .when(Boolean(status), (e) => e.child(this.mark(t, status)))
       .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(this.props.head ?? "Terminal"))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.props.space ?? ""))
+      .when(!escToTerminal(), (e) => e.child(escButton(t, "aw-title-esc", this.props.terminal, "Send Esc", "Send Esc to the agent: stops its work or closes its menu")))
       .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: `Close the terminal${escToTerminal() ? "" : " (Esc)"}. The agent keeps running.`, size: 26, glyph: 13 }));
   }
 

@@ -54,7 +54,7 @@
       "key": "agent-wall.escToTerminal",
       "default": false,
       "label": "Send Esc to the terminal",
-      "hint": "Off: Esc closes the terminal that you opened from a card, and the agent keeps running. On: Esc goes to the agent, which can stop its work. The same switch as in Kanban."
+      "hint": "Off: Esc closes the terminal that you opened from a card, and the agent keeps running; the Send Esc button of the dialog sends the key. On: Esc goes to the agent, which can stop its work. The same switch as in Kanban."
     },
     {
       "id": "waiting",

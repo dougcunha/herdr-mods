@@ -53,7 +53,7 @@
       "key": "agent-wall.escToTerminal",
       "default": false,
       "label": "Send Esc to the terminal",
-      "hint": "For the dialog that a card opens while the terminal panel is hidden. Off: Esc closes the dialog, and the agent keeps running. On: Esc goes to the agent, which can stop its work. The same switch as in Agent Wall."
+      "hint": "For the dialog that a card opens while the terminal panel is hidden. Off: Esc closes the dialog, and the agent keeps running; the Send Esc button of the dialog sends the key. On: Esc goes to the agent, which can stop its work. The same switch as in Agent Wall."
     },
     {
       "id": "waiting",
