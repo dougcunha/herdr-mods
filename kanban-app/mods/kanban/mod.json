@@ -3,6 +3,7 @@
   "title": "Kanban",
   "palette": [
     { "title": "Kanban: Settings", "command": "kanban.gear", "group": "PowerMods", "words": "board columns preferences" },
+    { "title": "Kanban: Hide or Show the Terminal Panel", "command": "kanban.terminal-panel", "group": "PowerMods", "words": "board agent dialog full area" },
     { "title": "Kanban: Bar Buttons", "command": "kanban.buttons", "group": "PowerMods", "words": "dock panels toolbar" }
   ]
 }

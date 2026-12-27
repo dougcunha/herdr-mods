@@ -3,6 +3,7 @@
 //   "bar"   the top bar: search, column toggles, view switch, window buttons.
 //   "board" the columns with the cards.
 //   "panel-title" the title row of a panel dialog (the bar opens it, see openDialog).
+//   "agent-title" the title row of the terminal dialog of an agent (a card opens it, see openAgentDialog).
 //   "panel-head" the title row of the side panel: the name of the shown panel and a button that opens it in a
 //                dialog (the bar adds this block to its layout, see ensureHead).
 //   "group-menu" the menu of a group button of the panel group, a popup (the bar opens it, see openGroup).
@@ -264,7 +265,8 @@ const STR = {
     scopeAllTip: "Showing every space. Click to show only the current space.",
     scopeSpaceTip: "Showing only the current space. Click to show every space.",
     board: "Board", terminals: "Terminals", boardTip: "Show the board", terminalsTip: "Show the terminals of the current space",
-    detailOn: "Hide the terminal panel", detailOff: "Show the terminal panel", agentLabel: "Agent", shellLabel: "Shell",
+    detailOn: "Hide the terminal panel. The board takes the whole area and a card opens its agent in a dialog.",
+    detailOff: "Show the terminal panel", closeAgent: "Close the terminal. The agent keeps running.", agentLabel: "Agent", shellLabel: "Shell",
     newAgent: "New agent", hide: "Hide this column", showCol: "Show {name}", hideCol: "Hide {name}",
     emptyCol: "No agents here", emptyColSearch: "No match",
     allHidden: "All columns are hidden", allHiddenHint: "Show a column to see its agents.", showAll: "Show all columns",
@@ -319,7 +321,8 @@ const STR = {
     scopeAllTip: "Mostrando todos os espaços. Clique para mostrar só o espaço atual.",
     scopeSpaceTip: "Mostrando só o espaço atual. Clique para mostrar todos os espaços.",
     board: "Quadro", terminals: "Terminais", boardTip: "Mostrar o quadro", terminalsTip: "Mostrar os terminais do espaço atual",
-    detailOn: "Ocultar o painel do terminal", detailOff: "Mostrar o painel do terminal", agentLabel: "Agente", shellLabel: "Shell",
+    detailOn: "Ocultar o painel do terminal. O quadro ocupa a área toda e um card abre o agente em um diálogo.",
+    detailOff: "Mostrar o painel do terminal", closeAgent: "Fechar o terminal. O agente continua em execução.", agentLabel: "Agente", shellLabel: "Shell",
     newAgent: "Novo agente", hide: "Ocultar esta coluna", showCol: "Mostrar {name}", hideCol: "Ocultar {name}",
     emptyCol: "Nenhum agente aqui", emptyColSearch: "Nada encontrado",
     allHidden: "Todas as colunas estão ocultas", allHiddenHint: "Mostre uma coluna para ver os agentes dela.", showAll: "Mostrar todas as colunas",
@@ -432,7 +435,7 @@ export default class Kanban extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["bar", "panel-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.props.part) ? this.props.part : "board";
+    this.part = ["bar", "panel-title", "agent-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.props.part) ? this.props.part : "board";
     if (this.part === "pin-menu") {
       this.cursor = 0;
       this.handle = cx.focus_handle();
@@ -457,7 +460,7 @@ export default class Kanban extends View {
       });
       return;
     }
-    if (["panel-title", "git-tabs", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.part)) {
+    if (["panel-title", "agent-title", "git-tabs", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.part)) {
       this.overlay = this.props.overlay ?? props()?.overlay;
       if (this.part === "panel-title") this.takeKeys(cx);
       return;
@@ -504,7 +507,8 @@ export default class Kanban extends View {
       // closes the panel <id> (files, changes, or an id of dock/panels.json), as its button does.
       // "kanban.group-<id>" opens the menu of a group button (kanban.group-git). "kanban.gear" does what the
       // gear button does. "kanban.buttons" opens the editor of the bar buttons. "kanban.dialog-<id>" moves the
-      // panel <id> from the side panel to a dialog, as the button of its title row does.
+      // panel <id> from the side panel to a dialog, as the button of its title row does. "kanban.terminal-panel"
+      // hides or shows the terminal panel. "kanban.card-<terminal>" does what a click on that card does.
       cx.spawn(async (cx) => {
         for (;;) {
           const cmd = String(await nextCommand());
@@ -519,6 +523,11 @@ export default class Kanban extends View {
           else if (cmd === "gear") this.openGear();
           else if (cmd === "buttons") this.openButtons();
           else if (cmd === "toggle-hidden") this.toggleHiddenCol();
+          else if (cmd === "terminal-panel") run("layout.toggle", { id: "detail" });
+          else if (cmd.startsWith("card-")) {
+            const a = agents().find((x) => x.address === cmd.slice(5));
+            if (a) this.select(a);
+          }
           else if (cmd.startsWith("group-")) this.openGroup(cmd.slice(6));
           else if (cmd.startsWith("panel-")) this.togglePanel(cmd.slice(6));
           else if (cmd.startsWith("dialog-")) this.panelToDialog(cmd.slice(7));
@@ -791,9 +800,37 @@ export default class Kanban extends View {
 
   // ---- actions -------------------------------------------------------------
 
+  /** A click on a card: the terminal panel shows the agent. With the panel hidden, the board keeps the whole
+   *  area and the terminal opens in a dialog. */
   select(a) {
     run("agent.focus", { terminal: a.address });
-    if (this.detailHidden()) run("layout.show", { id: "detail" });
+    if (this.detailHidden()) this.openAgentDialog(a);
+  }
+
+  /** The real terminal of an agent in a dialog, as in agent-wall. The dialog gives the keyboard to its terminal, so
+   *  Esc goes to the agent: the X or a click beside the dialog closes it. */
+  openAgentDialog(a) {
+    const name = a.program?.name || a.app || "Agent";
+    const title = { part: "agent-title", terminal: a.address, head: this.cardTitle(a, name).text || name, space: a.space_name || "", lang: this.lang };
+    openOverlay({
+      kind: "dialog", width: 0.72, height: 0.82,
+      layout: { type: "column", background: "background", children: [
+        { id: "agent-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "kanban", props: title } },
+        { id: "agent-dialog-terminal", type: "block", content: { terminal: a.address } },
+      ] },
+    });
+  }
+
+  agentTitle(t) {
+    const p = this.props, a = agents().find((x) => x.address === p.terminal);
+    const close = () => closeOverlay(this.overlay);
+    return h_flex().id("kb-agent-title").size_full().pl(12).pr(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .when(Boolean(a), (e) => e.child(this.glyph(a, t, true).size(20).rounded(6)))
+      .child(div().flex_none().max_w("60%").truncate().text_size(13).font_medium().text_color(t.foreground).child(String(p.head ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(String(p.space ?? "")))
+      .child(iconButton(t, "kb-agent-side", "panel", () => { close(); run("layout.show", { id: "detail" }); },
+        { tooltip: this.s("detailOff"), size: 26, glyph: 14 }))
+      .child(iconButton(t, "kb-agent-close", "close", close, { tooltip: this.s("closeAgent"), size: 26, glyph: 13 }));
   }
 
   /** Reads dock/panels.json. A missing file is an empty list. A broken file keeps the last good list. */
@@ -2393,6 +2430,7 @@ export default class Kanban extends View {
   render(cx) {
     const t = theme();
     if (this.part === "panel-title") return this.panelTitle(t);
+    if (this.part === "agent-title") return this.agentTitle(t);
     if (this.part === "git-tabs") return this.gitTabs(t);
     if (this.part === "panel-head") return this.panelHead(t);
     if (this.part === "group-menu") return this.groupMenu(t);
