@@ -1,9 +1,11 @@
 // Agent Wall for the Herdr app: every agent is a card with the last lines of its terminal, in one grid by urgency.
-// One mod, six parts chosen by props.part:
-//   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, layout switch, window buttons
+// One mod, its parts chosen by props.part:
+//   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, the buttons of the other mods,
+//            layout switch, window buttons
 //   "wall"   the grid of cards; it reads the screens
 //   "title"  the title row of the terminal dialog (the wall opens it, see openTerminal)
 //   "gear"   the menu of the settings button, a popup (the bar opens it, see openSettings)
+//   "panel", "apps", "unpin": the title row of a panel dialog and the menus of the panel buttons (see dock-ui.js)
 //   commands and configure: the card context menu and its settings dialog
 // The parts share their state through shared().
 import { View, div, svg, image } from "gpui-kit";
@@ -22,6 +24,8 @@ import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
 import { cardActions } from "./actions.js";
 import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
+import { watchEntries, dockButtons, dockButton, softDock, iconsOnly, namesLabel, stepNames, togglePanel, openApps, openButtonEditor,
+  initPanel, closedPanel, panelTitle, appsMenu, unpinMenu } from "./dock-ui.js";
 import { demoAgents } from "./demo.js";
 
 const KEY_OFF = "herdr-mods.disabled";
@@ -136,9 +140,10 @@ export default class AgentWall extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["bar", "title", "gear", "commands", "configure"].includes(this.props.part) ? this.props.part : "wall";
+    this.part = ["bar", "title", "gear", "panel", "apps", "unpin", "commands", "configure"].includes(this.props.part) ? this.props.part : "wall";
     if (this.part === "configure") return initCommands(this);
-    if (this.part === "commands") return;
+    if (this.part === "panel") return initPanel(this, cx);
+    if (["commands", "apps", "unpin"].includes(this.part)) return;
     if (this.part === "title" && !escToTerminal()) cx.bind_keys([ESCAPE]);
     if (this.part === "title" || this.part === "gear") return;
     this.seen = new Map();
@@ -157,17 +162,24 @@ export default class AgentWall extends View {
   initBar(cx) {
     this.query = InputState.new({ placeholder: "Search agents", value: String(shared(KEY_QUERY) ?? "") });
     this.query.on("change", () => setShared(KEY_QUERY, this.query.value()));
-    this.switches = []; // the layout.switch entries of dock/panels.json
+    watchEntries(this, cx);
+    if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
-        try {
-          const list = JSON.parse((await readTextFile(`${appHome()}/dock/panels.json`)) ?? "{}")?.panels;
-          this.switches = (Array.isArray(list) ? list : []).filter((e) => e?.opens === "command" && e.run === "layout.switch" && e.args?.name);
-        } catch {} // a broken file keeps the last good list
+        const c = String(await nextCommand());
+        if (c.startsWith("panel-")) togglePanel(this, c.slice(6));
+        else if (c === "apps") openApps(this);
+        else if (c === "names") stepNames();
+        else if (c === "buttons") openButtonEditor(this);
+        else if (c === "gear") this.openSettings(cx);
         cx.notify();
-        try { await watchFolder(`${appHome()}/dock`); } catch { return; }
       }
     });
+  }
+
+  /** Herdr calls this when the block goes. */
+  async close() {
+    if (this.part === "panel") closedPanel(this);
   }
 
   initWall(cx) {
@@ -775,24 +787,22 @@ export default class AgentWall extends View {
   // ---- the bar -------------------------------------------------------------------
 
   /** One button for each layout: the one to go back to, the layout.switch entries of dock/panels.json, and this one. */
-  layoutSwitch(t) {
+  layoutSwitch(t, names) {
     const all = layouts(), here = shared("layout"), items = [];
     const add = (name, label, symbol) => { if (all.includes(name) && !items.some((i) => i.name === name)) items.push({ name, label, symbol }); };
-    const own = new Set(this.switches.map((e) => e.args.name)); // these have their own button
+    const switches = this.entries.filter((e) => e.opens === "command" && e.run === "layout.switch" && e.args?.name);
+    const own = new Set(switches.map((e) => e.args.name)); // these have their own button
     const back = [shared("layout.previous"), "main-dock", "main", ...all].find((n) => typeof n === "string" && n !== here && !own.has(n) && all.includes(n));
     if (back) add(back, layoutLabel(back), icon("layout-main"));
-    for (const e of this.switches) add(e.args.name, e.label ?? layoutLabel(e.args.name), e.icon ?? icon("layout-main"));
+    for (const e of switches) if (!modOff(e.args.name)) add(e.args.name, e.label, e.icon);
     add(here, layoutLabel(here), icon("wall"));
-    return h_flex().h(30).flex_none().px(3).gap(2).items_center().rounded(9).bg(t.surface).border_1().border_color(tint(t.foreground, "14"))
-      .children(items.map((it) => div().id(`aw-layout-${it.name}`).h(24).px(7).flex().items_center().rounded(7).cursor_pointer()
-        .tooltip(it.name === here ? `${it.label} (shown now)` : `Go to ${it.label}`)
-        .when(it.name === here, (e) => e.bg(tint(t.accent, "26"))).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click(() => {
-          if (it.name === here) return;
-          setShared("layout.previous", here);
-          run("layout.switch", { name: it.name });
-        })
-        .child(String(it.symbol).endsWith(".svg") ? svg(it.symbol).size(14).text_color(it.name === here ? t.accent : t.muted) : image(it.symbol).size(14))));
+    return softDock(t, items.map((it) => dockButton(t, `aw-layout-${it.name}`,
+      { label: it.label, symbol: it.symbol, on: it.name === here, names, tooltip: it.name === here ? `${it.label} (shown now)` : `Go to ${it.label}` },
+      () => {
+        if (it.name === here) return;
+        setShared("layout.previous", here);
+        run("layout.switch", { name: it.name });
+      })));
   }
 
   windowButtons(t) {
@@ -806,22 +816,25 @@ export default class AgentWall extends View {
       .child(button("aw-close", svg(icon(win ? "win-close" : "close")).size(win ? 16 : 13), () => run("window.close")))];
   }
 
-  /** The settings button: a menu with the settings of Herdr and of PowerMods, as in kanban. Without PowerMods, the
-   *  settings of Herdr open at once. */
+  /** The settings button: a menu with the settings of Herdr, the names of the bar buttons, the editor of the bar
+   *  buttons (a menu of kanban) and PowerMods. */
   openSettings(cx) {
     cx.spawn(async () => {
-      let hub = false;
-      try { hub = Boolean(await readTextFile(`${appHome()}/mods/mods-hub/mod.json`)); } catch {}
-      if (hub) openOverlay({ mod: MOD, kind: "popup", width: 210, height: MENU_PAD * 2 + MENU_ROW * 2, props: { part: "gear" } });
-      else run("app.settings", { section: "look" });
+      const has = async (name) => { try { return !modOff(name) && Boolean(await readTextFile(`${appHome()}/mods/${name}/mod.json`)); } catch { return false; } };
+      const hub = await has("mods-hub"), editor = await has("kanban");
+      openOverlay({ mod: MOD, kind: "popup", width: 230, height: MENU_PAD * 2 + MENU_ROW * (2 + Number(hub) + Number(editor)), props: { part: "gear", hub, editor } });
     });
   }
 
   bar(t) {
-    const off = kitOff(), lights = window()?.platform === "macos" ? 76 : 14;
-    const root = h_flex().id("aw-bar").size_full().min_w(0).pl(lights).pr(10).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border);
+    const off = kitOff(), names = !iconsOnly(this.barW), lights = window()?.platform === "macos" ? 76 : 14;
+    const root = h_flex().id("aw-bar").size_full().min_w(0).pl(lights).pr(10).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .on_size_change((size, cx) => {
+        const w = Math.round(size.width); // not divided by the zoom: the Dock and Kanban bars compare the same number
+        if (w !== this.barW) { this.barW = w; cx.notify(); }
+      });
     // Off: the bar keeps the way out of this layout.
-    if (off) return root.child(div().flex_1().text_size(12).text_color(t.muted).child("Agent Wall is off. Turn it on in PowerMods.")).child(this.layoutSwitch(t)).children(this.windowButtons(t));
+    if (off) return root.child(div().flex_1().text_size(12).text_color(t.muted).child("Agent Wall is off. Turn it on in PowerMods.")).child(this.layoutSwitch(t, names)).children(this.windowButtons(t));
     const d = this.data(), lines = lineCount(), asked = shared(KEY_DEMO) ? d.asked : Number(shared(KEY_ASKED)) || 0;
     return root
       .child(div().size(28).rounded(9).flex_none().flex().items_center().justify_center().bg(tint(d.need ? t.blocked : t.accent, "26"))
@@ -842,23 +855,29 @@ export default class AgentWall extends View {
         .bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.88)).on_mouse_down("left", stop)
         .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))
         .child(svg(icon("bot")).size(14).text_color(t.solid_foreground)).child("New agent"))
-      .child(iconButton(t, "aw-settings", "settings", (cx) => this.openSettings(cx), { tooltip: "Open the settings" }))
-      .child(this.layoutSwitch(t)).children(this.windowButtons(t));
+      // The same order and gaps as in the Dock and Kanban bars, so the buttons stay in place when the layout changes.
+      .child(h_flex().flex_none().gap(6).items_center().children(dockButtons(t, this, names))
+        .child(iconButton(t, "aw-settings", "settings", (cx) => this.openSettings(cx), { tooltip: "Settings" }))
+        .child(this.layoutSwitch(t, names)).children(this.windowButtons(t)));
   }
 
   // ---- the settings menu -------------------------------------------------------------
 
   gearMenu(t) {
-    const row = (id, symbol, label, action) => h_flex().id(`aw-gear-${id}`).w_full().h(MENU_ROW).px(10).gap(10).flex_none().items_center().rounded(6).cursor_pointer()
+    const close = () => closeOverlay(props()?.overlay ?? this.props.overlay);
+    const row = (id, symbol, label, action, value = null) => h_flex().id(`aw-gear-${id}`).w_full().h(MENU_ROW).px(10).gap(10).flex_none().items_center().rounded(6).cursor_pointer()
       .text_size(13).text_color(t.foreground).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); action(); closeOverlay(props()?.overlay ?? this.props.overlay); })
-      .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted)).child(label);
+      .on_click((_e, cx) => { cx.stop_propagation(); action(); if (!value) close(); })
+      .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(label))
+      .when(Boolean(value), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_medium().bg(tint(t.accent, "1f")).text_color(t.accent).child(value ?? "")));
     return v_flex().id("aw-gear").w_full().p(MENU_PAD)
       .child(row("herdr", "settings", "Herdr settings", () => run("app.settings", { section: "look" }))) // the themes are there
-      .child(row("mods", "mods", "PowerMods", () => {
+      .child(row("names", "density", "Button names", stepNames, namesLabel()))
+      .when(Boolean(this.props.editor), (e) => e.child(row("buttons", "buttons", "Bar buttons", () => run(`${MOD}.buttons`))))
+      .when(Boolean(this.props.hub), (e) => e.child(row("mods", "mods", "PowerMods", () => {
         setShared("mods-hub", { ...(shared("mods-hub") ?? {}), tab: "settings", section: MOD });
         run("mod.open", { name: "mods-hub" });
-      }));
+      })));
   }
 
   // ---- the title row of the terminal dialog ------------------------------------------
@@ -879,6 +898,9 @@ export default class AgentWall extends View {
     if (this.part === "configure") return kitOff() ? offView() : commandDialog(t, this);
     if (this.part === "title") return kitOff() ? offView() : this.title(t);
     if (this.part === "gear") return kitOff() ? offView() : this.gearMenu(t);
+    if (this.part === "panel") return kitOff() ? offView() : panelTitle(t, this);
+    if (this.part === "apps") return kitOff() ? offView() : appsMenu(t, this);
+    if (this.part === "unpin") return kitOff() ? offView() : unpinMenu(t, this);
     if (kitOff()) return this.part === "bar" ? this.bar(t) : offView();
     this.syncWaiting(cx);
     return this.part === "bar" ? this.bar(t) : this.wall(t, cx);

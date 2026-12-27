@@ -1,6 +1,6 @@
 {
   "app": "agent-wall-app",
-  "description": "A layout that shows every agent as a card with a color preview of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and you can send text with Reply or right-click to send global and provider-specific commands with optional menu names. It can also find the questions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
+  "description": "A layout that shows every agent as a card with a color preview of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and you can send text with Reply or right-click to send global and provider-specific commands with optional menu names. The bar has the buttons of your other mods, which open in a dialog. It can also find the questions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
   "settings": [
     {
@@ -47,6 +47,19 @@
       "default": true,
       "label": "Idle agents",
       "hint": "Show the idle agents as small cards at the end. The Idle button in the bar does the same."
+    },
+    {
+      "id": "density",
+      "type": "enum",
+      "key": "kanban.density",
+      "default": "auto",
+      "label": "Button names",
+      "hint": "Auto shows the names of the bar buttons from 1280 px of bar width. The same switch as in Kanban and Dock.",
+      "options": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "compact", "label": "Icons only" },
+        { "value": "normal", "label": "Names" }
+      ]
     },
     {
       "id": "escToTerminal",
