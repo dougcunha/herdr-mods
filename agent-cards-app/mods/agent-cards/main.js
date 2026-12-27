@@ -5,13 +5,14 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
-  openOverlay, readTextFile, appHome, hc, home, exec, window, checking } from "herdr";
+  openOverlay, readTextFile, appHome, hc, home, exec, window, checking, props } from "herdr";
 import { stage, STYLES } from "./robot.js";
 // A copy of kanban/waiting.js: it finds the Claude Code agents that wait for background work.
 import { WaitingTracker } from "./waiting.js";
 import { subagents } from "./tree.js";
 import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
 import { localDaemon } from "./daemon.js";
+import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 import { syncStyleSounds } from "./sounds.js";
 import { RepoTracker } from "./repo.js";
 import { OrderHold } from "./order-hold.js";
@@ -213,7 +214,12 @@ function shortFolder(cwd) {
 }
 
 export default class AgentCards extends View {
-  init(_props, cx) {
+  init(given, cx) {
+    // The right-click menu of a card ("commands") and the dialog of its saved commands ("configure") are copies of
+    // this mod in an overlay (see command-ui.js). They need nothing of the list.
+    this.props = (given && Object.keys(given).length ? given : props()) || {};
+    if (this.props.part === "configure") return initCommands(this);
+    if (this.props.part === "commands") return;
     // Each list keeps its own scroll position across redraws (the panel redraws often with many agents).
     this.scrolls = { list: ScrollHandle.new(), hidden: ScrollHandle.new(), terms: ScrollHandle.new(), rail: ScrollHandle.new() };
     // Active panel tab: "agents" or "terminals".
@@ -301,7 +307,8 @@ export default class AgentCards extends View {
     // `agent-cards.machines-next` / `agent-cards.machines-all` cycles or resets the machine filter.
     cx.spawn(async (cx) => {
       for (;;) {
-        const c = await nextCommand();
+        const c = String(await nextCommand());
+        if (c.startsWith("act-")) this.menuAction(c); // from the menu of a card (see openCardMenu)
         if (c === "demo") this.demo = !this.demo;
         if (c === "demo-reminder") {
           this.demo = true;
@@ -740,6 +747,69 @@ export default class AgentCards extends View {
     return div().size(7).mx(3).flex_none().rounded(4).bg(t[status] ?? t.dim);
   }
 
+  /** The actions of the right-click menu: the same as the hover buttons, in the same order. */
+  cardActions(a, isHidden) {
+    const rem = this.activeReminder(a), shipped = (name) => `mods/workspace-chrome/${name}.svg`;
+    const list = [];
+    if (a.wait) list.push({ id: "notwait", icon: shipped("check"), label: "Not waiting" });
+    list.push({ id: "remind", icon: "clock", label: rem?.status === "due" ? "Snooze or complete reminder" : rem ? "Edit reminder" : "Set reminder" });
+    if (this.namer && !namerOff()) list.push({ id: "rename", icon: "pencil", label: "Rename the tab" });
+    if (this.kanban && !kanbanOff()) list.push({ id: "clone", icon: "copy", label: "Duplicate this agent" });
+    if (this.canHandoff(a)) list.push({ id: "handoff", icon: "handoff", label: "Handoff: continue in a new session" });
+    if (!isHidden) list.push({ id: "hide", icon: "eye-off", label: "Hide agent" });
+    if (a.pane) list.push({ id: "close", icon: shipped("x"), label: "Close pane" });
+    list.push({ id: "pin", icon: shipped("pin"), label: a.pinned ? "Unpin" : "Pin to the top" });
+    if (isHidden) list.push({ id: "restore", icon: "eye", label: "Restore agent" });
+    return list;
+  }
+
+  /** Runs an action of a card, from its button or from its menu. */
+  act(a, id, info) {
+    switch (id) {
+      case "notwait":
+        if (!a.demo) setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn });
+        return;
+      case "remind": return openReminderDialog(a, info.name);
+      case "rename":
+        if (!a.demo) openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } });
+        return;
+      case "clone": return this.openClone(a);
+      case "handoff":
+        if (!a.demo) openOverlay({ mod: "handoff", kind: "dialog", width: 720, height: 720, props: { terminal: a.address } });
+        return;
+      case "hide": return this.hideAgent(a.address);
+      case "restore": return this.restoreAgent(a.address);
+      case "close":
+        if (!a.demo && a.pane) run("pane.close", { pane: a.pane });
+        return;
+      case "pin":
+        if (a.demo) this.demoPins.has(a.address) ? this.demoPins.delete(a.address) : this.demoPins.add(a.address);
+        else run("terminal.pin", { terminal: a.address, pinned: !a.pinned });
+        // The card moves away from under the pointer, and no hover-out comes.
+        this.hovered = null;
+    }
+  }
+
+  /** The right-click menu of a card, as in agent-wall: the actions of the card, then the saved commands. The popup is
+   *  another copy of the mod, so it sends the action back as a command (see menuAction). */
+  openCardMenu(a, isHidden, event) {
+    const actions = this.cardActions(a, isHidden), prefix = `act-${Date.now()}-`;
+    this.cardMenu = { prefix, address: a.address, labels: Object.fromEntries(actions.map((it) => [it.id, it.label])) };
+    openCommands(a, event.position ?? "pointer", actions, prefix);
+  }
+
+  /** Runs the action that the person picked, when the card still has it with the same label. */
+  menuAction(command) {
+    const menu = this.cardMenu;
+    if (!menu || !command.startsWith(menu.prefix)) return;
+    this.cardMenu = null;
+    const card = this.lastCards?.find((c) => c.a.address === menu.address);
+    if (!card) return;
+    const id = command.slice(menu.prefix.length);
+    const action = this.cardActions(card.a, (this.demo ? this.demoHidden : hiddenAgentSet()).has(menu.address)).find((it) => it.id === id);
+    if (action && action.label === menu.labels[id]) this.act(card.a, id, card.info);
+  }
+
   // The pin button: shown while the pointer is on the card. A pinned card also has a mark on its thin line.
   pin(t, a) {
     return div()
@@ -753,10 +823,7 @@ export default class AgentCards extends View {
       .tooltip(a.pinned ? "Unpin" : "Pin to the top")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (a.demo) this.demoPins.has(a.address) ? this.demoPins.delete(a.address) : this.demoPins.add(a.address);
-        else run("terminal.pin", { terminal: a.address, pinned: !a.pinned });
-        // The card moves away from under the pointer, and no hover-out comes.
-        this.hovered = null;
+        this.act(a, "pin");
         cx.notify();
       })
       .child(svg(`mods/workspace-chrome/${a.pinned && this.hovered === a.address ? "pin-off" : "pin"}.svg`).size(13));
@@ -776,7 +843,7 @@ export default class AgentCards extends View {
       .tooltip("Not waiting: show it as Done or Idle")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!a.demo) setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn });
+        this.act(a, "notwait");
         cx.notify();
       })
       .child(svg("mods/workspace-chrome/check.svg").size(13));
@@ -926,7 +993,7 @@ export default class AgentCards extends View {
       .tooltip("Rename the tab")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!a.demo) openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } });
+        this.act(a, "rename");
       })
       .child(svg("mods/agent-cards/pencil.svg").size(13));
   }
@@ -945,16 +1012,20 @@ export default class AgentCards extends View {
       .tooltip("Duplicate this agent")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (a.demo) return;
-        const name = a.space_name || a.program?.name || a.app || "Agent";
-        const pt = shared("herdr-mods.lang") === "pt";
-        // The size of the kanban menu: its padding, its title row and 2 rows (see CLONE_W and MENU_* in kanban).
-        openOverlay({
-          mod: "kanban", kind: "popup", width: 270, height: 5 * 2 + 26 + 2 * 32,
-          props: { part: "clone-menu", title: pt ? `Duplicar ${name}` : `Duplicate ${name}`, address: a.address },
-        });
+        this.openClone(a);
       })
       .child(svg("mods/agent-cards/copy.svg").size(13));
+  }
+
+  openClone(a) {
+    if (a.demo) return;
+    const name = a.space_name || a.program?.name || a.app || "Agent";
+    const pt = shared("herdr-mods.lang") === "pt";
+    // The size of the kanban menu: its padding, its title row and 2 rows (see CLONE_W and MENU_* in kanban).
+    openOverlay({
+      mod: "kanban", kind: "popup", width: 270, height: 5 * 2 + 26 + 2 * 32,
+      props: { part: "clone-menu", title: pt ? `Duplicar ${name}` : `Duplicate ${name}`, address: a.address },
+    });
   }
 
   // The handoff button needs the session id: Agent Resume writes it on the terminal.
@@ -977,7 +1048,7 @@ export default class AgentCards extends View {
       .tooltip("Handoff: continue in a new session")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!a.demo) openOverlay({ mod: "handoff", kind: "dialog", width: 720, height: 720, props: { terminal: a.address } });
+        this.act(a, "handoff");
       })
       .child(svg("mods/agent-cards/handoff.svg").size(13));
   }
@@ -1049,7 +1120,7 @@ export default class AgentCards extends View {
       .tooltip("Close pane")
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!a.demo && a.pane) run("pane.close", { pane: a.pane });
+        this.act(a, "close");
       })
       .child(svg("mods/workspace-chrome/x.svg").size(13));
   }
@@ -1439,6 +1510,7 @@ export default class AgentCards extends View {
         this.hold.touch(a.address, Date.now());
         if (a.pane) run("pane.focus", { pane: a.pane });
       })
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.openCardMenu(a, isHidden, e); })
       .children(compact ? [this.compactBody(t, a, info, parts)] : this.fullBody(t, a, info, parts))
       .when(Boolean(rem), (el) => el.child(this.reminderStrip(t, a, info, rem, now)))
       .when(subs.length > 0, (el) => el.child(this.subs(t, a, subs)));
@@ -1487,6 +1559,8 @@ export default class AgentCards extends View {
   }
 
   render(cx) {
+    if (this.props.part === "commands") return commandMenu(theme(), this);
+    if (this.props.part === "configure") return commandDialog(theme(), this);
     // "Waiting" has no theme color of its own: it takes the one of the kanban mod.
     const base = theme();
     const t = { ...base, waiting: base.ansi5 || base.accent };
@@ -1536,6 +1610,7 @@ export default class AgentCards extends View {
       return { name, detail: a.space_name || null, cwd: cwdOf(a), branch: paneBranch.get(a.pane) || null, repo: repoOf(a) };
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
+    this.lastCards = allCards; // the menu of a card looks here for its agent
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
     const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
     this.syncHiddenAgents(cx, allAgents, all, paneList, offlineSet);

@@ -20,7 +20,7 @@ import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
-import { cardActions } from "./commands.js";
+import { cardActions } from "./actions.js";
 import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 import { demoAgents } from "./demo.js";
 

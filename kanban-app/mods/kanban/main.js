@@ -8,6 +8,7 @@
 //                dialog (the bar adds this block to its layout, see ensureHead).
 //   "group-menu" the menu of a group button of the panel group, a popup (the bar opens it, see openGroup).
 //   "clone-menu" the menu of the duplicate button of a card, a popup (the board opens it, see openClone).
+//   "commands" and "configure" the right-click menu of a card, a popup, and the dialog of its saved commands (see command-ui.js).
 //   "gear-menu" the menu of the gear button: Herdr's settings, Bar buttons or PowerMods, a popup (the bar opens it, see openGear).
 //   "buttons-menu" the editor of the order and the visibility of the panel buttons, a popup (the bar opens it, see openButtons).
 // The parts share their state through shared(): hidden columns, search text, scope.
@@ -28,6 +29,7 @@ import {
 /** The machine of an agent on another computer: its address is "<machine>/<terminal>". */
 const machineOf = (a) => (String(a?.address ?? "").includes("/") ? a.address.split("/")[0] : null);
 import { WaitingTracker } from "./waiting.js";
+import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 
 const KEY_LANG = "herdr-mods.lang"; // the language of the whole kit, set in the mods-hub; absent: props.lang
 const KEY_HIDDEN = "kanban.hidden"; // ids of the hidden columns
@@ -435,7 +437,9 @@ export default class Kanban extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["bar", "panel-title", "agent-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.props.part) ? this.props.part : "board";
+    this.part = ["bar", "panel-title", "agent-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu", "commands", "configure"].includes(this.props.part) ? this.props.part : "board";
+    if (this.part === "configure") return initCommands(this);
+    if (this.part === "commands") return;
     if (this.part === "pin-menu") {
       this.cursor = 0;
       this.handle = cx.focus_handle();
@@ -539,6 +543,13 @@ export default class Kanban extends View {
       if (!checking()) {
         cx.timer.every(2000, () => fallbackTickReminders());
         cx.timer.every(15000, (cx) => { if (window()?.visible !== false && hasActiveReminders()) cx.notify(); });
+        // The menu of a card sends its action here: "kanban.act-<time>-<action>" (see openCardMenu).
+        cx.spawn(async (cx) => {
+          for (;;) {
+            this.menuAction(String(await nextCommand()));
+            cx.notify();
+          }
+        });
       }
     }
     // The subagents run on their own: look again now and then at the agents known to wait, so a
@@ -1691,6 +1702,50 @@ export default class Kanban extends View {
     return div().size(compact ? 24 : 28).rounded(compact ? 8 : 9).flex_none().flex().items_center().justify_center().bg(tile).child(inner);
   }
 
+  /** What the person can do with a card: its buttons and its right-click menu use this list. */
+  cardActions(a, isHidden, t) {
+    const rem = isHidden ? null : reminderOf(a.address), due = rem?.status === "due";
+    const list = [];
+    if (a.wait) list.push({ id: "notwait", icon: "check", label: this.s("notWaiting"), run: () => this.dismissWaiting(a) });
+    if (!isHidden) list.push({ id: "remind", icon: "clock", label: rem ? this.s(due ? "snooze" : "editRemind") : this.s("remind"),
+      active: Boolean(rem), color: due ? t.ansi3 || t.blocked : undefined, run: () => this.openReminder(a) });
+    if (this.namer && !offMods().has("tab-namer")) list.push({ id: "rename", icon: "pencil", label: this.s("rename"), run: () => this.openNamer(a) });
+    list.push({ id: "clone", icon: "copy", label: this.s("duplicate"), run: () => this.openClone(a) });
+    if (!isHidden) list.push({ id: "hide-agent", icon: "eye-off", label: this.s("hideAgent"), run: () => this.hideAgent(a.address) });
+    list.push({ id: "pin", icon: "pin", label: this.s(a.pinned ? "unpin" : "pin"), active: Boolean(a.pinned),
+      run: () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }) });
+    list.push({ id: "open", icon: "open", label: this.s("open"), run: () => this.openInTab(a) });
+    if (isHidden) list.push({ id: "restore-agent", icon: "eye", label: this.s("restoreAgent"), color: t.accent, run: () => this.restoreAgent(a.address) });
+    return list;
+  }
+
+  /** The buttons of a card. */
+  actionButtons(a, t, list, size, glyph) {
+    return list.map((it) => iconButton(t, `${it.id}-${a.address}`, it.icon, it.run,
+      { active: it.active, tooltip: it.label, size, glyph, color: it.color ?? (it.active ? t.accent : t.dim) }));
+  }
+
+  /** The right-click menu of a card, as in agent-wall: the actions of the card, then the saved commands. The popup is
+   *  another copy of the mod, so it sends the action back as a command (see menuAction). */
+  openCardMenu(a, isHidden, event) {
+    const actions = this.cardActions(a, isHidden, theme()).map(({ id, icon, label }) => ({ id, icon, label }));
+    const prefix = `act-${Date.now()}-`;
+    this.cardMenu = { prefix, address: a.address, labels: Object.fromEntries(actions.map((it) => [it.id, it.label])) };
+    openCommands(a, atEvent(event), actions, prefix);
+  }
+
+  /** Runs the action that the person picked, when the agent still has it with the same label. */
+  menuAction(command) {
+    const menu = this.cardMenu;
+    if (!menu || !command.startsWith(menu.prefix)) return;
+    this.cardMenu = null;
+    const a = this.withWaiting(agents()).find((x) => x.address === menu.address);
+    if (!a) return;
+    const id = command.slice(menu.prefix.length);
+    const action = this.cardActions(a, this.hiddenAgents().has(a.address), theme()).find((it) => it.id === id);
+    if (action && action.label === menu.labels[id]) action.run();
+  }
+
   /** The status mark at the right of a card: it moves for working and for needs you. */
   mark(a, t) {
     const color = statusColor(t, a.status);
@@ -1720,8 +1775,6 @@ export default class Kanban extends View {
       : title && title !== name ? title : [name, pane?.branch].filter(Boolean).join(" · ");
     const over = this.hoverCard === a.address;
     const machine = machineOf(a);
-    const small = (id, symbol, action, tooltip, active = false, colorOverride) => iconButton(t, `${id}-${a.address}`, symbol, action,
-      { active, tooltip, size: 20, glyph: 11, color: colorOverride || (active ? t.accent : t.dim) });
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().px(9).py(7).gap(4).rounded(9).cursor_pointer()
       .bg(selected ? t.raised : t.background)
@@ -1733,6 +1786,7 @@ export default class Kanban extends View {
         if (next !== this.hoverCard) { this.hoverCard = next; cx.notify(); }
       })
       .on_click(() => this.select(a))
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.openCardMenu(a, isHidden, e); })
       .child(h_flex().gap(7).items_center()
         .child(this.glyph(a, t, true).size(20).rounded(6))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_bold().text_color(t.foreground).child(head))
@@ -1741,16 +1795,7 @@ export default class Kanban extends View {
         .child(this.mark(a, t)))
       .child(h_flex().h(20).gap(4).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(line))
-        .when(over, (e) => e
-          .when(Boolean(a.wait), (e) => e.child(small("notwait", "check", () => this.dismissWaiting(a), this.s("notWaiting"))))
-          .when(!isHidden, (e) => e.child(small("remind", "clock", () => this.openReminder(a),
-            rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), Boolean(rem), due ? alertColor : rem ? t.accent : undefined)))
-          .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(small("rename", "pencil", () => this.openNamer(a), this.s("rename"))))
-          .child(small("clone", "copy", () => this.openClone(a), this.s("duplicate")))
-          .when(!isHidden, (e) => e.child(small("hide-agent", "eye-off", () => this.hideAgent(a.address), this.s("hideAgent"))))
-          .child(small("pin", "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), this.s(a.pinned ? "unpin" : "pin"), a.pinned))
-          .child(small("open", "open", () => this.openInTab(a), this.s("open"))))
-        .when(isHidden, (e) => e.child(small("restore-agent", "eye", () => this.restoreAgent(a.address), this.s("restoreAgent"), false, t.accent))))
+        .children(this.actionButtons(a, t, this.cardActions(a, isHidden, t).filter((it) => over || it.id === "restore-agent"), 20, 11)))
       .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, true)));
   }
 
@@ -1918,6 +1963,7 @@ export default class Kanban extends View {
       .when(selected || hot || due, (e) => e.shadow_md())
       .hover((s) => s.bg(t.raised))
       .on_click(() => this.select(a))
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.openCardMenu(a, isHidden, e); })
       .when(a.status === "working", (e) => e.child(
         div().h(2).w_full().rounded(1).bg(color).loop("opacity", { from: 0.2, to: 1, period: 1400 })))
       .child(h_flex().gap(compact ? 7 : 9).items_center()
@@ -1941,22 +1987,7 @@ export default class Kanban extends View {
       .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, compact)))
       .child(h_flex().h(22).gap(2).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.age(since)))
-        .when(Boolean(a.wait), (e) => e.child(iconButton(t, `notwait-${a.address}`, "check", () => this.dismissWaiting(a),
-          { tooltip: this.s("notWaiting"), size: 22, glyph: 12, color: t.dim })))
-        .when(!isHidden, (e) => e.child(iconButton(t, `remind-${a.address}`, "clock", () => this.openReminder(a),
-          { active: Boolean(rem), tooltip: rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), size: 22, glyph: 12, color: due ? alertColor : rem ? t.accent : t.dim })))
-        .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(iconButton(t, `rename-${a.address}`, "pencil", () => this.openNamer(a),
-          { tooltip: this.s("rename"), size: 22, glyph: 12, color: t.dim })))
-        .child(iconButton(t, `clone-${a.address}`, "copy", () => this.openClone(a),
-          { tooltip: this.s("duplicate"), size: 22, glyph: 12, color: t.dim }))
-        .when(!isHidden, (e) => e.child(iconButton(t, `hide-agent-${a.address}`, "eye-off", () => this.hideAgent(a.address),
-          { tooltip: this.s("hideAgent"), size: 22, glyph: 12, color: t.dim })))
-        .when(isHidden, (e) => e.child(iconButton(t, `restore-agent-${a.address}`, "eye", () => this.restoreAgent(a.address),
-          { tooltip: this.s("restoreAgent"), size: 22, glyph: 12, color: t.accent })))
-        .child(iconButton(t, `pin-${a.address}`, "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }),
-          { active: a.pinned, tooltip: this.s(a.pinned ? "unpin" : "pin"), size: 22, glyph: 12, color: a.pinned ? t.accent : t.dim }))
-        .child(iconButton(t, `open-${a.address}`, "open", () => this.openInTab(a),
-          { tooltip: this.s("open"), size: 22, glyph: 12, color: t.dim })));
+        .children(this.actionButtons(a, t, this.cardActions(a, isHidden, t), 22, 12)));
   }
 
   /** An arrow in a column header that moves the column one place left (-1) or right (+1). Dim at the edge. */
@@ -2435,6 +2466,8 @@ export default class Kanban extends View {
     if (this.part === "panel-head") return this.panelHead(t);
     if (this.part === "group-menu") return this.groupMenu(t);
     if (this.part === "clone-menu") return this.cloneMenu(t);
+    if (this.part === "commands") return commandMenu(t, this);
+    if (this.part === "configure") return commandDialog(t, this);
     if (this.part === "gear-menu") return this.gearMenu(t);
     if (this.part === "buttons-menu") return this.buttonsMenu(t);
     if (this.part === "apps-menu") return this.appsMenu(t);

@@ -1,7 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canSend, cardActions, commands, provider, updateCommands } from "../mods/agent-wall/commands.js";
-import { sendReply } from "../mods/agent-wall/reply.js";
+import { readFileSync } from "node:fs";
+import { cardActions } from "../mods/agent-wall/actions.js";
+import { canSend, commands, provider, updateCommands } from "../mods/agent-wall/commands.js";
+import { sendCommand, sendReply } from "../mods/agent-wall/reply.js";
+
+test("kanban and agent-cards hold the same menu files", () => {
+  const source = (mod, file) => readFileSync(new URL(`../../${mod}-app/mods/${mod}/${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  for (const file of ["commands.js", "command-ui.js", "reply.js"]) {
+    for (const mod of ["kanban", "agent-cards"]) assert.equal(source(mod, file), source("agent-wall", file), `${mod}/${file}`);
+  }
+});
+
+test("a command never answers a Codex picker that is open between turns", async () => {
+  const calls = [];
+  const exec = (screen, code = 0) => async (_name, args) => { calls.push(args[0]); return { code, stdout: screen }; };
+  const codex = { address: "t5", app: "codex", status: "idle" };
+  assert.match(await sendCommand(exec("  Which one?\n› 1. A\n  2. B\n\n  enter select · esc back\n\n"), codex, "/exit"), /asks something/);
+  assert.match(await sendCommand(exec("", 1), codex, "/exit"), /Cannot read/);
+  assert.deepEqual(calls.splice(0), ["read", "read"]);
+  assert.equal(await sendCommand(exec("› Ask Codex"), codex, "/exit"), null);
+  assert.deepEqual(calls.splice(0), ["read", "send"]);
+  assert.equal(await sendCommand(exec(""), { ...codex, app: "claude-code" }, "/exit"), null);
+  assert.deepEqual(calls, ["send"]);
+});
 
 test("exit is the editable default for every provider", () => {
   for (const id of ["codex", "claude-code", undefined]) {

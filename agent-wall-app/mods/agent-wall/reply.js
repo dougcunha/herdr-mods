@@ -16,6 +16,20 @@ export function withoutEnter(text, cursor, last, before) {
   return old === (text === last ? before : last) ? old : text;
 }
 
+/** True when the screen of a Codex agent shows a picker. Codex can open one between turns and still report done or idle. */
+export const pickerOpen = (screen) => /^\s*enter select\s+·\s+esc back$/i.test(String(screen ?? "").trimEnd().split(/\r?\n/).at(-1));
+
+/** Sends a saved command to the agent `a`. It reads the screen of a Codex agent first: a command must not answer a picker. */
+export async function sendCommand(exec, a, text) {
+  if (a.app === "codex" && (a.status === "idle" || a.status === "done")) {
+    let r;
+    try { r = await exec("hc", ["read", a.address, "--lines", "0"]); } catch {}
+    if (r?.code !== 0) return "Cannot read this terminal.";
+    if (pickerOpen(r.stdout)) return "The agent asks something now. Answer that first.";
+  }
+  return sendReply(exec, a.address, text);
+}
+
 /** Sends `text` to the terminal `address`. Resolves with null, or with the reason why it was not sent. */
 export async function sendReply(exec, address, text) {
   const body = String(text ?? "").trim();
