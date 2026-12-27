@@ -435,7 +435,9 @@ function slim(i, site, sprintField, pointsFields = []) {
 // The JQL of the Sprint and Next sprint chips. It takes the place of a project filter that names
 // a sprint ("sprint in openSprints()" finds nothing between 2 sprints); an other filter stays.
 const SPRINT_JQL = { current: "sprint in openSprints()", next: "sprint in futureSprints()" };
-const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+(openSprints|futureSprints)\(\)\s*$/i;
+// Old links saved this as the default, so it does not filter. The "Current sprint" preset saves it
+// in parentheses, which does.
+const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+openSprints\(\)\s*$/i;
 const projectFilter = (p) => (p.filter && !BARE_SPRINT_FILTER.test(p.filter) ? p.filter : "");
 const narrowed = (p, sprint) => {
   const own = SPRINT_JQL[sprint];
