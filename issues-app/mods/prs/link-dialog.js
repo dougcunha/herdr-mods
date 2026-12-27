@@ -17,11 +17,11 @@ import { fs, button as kitButton, chip as kitChip, segmented } from "./links.js"
 
 const branchKey = (branch) => /\b([A-Z][A-Z0-9]{1,9})-\d+\b/.exec(branch ?? "")?.[1] ?? "";
 const WAIT = 350; // ms of no typing before a search runs
-const DEFAULT_FILTER = "sprint in openSprints()";
+const DEFAULT_FILTER = "";
 const GUIDE = "https://github.com/jslowack/herdr-ranch/blob/main/docs/connect-jira.md";
 // The filter presets; anything else is custom JQL.
 const norm = (jql) => (jql ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-const PRESETS = [["sprint", "Current sprint", DEFAULT_FILTER], ["open", "All open", ""], ["mine", "Assigned to me", "assignee = currentUser()"]];
+const PRESETS = [["open", "All open", ""], ["sprint", "Current sprint", "(sprint in openSprints())"], ["mine", "Assigned to me", "assignee = currentUser()"]];
 
 export class LinkDialog extends View {
   init(_props, cx) {
@@ -72,7 +72,7 @@ export class LinkDialog extends View {
       this.site.set_value(jira?.site ?? knownSites()[0] ?? "");
       if (jira?.key) { this.chosen = { key: jira.key, name: "" }; this.set("project", this.project, jira.key); }
       // A new Jira link starts on the open sprints; an existing one keeps its filter, empty included.
-      this.filter.set_value(jira ? jira.filter ?? "" : DEFAULT_FILTER);
+      this.filter.set_value(jira && !/^\s*sprint\s+in\s+openSprints\(\)\s*$/i.test(jira.filter ?? "") ? jira.filter ?? "" : DEFAULT_FILTER);
       this.ghFilter.set_value(link.issuesFilter ?? "");
       this.custom = !PRESETS.some(([, , q]) => norm(q) === norm(this.filter.value()));
       const mail = this.repo ? await exec("git", ["-C", this.repo.main, "config", "user.email"], { on: this.repo.on }).catch(() => null) : null;
