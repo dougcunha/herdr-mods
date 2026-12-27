@@ -1,9 +1,15 @@
 import { canReply } from "./reply.js";
 
-// One literal terminal submission per line. Preserve spaces inside arguments.
-export function lines(text) {
-  return [...new Set(text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
+// Keep plain strings literal, including commands saved before names were supported.
+function lines(text) {
+  const rows = new Set(text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+  return [...rows].map((line) => {
+    const match = /^\[([^\]]+)\]\s+(.+)$/.exec(line);
+    return match?.[1].trim() ? { name: match[1].trim(), command: match[2] } : line;
+  });
 }
+
+const editable = (item) => typeof item === "string" ? item : `[${item.name}] ${item.command}`;
 
 export function provider(a) {
   const id = (a.app || a.program?.key || a.program?.name)?.trim().toLowerCase();
@@ -13,7 +19,13 @@ export function provider(a) {
 export function commands(config, id) {
   const global = config?.global ?? ["/exit"];
   const local = id && Object.hasOwn(config?.providers ?? {}, id) ? config.providers[id] : [];
-  return { global, local, menu: [...new Set([...global, ...local])] };
+  const labels = new Map();
+  for (const item of [...global, ...local]) {
+    const command = typeof item === "string" ? item : item.command;
+    // A provider can rename a global command without adding a second row.
+    if (!labels.has(command) || item.name) labels.set(command, item.name || command);
+  }
+  return { global: global.map(editable), local: local.map(editable), menu: [...labels.keys()], labels };
 }
 
 export function updateCommands(config, id, global, local) {

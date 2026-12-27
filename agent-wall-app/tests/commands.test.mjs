@@ -31,11 +31,26 @@ test("only the original available agent can receive a command", () => {
   }
 });
 
-test("the command reaches hc as one literal argument", async () => {
+test("a provider can override a global name and keep both entries editable", () => {
+  const config = updateCommands(null, "codex", "[Exit agent] /exit\n/help", "[Close Codex] /exit");
+  const current = commands(config, "codex");
+  assert.deepEqual(current.menu, ["/exit", "/help"]);
+  assert.equal(current.labels.get("/exit"), "Close Codex");
+  assert.equal(current.labels.get("/help"), "/help");
+  assert.equal(commands(config, "claude-code").labels.get("/exit"), "Exit agent");
+  assert.deepEqual(current.global, ["[Exit agent] /exit", "/help"]);
+  assert.deepEqual(current.local, ["[Close Codex] /exit"]);
+  assert.deepEqual(updateCommands(config, "codex", current.global.join("\n"), current.local.join("\n")), config);
+});
+
+test("only the command reaches hc as one literal argument", async () => {
+  const config = updateCommands(null, "codex", "", "[Start flow] $sdd-orquestrar-fluxo my project");
+  const { menu, labels } = commands(config, "codex");
+  assert.equal(labels.get(menu[0]), "Start flow");
   const exec = async (name, args) => {
     assert.equal(name, "hc");
     assert.deepEqual(args, ["send", "remote/t5", "--", "$sdd-orquestrar-fluxo my project"]);
     return { code: 0 };
   };
-  assert.equal(await sendReply(exec, "remote/t5", "$sdd-orquestrar-fluxo my project"), null);
+  assert.equal(await sendReply(exec, "remote/t5", menu[0]), null);
 });

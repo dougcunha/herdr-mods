@@ -21,7 +21,7 @@ function available(p) {
 }
 
 export function commandMenu(t, view) {
-  const p = view.props, menu = list(p.id).menu;
+  const p = view.props, { menu, labels } = list(p.id);
   const enabled = available(p) && !view.busy;
   const close = () => closeOverlay(p.overlay);
   const send = (command, cx) => {
@@ -43,7 +43,7 @@ export function commandMenu(t, view) {
   return v_flex().w_full().p(5).gap(4)
     .when(menu.length > 0, (e) => e.child(div().id("aw-command-list").w_full().h(32 * Math.min(10, menu.length)).overflow_y_scrollbar()
       .child(v_flex().w_full().children(menu.map((cmd, i) =>
-        row("aw-command-" + i, "send", cmd, enabled, (cx) => send(cmd, cx)).tooltip(cmd))))))
+        row("aw-command-" + i, "send", labels.get(cmd), enabled, (cx) => send(cmd, cx)).tooltip(cmd))))))
     .child(div().h(1).bg(t.border))
     .child(row("aw-configure", "settings", view.busy ? "Sending…" : "Configure commands…", !view.busy, () => {
       close();
@@ -74,7 +74,7 @@ export function commandDialog(t, view) {
   return v_flex().w_full().p(20).gap(12).text_size(13).text_color(t.foreground)
     .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } })
     .child(div().text_size(18).font_medium().child("Agent commands"))
-    .child(div().text_color(t.muted).child("One command per line. Clicking a command sends it with Enter."))
+    .child(div().text_color(t.muted).child("One per line. Add an optional menu name, e.g. [Exit agent] /exit"))
     .child(field("All providers", view.globalCommands))
     .when(Boolean(p.id), (e) => e.child(field(p.label + " only", view.localCommands)))
     .child(h_flex().w_full().justify_end().gap(8).child(button("Cancel", close, false)).child(button("Save", save, true)));
