@@ -18,6 +18,12 @@ test("claude: a question that wraps, with descriptions and without the free text
   assert.match(p.options[1].about, /^Counters live in .* across replicas\.$/);
 });
 
+test("claude: a rule below the footer, with or without the session name", () => {
+  const text = screen("claude-question").trimEnd(), p = claude("claude-question"), rule = "─".repeat(80);
+  for (const last of [rule, `${rule} Order status in the mock ─`]) assert.deepEqual(readPrompt("claude-code", `${text}\n${last}`), p);
+  for (const last of ["● Done.", `${rule}\n● Done.`, `${rule}\n${rule}`]) assert.equal(readPrompt("claude-code", `${text}\n${last}`), null);
+});
+
 test("claude: the submit step of a series", () => {
   const p = claude("claude-submit");
   assert.equal(p.text, "Color:  Green\nSize:   Small");

@@ -76,6 +76,8 @@ function finish({ kind, title, text, body, options }) {
 
 /** Claude Code draws a rule from the first column, then the menu. All text of the menu has an indent. */
 function claude(lines) {
+  // Claude Code can draw 1 more rule below the footer, with the name of the session: "──── name ─".
+  if (/^─{20,}(?: .* ─+)?$/.test(lines.at(-1)) && /\besc to cancel$/.test(lines.at(-2) ?? "")) lines = lines.slice(0, -1);
   if (!/\besc to cancel$/.test(lines[lines.length - 1])) return null;
   let top = -1;
   for (let i = lines.length - 1; i >= 0 && top < 0; i--) {
