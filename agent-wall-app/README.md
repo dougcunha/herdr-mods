@@ -30,6 +30,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - **Needs you** is only an agent that stopped at a menu: a question with options or a permission request. An agent that ends its turn with a question in its text shows as **Done** or **Idle**.
 - **Answer from the card:** click an option. Before it sends the answer, the card reads the terminal again. When the question changed, it sends nothing and tells you.
   - A permission request shows the whole command or change. An option with a number in the "needs you" color also changes what the agent may do later ("always allow", "don't ask again", "auto mode").
+  - Codex single-choice menus such as the Git worktree picker in `/new` also appear between turns. Each button shows the option and its description.
   - In a series of questions, the card shows them one by one, then the step that submits the answers.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
 - **Questions in the last answer:** turn it on in the settings. While Agent Wall shows, it looks once at the last answer of each finished Claude Code and Codex agent, on this computer and on your other machines. When the answer asks something, the card gets a mark and an accent border, moves up, and shows each question with its options.
@@ -41,7 +42,8 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - **Reply:** click **Reply…** at the bottom of a card, or the arrow button on an idle card, and write to the agent. Enter sends, Shift+Enter starts a new line, Esc closes the field and keeps the text. An agent that works gets the message in its own way: most agents read it at the next step or at the end of the turn. When the terminal holds text that you did not send, the reply waits for it, up to 1 minute. An agent that needs you has no Reply field, because the text would answer its menu.
 - **Click the top or the terminal lines of a card** to open the real terminal over the grid. The keyboard is in the terminal, so you can type at once. Esc goes to the agent: close the terminal with its X or with a click beside it. The agent keeps running.
 - **Settings:** the gear button opens a menu with **Herdr settings** (the theme, the fonts and the rest of the look) and **PowerMods** (the settings of this mod). A theme that you pick while this layout shows is only for this layout.
-- **Lines:** 6, 12 or 20 for all cards. A long line wraps. The text has no colors, and the input box of Claude Code and Codex is left out. An image shows as `▣ Image`.
+- **Card size:** In PowerMods settings, open **Agent Wall** to set the minimum card width (280–960 px, default 360 px) and the font size for all card text (80–160%, default 100%). Cards share the available width and shrink to one column on narrow screens.
+- **Lines:** 6, 12 or 20 for all cards. A long line wraps. Terminal text keeps its foreground colors when a matching screen is available. The input box of Claude Code and Codex is left out. An image shows as `▣ Image`.
 - **Images in the opened terminal** can show as empty boxes. Herdr sends an image only to the views that are open when the agent draws it, and the terminal over the grid opens later.
 - **Rename and duplicate:** put the pointer on a card for the pencil and the copy button. They need [Tab Namer](../tab-namer-app) and [Kanban](../kanban-app).
 - **Hide:** put the pointer on a card and click the eye. The list is the same as in [Agent Cards](../agent-cards-app) and [Kanban](../kanban-app). The **Hidden** button shows the hidden agents, with a red dot when one needs you. The **Idle** button hides all idle agents, only in this layout.
@@ -50,7 +52,8 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 
 ## What it runs
 
-- `hc read <terminal> --lines 0`: every second for an agent that works or needs you (every 5 seconds on another machine), and for the others only when they change. It reads nothing for small cards, or while another layout shows.
+- `hc read <terminal> --lines 0`: every second for an agent that works or needs you (every 5 seconds on another machine), and every 3 seconds for visible idle or finished Codex agents (5 seconds remotely) to detect menus between turns. Other small cards and other layouts do not trigger reads.
+- For colors on expanded cards, Node.js runs `hc attach --observe` briefly when the screen text changes. It sends no input and never resizes the terminal. Without Node.js or a matching row, the card uses plain text.
 - When you click an option: `hc get`, `hc read` and then `hc keys <terminal> <number>`.
 - When you send a reply: `hc send <terminal> -- <text>`.
 - For **Questions in the last answer**, only when it is on: `node engine/run.mjs`, which reads the session file and sends the last answer to the Jev provider of [Handoff](../handoff-app) (when you set one up and its key is in the environment of Herdr), and then, when there can be a question, to `claude -p --model haiku` or `codex exec -m gpt-6-luna` with your account. For an agent on another machine, `hc exec --on <machine> node` reads its session file there and changes nothing on that machine; Jev and the model still run from this computer. Without Jev, the model gets every answer. This applies to all your projects: keep it off when an answer must not leave your computer.

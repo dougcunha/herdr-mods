@@ -60,9 +60,9 @@ export function searchBox(t, id, state, onClear) {
 }
 
 /** The machine of an agent on another computer. */
-export function machineChip(t, id, machine) {
+export function machineChip(t, id, machine, scale = 1) {
   const color = remoteColor(t);
-  return h_flex().id(id).h(18).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(10.5).font_medium()
+  return h_flex().id(id).h(18 * scale).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(10.5 * scale).font_medium()
     .bg(tint(color, "26")).border_1().border_color(tint(color, "66")).text_color(color).tooltip(`Runs on ${machine}`)
     .child(svg(icon("server")).size(11).flex_none()).child(div().truncate().child(machine));
 }

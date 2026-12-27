@@ -30,6 +30,7 @@ export class ScreenReader {
       if (e.busy) return false;
       if (e.failed) return now - e.at >= RETRY_MS;
       if (a.status === "working" || a.status === "blocked") return now - e.at >= (a.remote ? REMOTE_MS : LOCAL_MS);
+      if (a.watchPicker && now - e.at >= (a.remote ? REMOTE_MS : 3000)) return true;
       return e.sig !== a.sig || (e.extra && now - e.at >= SETTLE_MS);
     });
   }
@@ -46,7 +47,7 @@ export class ScreenReader {
       try { text = await this.read(a.address); } catch { failed = true; } // keep the last text
       const other = text !== e.text || failed !== e.failed;
       Object.assign(e, { text, failed, busy: false, at: this.now() });
-      if (other && this.entries.get(a.address) === e) changed();
+      if (other && this.entries.get(a.address) === e) changed(a, e);
     }));
   }
 }

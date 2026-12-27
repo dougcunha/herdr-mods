@@ -12,8 +12,9 @@ import { agents, terminals, panes, spaces, machines, layouts, window, theme, pro
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
+import { lineColors } from "./colors.js";
 import { tailOf } from "./tail.js";
-import { readPrompt } from "./prompts.js";
+import { betweenTurns, readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
@@ -33,6 +34,7 @@ const KEY_WRITER = "agent-wall.questionsWriter"; // "claude" | "codex": the smal
 const KEY_CLOSED = "agent-wall.questionsClosed"; // { "<terminal>": key of the answer that was answered or dismissed }
 const KEY_ASKED = "agent-wall.asked"; // how many agents have such questions: the wall counts them, the bar shows the number
 const JEV_KEYS = ["handoff.jev", "handoff.jevKeyEnv", "handoff.jevModel", "handoff.jevUrl"]; // the provider that handoff uses
+const KEY_PICKERS = "agent-wall.pickers"; // addresses with a Codex picker between turns, for the bar
 const KEY_DEMO = "agent-wall.demo";
 
 const LINES = [6, 12, 20];
@@ -189,13 +191,13 @@ export default class AgentWall extends View {
 
   /** The Prompt of a blocked agent, or null when the card must not offer buttons. Parsed once for each text. */
   promptOf(a) {
-    if (a.status !== "blocked" || a.offline) return null;
+    if (a.offline || (a.status !== "blocked" && !betweenTurns(a.app, a.status))) return null;
     const entry = a.demo ? null : this.reader.get(a.address), text = a.demo ? a.screen : entry?.text;
     if (text == null || entry?.failed) return null;
     const cache = (this.prompts ??= new Map()), hit = cache.get(a.address);
-    if (hit?.text === text) return hit.prompt;
+    if (hit?.text === text && hit.app === a.app) return hit.prompt;
     const prompt = readPrompt(a.app, text);
-    cache.set(a.address, { text, prompt });
+    cache.set(a.address, { text, app: a.app, prompt });
     return prompt;
   }
 
@@ -402,15 +404,37 @@ export default class AgentWall extends View {
     const query = String(shared(KEY_QUERY) ?? "");
     if (shared(KEY_DEMO)) return sections(demoAgents().map((a) => ({ a, subs: a.subs ?? [] })), { query });
     const gone = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
-    const list = withOffline(this.withWaiting(agents()), this.seen, gone).map((a) => (this.part === "wall" && !a.offline && this.questionsOf(a) ? { ...a, asks: true } : a));
+    const pickers = this.part === "bar" ? new Set(shared(KEY_PICKERS) ?? []) : null;
+    const list = withOffline(this.withWaiting(agents()), this.seen, gone).map((a) => {
+      if (a.offline) return a;
+      if (betweenTurns(a.app, a.status) && (pickers ? pickers.has(a.address) : this.promptOf(a)?.kind === "question")) {
+        return { ...a, status: "blocked" };
+      }
+      return this.part === "wall" && this.questionsOf(a) ? { ...a, asks: true } : a;
+    });
     const branches = new Map(panes().map((p) => [p.pane, p.branch]));
     return sections(wallCards(list, terminals()).map((c) => ({ ...c, a: { ...c.a, branch: branches.get(c.a.pane) ?? "" } })),
       { hidden: new Set(hiddenList()), query, branchOf: (a) => a.branch });
   }
 
-  /** The cards that show a Tail now: only their screens are read. */
+  /** Visible cards, including compact Codex cards that can open a picker without starting a turn. */
   tailCards(d) {
-    return [...d.main, ...(showIdle() ? d.idle.filter((c) => this.open.has(c.a.address)) : [])];
+    return [...d.main, ...(showIdle() ? d.idle.filter((c) => c.a.app === "codex" || this.open.has(c.a.address)) : [])];
+  }
+
+  async readColors(changed, cx) {
+    for (let i = 0; i < changed.length; i += 6) {
+      const batch = changed.slice(i, i + 6);
+      try {
+        const args = ["--no-warnings", appHome() + "/mods/agent-wall/engine/colors.mjs", JSON.stringify(batch.map((a) => a.address))];
+        const result = await exec("node", args, { timeout: 3000 });
+        const rows = JSON.parse(result.stdout);
+        batch.forEach(({ entry, text }, j) => {
+          if (entry.text === text) entry.colors = rows[j] ?? [];
+        });
+        cx.notify();
+      } catch { return; } // Plain text still works without Node or an observer.
+    }
   }
 
   readScreens(cx) {
@@ -419,14 +443,28 @@ export default class AgentWall extends View {
     this.syncQuestions(cx);
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
     const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
-      address: a.address, status: a.status, sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
+      address: a.address, status: a.status, watchPicker: betweenTurns(a.app, a.status), sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
     }));
     // An offline agent keeps its last text: the reader forgets only the cards that left the wall.
     const offline = this.tailCards(this.data()).filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
     cx.spawn(async (cx) => {
-      const done = this.reader.tick(list, () => cx.notify());
+      const changed = [];
+      const done = this.reader.tick(list, (_a, entry) => {
+        if (!entry.failed) entry.colors = null;
+        cx.notify();
+      });
       for (const [address, entry] of offline) if (entry) this.reader.entries.set(address, entry);
       await done;
+      const pickers = agents().filter((a) => betweenTurns(a.app, a.status) && this.promptOf(a)?.kind === "question").map((a) => a.address);
+      if (JSON.stringify(pickers) !== JSON.stringify(shared(KEY_PICKERS) ?? [])) setShared(KEY_PICKERS, pickers);
+      for (const { address, status } of list) {
+        if (status === "idle" && !this.open.has(address)) continue;
+        const entry = this.reader.get(address);
+        if (!entry?.text || entry.failed || entry.colors || entry.busy) continue;
+        entry.colors = []; // Do not start another observer for this frame.
+        changed.push({ address, entry, text: entry.text });
+      }
+      await this.readColors(changed, cx);
     });
   }
 
@@ -486,34 +524,40 @@ export default class AgentWall extends View {
       .hover((s) => s.bg(t.raised)).on_click(() => openTerminal(a))
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().w_full().truncate().text_size(13).font_bold().text_color(t.foreground).child(head))
-        .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
+        .child(div().w_full().truncate().text_size(13 * this.scale).font_bold().text_color(t.foreground).child(head))
+        .child(div().w_full().truncate().text_size(11 * this.scale).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
       .children(this.actions(t, a, isHidden))
       .children(extra)
       .when(Boolean(a.asks), (e) => e.child(svg(icon("question")).size(14).flex_none().text_color(t.accent)))
-      .when(Boolean(machine), (e) => e.child(machineChip(t, `aw-machine-${a.address}`, machine)))
+      .when(Boolean(machine), (e) => e.child(machineChip(t, `aw-machine-${a.address}`, machine, this.scale)))
       .when(Boolean(a.pinned) && this.over !== a.address, (e) => e.child(svg(icon("pin")).size(11).flex_none().text_color(t.accent)))
       .child(v_flex().flex_none().items_end().gap(1)
         .child(h_flex().gap(5).items_center()
-          .child(div().text_size(11).font_medium().text_color(a.status === "idle" ? t.muted : color).child(a.offline ? "Offline" : STATUS[a.status] ?? a.status))
+          .child(div().text_size(11 * this.scale).font_medium().text_color(a.status === "idle" ? t.muted : color).child(a.offline ? "Offline" : STATUS[a.status] ?? a.status))
           .child(this.mark(t, a.status)))
-        .child(div().text_size(10).text_color(t.dim).child(age(a.since))));
+        .child(div().text_size(10 * this.scale).text_color(t.dim).child(age(a.since))));
   }
 
   /** The last lines, at the bottom of a box of a fixed height: a long line wraps and pushes the first lines out. */
   tail(t, a) {
     const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
     const lines = entry?.text == null ? [] : tailOf(entry.text, { app: a.app, status: a.status, count });
+    const colors = lineColors(lines, a.demo ? a.colors : entry?.colors);
     const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
     const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
     // window px, so with a zoom of 1.1 a line is not exactly LINE_H.
-    const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * zoom) / zoom;
+    const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * this.scale * zoom) / zoom;
     return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click(() => openTerminal(a)).bg(t.background).border_t(1).border_color(t.border)
       .child(v_flex().w_full().h(count * lineH).overflow_hidden().justify_end()
-      .font_family(mono()).text_size(11).line_height(`${lineH}px`).text_color(t.foreground)
+      .font_family(mono()).text_size(11 * this.scale).line_height(`${lineH}px`).text_color(t.foreground)
       .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
-      .children(lines.map((l) => div().w_full().flex_none().min_h(lineH).whitespace_normal().child(l || " ")))
+      .children(lines.map((line, i) => {
+        const row = div().w_full().flex_none().min_h(lineH).whitespace_normal();
+        if (!colors[i]) return row.child(line || " ");
+        return row.flex().flex_wrap().children(colors[i].map(([part, c]) =>
+          div().max_w_full().text_color(typeof c === "number" ? t["ansi" + c] : c ?? t.foreground).child(part)));
+      }))
       .when(Boolean(note), (e) => e.child(div().flex_none().text_color(t.blocked).child(note))));
   }
 
@@ -528,18 +572,18 @@ export default class AgentWall extends View {
         .when(!sent, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent)))
         .when(o.lasting, (e) => e.tooltip("This also changes what the agent may do later"))
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.answer(a, prompt, o.key, cx); })
-        .child(div().size(18).flex_none().rounded(5).flex().items_center().justify_center().text_size(10.5).font_bold()
+        .child(div().size(18 * this.scale).flex_none().rounded(5).flex().items_center().justify_center().text_size(10.5 * this.scale).font_bold()
           .bg(tint(o.lasting ? t.blocked : t.accent, "26")).text_color(o.lasting ? t.blocked : t.accent).child(o.key))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().w_full().whitespace_normal().text_size(12).line_height("17px").text_color(t.foreground).child(o.label))
-          .when(Boolean(o.about), (e) => e.child(div().w_full().whitespace_normal().text_size(11).line_height("15px").text_color(t.muted).child(o.about))));
+          .child(div().w_full().whitespace_normal().text_size(12 * this.scale).line_height(`${17 * this.scale}px`).text_color(t.foreground).child(o.label))
+          .when(Boolean(o.about), (e) => e.child(div().w_full().whitespace_normal().text_size(11 * this.scale).line_height(`${15 * this.scale}px`).text_color(t.muted).child(o.about))));
     };
     return v_flex().w_full().px(11).py(9).gap(7).bg(t.background).border_t(1).border_color(t.border)
-      .child(div().w_full().whitespace_normal().text_size(11).text_color(t.dim).child(prompt.title))
+      .child(div().w_full().whitespace_normal().text_size(11 * this.scale).text_color(t.dim).child(prompt.title))
       .when(Boolean(prompt.body), (e) => e.child(v_flex().w_full().px(8).py(6).rounded(7).bg(tint(t.foreground, "0f"))
-        .font_family(mono()).text_size(11).line_height("16px").text_color(t.foreground)
+        .font_family(mono()).text_size(11 * this.scale).line_height(`${16 * this.scale}px`).text_color(t.foreground)
         .children(prompt.body.split("\n").map((l) => div().w_full().min_h(16).whitespace_normal().child(l || " ")))))
-      .children(prompt.text.split("\n").map((l) => div().w_full().whitespace_normal().text_size(12.5).line_height("18px").font_medium().text_color(t.foreground).child(l)))
+      .children(prompt.text.split("\n").map((l) => div().w_full().whitespace_normal().text_size(12.5 * this.scale).line_height(`${18 * this.scale}px`).font_medium().text_color(t.foreground).child(l)))
       .child(v_flex().w_full().gap(5).children(prompt.options.map(option)));
   }
 
@@ -548,8 +592,8 @@ export default class AgentWall extends View {
     const note = this.notes.get(a.address), fresh = note && Date.now() - note.at < SENT_MS * 2;
     const text = fresh ? note.text : prompt?.long ? "Too long for the card. Read it in the terminal." : prompt ? "" : "Answer this one in the terminal.";
     return h_flex().w_full().px(11).py(7).gap(8).items_center().border_t(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(fresh ? t.blocked : t.dim).child(text))
-      .child(h_flex().id(`aw-open-${a.address}`).h(24).px(9).gap(6).flex_none().items_center().rounded(7).text_size(11.5).cursor_pointer()
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(11 * this.scale).text_color(fresh ? t.blocked : t.dim).child(text))
+      .child(h_flex().id(`aw-open-${a.address}`).min_h(24 * this.scale).px(9).gap(6).flex_none().items_center().rounded(7).text_size(11.5 * this.scale).cursor_pointer()
         .border_1().border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal(a); })
         .child(svg(icon("terminal")).size(12).flex_none().text_color(t.muted)).child("Open terminal"));
@@ -567,19 +611,19 @@ export default class AgentWall extends View {
         .when(!sending, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent)))
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.pick(a, entry, i, n, cx); })
         .child(svg(icon(mine ? "check" : many ? "circle" : "send")).size(12).mt(2).flex_none().text_color(mine ? t.accent : t.dim))
-        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).line_height("17px").text_color(t.foreground).child(label));
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12 * this.scale).line_height(`${17 * this.scale}px`).text_color(t.foreground).child(label));
     };
-    const small = (id, label, on, action, strong) => h_flex().id(`aw-${id}-${a.address}`).h(24).px(9).flex_none().items_center().rounded(7).text_size(11.5)
+    const small = (id, label, on, action, strong) => h_flex().id(`aw-${id}-${a.address}`).min_h(24 * this.scale).px(9).flex_none().items_center().rounded(7).text_size(11.5 * this.scale)
       .border_1().border_color(strong ? t.solid : t.border).text_color(strong ? t.solid_foreground : t.foreground).when(Boolean(strong), (e) => e.bg(t.solid))
       .when(!on, (e) => e.opacity(0.45)).when(on, (e) => e.cursor_pointer().hover((s) => (strong ? s.opacity(0.88) : s.bg(t.hover))))
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); if (on) action(cx); }).child(label);
     const note = entry.error ?? (sending ? "Sending. It waits while the terminal holds text that is not sent." : open ? "One answer needs your own words." : many && missing ? `${missing} to answer` : "");
     return v_flex().w_full().px(11).py(9).gap(9).border_t(1).border_color(t.border).bg(tint(t.accent, "0d"))
       .children(questions.map((q, i) => v_flex().w_full().gap(5)
-        .child(div().w_full().whitespace_normal().text_size(12.5).line_height("18px").font_medium().text_color(t.foreground).child(many ? `${i + 1}. ${q.question}` : q.question))
+        .child(div().w_full().whitespace_normal().text_size(12.5 * this.scale).line_height(`${18 * this.scale}px`).font_medium().text_color(t.foreground).child(many ? `${i + 1}. ${q.question}` : q.question))
         .children(q.options.map((label, n) => option(i, label, n)))))
       .child(h_flex().w_full().gap(6).items_center()
-        .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(entry.error ? t.blocked : t.dim).child(note))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(11 * this.scale).text_color(entry.error ? t.blocked : t.dim).child(note))
         .child(small("ask-close", "Dismiss", !sending, () => { if (!a.demo) this.closeQuestions(a, entry); }))
         .child(small("ask-edit", "Edit in Reply", !sending, (cx) => { if (!a.demo) this.openReply(a, cx, answerText(questions, this.picked(entry))); }))
         .when(many && !open, (e) => e.child(small("ask-send", "Send", !sending && !missing, (cx) => this.sendPicked(a, entry, cx), true))));
@@ -592,10 +636,10 @@ export default class AgentWall extends View {
     if (!r?.open) {
       const draft = r?.last.trim(), sent = r && Date.now() - r.sentAt < SENT_MS;
       if (!always && !draft && !sent) return [];
-      return [h_flex().id(`aw-reply-${a.address}`).w_full().h(30).px(11).gap(7).items_center().border_t(1).border_color(t.border).cursor_text()
+      return [h_flex().id(`aw-reply-${a.address}`).w_full().min_h(30 * this.scale).px(11).gap(7).items_center().border_t(1).border_color(t.border).cursor_text()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.openReply(a, cx); })
         .child(svg(icon(sent ? "check" : "reply")).size(12).flex_none().text_color(sent ? t.accent : t.dim))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(draft ? t.foreground : t.dim)
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5 * this.scale).text_color(draft ? t.foreground : t.dim)
           .child(sent ? "Sent" : draft ? `Draft: ${draft.replace(/\s+/g, " ")}` : "Reply…"))];
     }
     const note = r.error ?? (r.busy ? "Sending. It waits while the terminal holds text that is not sent." : null);
@@ -604,26 +648,26 @@ export default class AgentWall extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeReply(r, cx); } })
       .child(h_flex().w_full().gap(6).items_end()
         .child(div().flex_1().min_w(0).px(8).py(5).rounded(7).border_1().border_color(t.input ?? t.border).bg(t.background)
-          .child(Textarea.new(r.state).w_full().text_size(12).text_color(t.foreground)))
+          .child(Textarea.new(r.state).w_full().text_size(12 * this.scale).text_color(t.foreground)))
         .child(r.busy ? div().size(26).flex_none().flex().items_center().justify_center().child(svg(icon("spinner")).size(14).text_color(t.accent).spin(900))
           : iconButton(t, `aw-send-${a.address}`, "send", (cx) => this.reply(a.address, r, r.state.value(), cx), { tooltip: "Send", size: 26, glyph: 14, active: Boolean(r.last.trim()) }))
         .child(iconButton(t, `aw-reply-close-${a.address}`, "close", (cx) => this.closeReply(r, cx), { tooltip: "Close. The text stays.", size: 26, glyph: 12 })))
-      .when(Boolean(note), (e) => e.child(div().w_full().whitespace_normal().text_size(11).text_color(r.error ? t.blocked : t.dim).child(note)))];
+      .when(Boolean(note), (e) => e.child(div().w_full().whitespace_normal().text_size(11 * this.scale).text_color(r.error ? t.blocked : t.dim).child(note)))];
   }
 
   subRow(t, a, s) {
-    return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().h(26).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
+    return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().min_h(26 * this.scale).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
       .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }); })
       .child(this.mark(t, s.status))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(s.name))
-      .child(div().text_size(10.5).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5 * this.scale).text_color(t.muted).child(s.name))
+      .child(div().text_size(10.5 * this.scale).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
   }
 
   card(t, { a, subs }, width, extra) {
     const asked = a.asks ? this.questionsOf(a) : null, prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
     return this.frame(t, a, width).child(this.header(t, a, false, extra))
-      .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
+      .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11 * this.scale).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
       .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
       .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
       .when(Boolean(asked), (e) => e.child(this.questionBox(t, a, asked)))
@@ -654,7 +698,9 @@ export default class AgentWall extends View {
   wall(t, cx) {
     const d = this.data(), idle = showIdle() ? d.idle : [], hidden = showHidden() ? d.hidden : [];
     if (!shared(KEY_DEMO)) setAgentOrder([...d.main, ...d.idle].filter((c) => !c.a.offline).map((c) => c.a.address));
-    const { card: width } = gridOf(Math.max(0, this.width - PAD * 2 - SCROLLBAR), { gap: GAP });
+    this.scale = Math.max(80, Math.min(160, Number(shared("agent-wall.fontScale")) || 100)) / 100;
+    const min = Math.max(280, Math.min(960, Number(shared("agent-wall.width")) || 360));
+    const { card: width } = gridOf(Math.max(0, this.width - PAD * 2 - SCROLLBAR), { min, gap: GAP });
     const row = (children) => h_flex().w_full().flex_wrap().items_start().gap(GAP).children(children);
     const query = String(shared(KEY_QUERY) ?? "").trim();
     const nothing = !d.main.length && !idle.length && !hidden.length;

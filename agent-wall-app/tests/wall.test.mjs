@@ -111,3 +111,15 @@ test("grid: at least 1 column, cards fill the width", () => {
   assert.deepEqual(gridOf(300), { cols: 1, card: 300 });
   assert.deepEqual(gridOf(1116), { cols: 3, card: 364 });
 });
+
+test("the wall checks for Codex pickers between turns without polling all idle agents", async () => {
+  let now = 0;
+  const reader = new ScreenReader(async () => "", () => now);
+  const list = [{ address: "a", status: "idle", watchPicker: true }, { address: "b", status: "idle" }];
+  await reader.tick(list, () => {});
+  now = 1500;
+  await reader.tick(list, () => {}); // One final frame after a status change.
+  now = 4500;
+  assert.deepEqual(reader.due(list).map((a) => a.address), ["a"]);
+  assert.deepEqual(gridOf(1116, { min: 480 }), { cols: 2, card: 552 });
+});

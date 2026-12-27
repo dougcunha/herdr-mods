@@ -108,8 +108,31 @@ function claude(lines) {
   return finish({ kind: "permission", title: head.join(" · "), text, body: dedent(inner).join("\n"), options: found.options });
 }
 
+/** A single-choice picker has a question above the numbered rows and its own footer. */
+function codexPicker(menu) {
+  const found = readOptions(menu, "›");
+  if (!found) return null;
+  const head = trimBlank(menu.slice(0, found.at));
+  let start = head.length - 1;
+  while (start >= 0 && head[start].trim()) start--;
+  const question = head.slice(start + 1);
+  if (!question.length || !question.every((l) => /^  \S/.test(l) && !CUT.test(l)) || !question.at(-1).endsWith("?")) return null;
+  const rows = menu.slice(found.at);
+  if (rows.filter((l) => /^(?:› |  )\d\. /.test(l)).length !== found.options.length) return null;
+  if (rows.some((l) => l && !/^(?:› |  )\d\. \S|^ {6,}\S/.test(l))) return null;
+  for (const o of found.options) {
+    const split = /^(.*?) {2,}(\S.*)$/.exec(o.label);
+    if (split) {
+      o.label = split[1];
+      o.more = [split[2], o.more].filter(Boolean).join(" ");
+    }
+  }
+  return finish({ kind: "question", title: "Question", text: question.map((l) => l.trim()).join(" "), body: "", options: found.options });
+}
+
 /** Codex has no frame around the menu. Only its command menu shows all that the person approves. */
 function codex(lines) {
+  if (/^  enter select\s+·\s+esc back$/i.test(lines.at(-1))) return codexPicker(lines.slice(0, -1));
   if (lines[lines.length - 1] !== "  Press enter to confirm or esc to cancel") return null;
   const TITLE = "  Would you like to run the following command?";
   const tops = lines.flatMap((l, i) => (l === TITLE ? [i] : []));
@@ -120,6 +143,9 @@ function codex(lines) {
   if (inner.filter((l) => /^ {2}\$ \S/.test(l)).length < 1) return null;
   return finish({ kind: "permission", title: "Command", text: TITLE.trim(), body: dedent(inner).join("\n"), options: found.options });
 }
+
+// Codex can open a picker between turns without changing its reported status.
+export const betweenTurns = (app, state) => app === "codex" && (state === "idle" || state === "done");
 
 const READERS = { "claude-code": claude, codex };
 

@@ -1,8 +1,32 @@
 {
   "app": "agent-wall-app",
-  "description": "A layout that shows every agent as a card with the last lines of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and a Reply field sends text to an agent. It can also find the questions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
+  "description": "A layout that shows every agent as a card with a color preview of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code and Codex, and a Reply field sends text to an agent. It can also find the questions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
   "settings": [
+    {
+      "id": "width",
+      "type": "number",
+      "key": "agent-wall.width",
+      "default": 360,
+      "min": 280,
+      "max": 960,
+      "step": 20,
+      "unit": "px",
+      "label": "Minimum card width",
+      "hint": "Wider cards fit fewer columns. Cards share any extra space."
+    },
+    {
+      "id": "fontScale",
+      "type": "number",
+      "key": "agent-wall.fontScale",
+      "default": 100,
+      "min": 80,
+      "max": 160,
+      "step": 5,
+      "unit": "%",
+      "label": "Card font size",
+      "hint": "Scale all text inside cards, including questions, replies and terminal lines."
+    },
     {
       "id": "lines",
       "type": "enum",

@@ -107,3 +107,32 @@ test("answer: presses nothing when something is different", async () => {
   assert.equal(typeof (await ask(f, "9")), "string");
   assert.deepEqual(f.pressed(), []);
 });
+
+test("codex: the new conversation picker separates labels and descriptions", () => {
+  const text = screen("codex-worktree"), p = readPrompt("codex", text);
+  assert.equal(p.kind, "question");
+  assert.equal(p.text, "Where should the new conversation run?");
+  assert.deepEqual(p.options.map((o) => o.label), ["Use current Git worktree", "Create new Git worktree"]);
+  assert.equal(p.options[0].about, "Keep using the current working directory");
+  const moved = text.replace("› 1.", "  1.").replace("  2.", "› 2.");
+  assert.equal(readPrompt("codex", moved).sig, p.sig);
+  for (const bad of [text.replace("›", " "), text.replace("2.", "3."), text.replace("esc back", "esc cancel"),
+    text.replace("run?", "run…"), text + "other output", text.replace("Create new", "[ ] Create new")]) {
+    assert.equal(readPrompt("codex", bad), null);
+  }
+});
+
+test("codex: a picker between turns still needs a fresh screen and a valid option", async () => {
+  const text = screen("codex-worktree"), prompt = readPrompt("codex", text);
+  const answer = (f) => sendAnswer(f.hc, { address: "t1", app: "codex", prompt, key: "2" });
+  for (const state of ["idle", "done", "blocked"]) {
+    const f = fake({ status: { state, app: "codex" }, text });
+    assert.equal(await answer(f), null);
+    assert.deepEqual(f.pressed(), ["keys t1 2"]);
+  }
+  for (const [state, current] of [["working", text], ["idle", text.replace("separate", "different")], ["done", screen("codex-command")]]) {
+    const f = fake({ status: { state, app: "codex" }, text: current });
+    assert.ok(await answer(f));
+    assert.deepEqual(f.pressed(), []);
+  }
+});

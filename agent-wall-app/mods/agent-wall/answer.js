@@ -1,6 +1,6 @@
 // Sends a Quick Answer: looks at the terminal again, and presses the key only when the same Prompt is still there.
 // `hc` comes from the caller, so a plain Node script can test it.
-import { readPrompt } from "./prompts.js";
+import { betweenTurns, readPrompt } from "./prompts.js";
 
 const CHANGED = "The question changed. Read it again.";
 
@@ -12,7 +12,8 @@ export async function sendAnswer(hc, { address, app, prompt, key }) {
     if (r?.code !== 0) throw new Error(r?.stderr);
     status = JSON.parse(r.stdout).status;
   } catch { return "Cannot reach this terminal."; }
-  if (status?.state !== "blocked") return "The agent does not wait for an answer now.";
+  const picker = status?.app === app && betweenTurns(app, status.state) && prompt.kind === "question";
+  if (!picker && status?.state !== "blocked") return "The agent does not wait for an answer now.";
   if (status.app && status.app !== app) return CHANGED;
   if (status.kind && status.kind !== prompt.kind) return CHANGED;
   // The read is the last step before the key press, so the time between them is as short as possible.
