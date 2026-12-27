@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
-import { agents, closeOverlay, exec, notify, openOverlay, shared, setShared } from "herdr";
+import { agents, closeOverlay, exec, notify, openOverlay, run, shared, setShared } from "herdr";
 import { MOD, icon, stop } from "./ui.js";
 import { canSend, commands, provider, updateCommands } from "./commands.js";
 import { canReply, sendReply } from "./reply.js";
@@ -8,10 +8,11 @@ import { canReply, sendReply } from "./reply.js";
 const KEY = "agent-wall.commands";
 const list = (id) => commands(shared(KEY), id);
 
-export function openCommands(a, at) {
+export function openCommands(a, at, actions, prefix) {
   const id = provider(a);
-  openOverlay({ mod: MOD, kind: "popup", at, width: 280, height: Math.min(10, list(id).menu.length) * 32 + 52,
-    props: { part: "commands", address: a.address, id, label: a.program?.name || id, disabled: !canReply(a), demo: Boolean(a.demo) } });
+  const rows = Math.min(10, actions.length + list(id).menu.length);
+  openOverlay({ mod: MOD, kind: "popup", at, width: 280, height: rows * 32 + 62,
+    props: { part: "commands", actions, prefix, address: a.address, id, label: a.program?.name || id, disabled: !canReply(a), demo: Boolean(a.demo) } });
 }
 
 function available(p) {
@@ -22,6 +23,7 @@ function available(p) {
 
 export function commandMenu(t, view) {
   const p = view.props, { menu, labels } = list(p.id);
+  const actions = p.actions;
   const enabled = available(p) && !view.busy;
   const close = () => closeOverlay(p.overlay);
   const send = (command, cx) => {
@@ -41,10 +43,16 @@ export function commandMenu(t, view) {
     .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted))
     .child(div().flex_1().min_w(0).truncate().child(label));
   return v_flex().w_full().p(5).gap(4)
-    .when(menu.length > 0, (e) => e.child(div().id("aw-command-list").w_full().h(32 * Math.min(10, menu.length)).overflow_y_scrollbar()
+    .when(actions.length > 0, (e) => e.child(v_flex().w_full().children(actions.map(({ id, icon, label }) =>
+      row("aw-action-" + id, icon, label, !view.busy, () => {
+        close();
+        run(MOD + "." + p.prefix + id);
+      })))))
+    .when(actions.length > 0 && menu.length > 0, (e) => e.child(div().h(1).bg(t.border)))
+    .when(menu.length > 0, (e) => e.child(div().id("aw-command-list").w_full().h(32 * Math.min(10 - actions.length, menu.length)).overflow_y_scrollbar()
       .child(v_flex().w_full().children(menu.map((cmd, i) =>
         row("aw-command-" + i, "send", labels.get(cmd), enabled, (cx) => send(cmd, cx)).tooltip(cmd))))))
-    .child(div().h(1).bg(t.border))
+    .when(actions.length + menu.length > 0, (e) => e.child(div().h(1).bg(t.border)))
     .child(row("aw-configure", "settings", view.busy ? "Sending…" : "Configure commands…", !view.busy, () => {
       close();
       openOverlay({ mod: MOD, kind: "dialog", width: 490, height: p.id ? 420 : 280,

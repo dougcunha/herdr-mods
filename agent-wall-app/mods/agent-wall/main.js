@@ -20,6 +20,7 @@ import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
+import { cardActions } from "./commands.js";
 import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 import { demoAgents } from "./demo.js";
 
@@ -172,7 +173,8 @@ export default class AgentWall extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = String(await nextCommand());
-        if (c === "demo") setShared(KEY_DEMO, !shared(KEY_DEMO));
+        if (c.startsWith("card-")) this.menuAction(c, cx);
+        else if (c === "demo") setShared(KEY_DEMO, !shared(KEY_DEMO));
         else if (c === "idle") setShared(KEY_IDLE, showIdle() ? false : null);
         else if (c === "questions") setShared(KEY_QUESTIONS, questionsOn() ? null : true);
         else if (c === "hidden") setShared(KEY_SHOW_HIDDEN, !showHidden());
@@ -483,31 +485,57 @@ export default class AgentWall extends View {
     return div().size(size).rounded(size * 0.32).flex_none().flex().items_center().justify_center().bg(p.tile || tint(t.foreground, "14")).child(inner);
   }
 
-  /** The buttons at the right end of the first row, while the pointer is on the card. */
-  actions(t, a, isHidden) {
-    const small = (id, symbol, tooltip, action, active) => iconButton(t, `aw-${id}-${a.address}`, symbol, action, { tooltip, size: 20, glyph: 12, active });
-    if (a.demo) return [];
-    if (isHidden) return [small("restore", "eye", "Show this agent again", () => restore(a.address), true)];
-    if (this.over !== a.address) return [];
-    return [
-      ...(a.status === "idle" && canReply(a) ? [small("reply", "reply", "Reply", (cx) => this.openReply(a, cx))] : []),
-      ...(a.wait ? [small("notwait", "check", "Not waiting", () => setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn }))] : []),
-      ...(a.tab && this.namer && !modOff("tab-namer") ? [small("rename", "pencil", "Rename the tab",
-        () => openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } }))] : []),
-      ...(a.pane && this.kanban && !modOff("kanban") ? [small("clone", "copy", "Duplicate this agent",
-        () => openOverlay({ mod: "kanban", kind: "popup", width: 270, height: 98, props: { part: "clone-menu", title: `Duplicate ${names(a).head}`, address: a.address } }))] : []),
-      ...(a.sub ? [] : [small("pin", "pin", a.pinned ? "Unpin" : "Pin to the top of its status", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), a.pinned)]),
-      small("hide", "eye-off", "Hide this agent", () => hide(a.address)),
-    ];
+
+  cardActions(a, hidden) {
+    return cardActions(a, {
+      hidden, expanded: this.open.has(a.address),
+      rename: this.namer && !modOff("tab-namer"), duplicate: this.kanban && !modOff("kanban"),
+    });
+  }
+
+  // The popup owns no draft or expansion state. Handle its selection in the wall.
+  menuAction(command, cx) {
+    const menu = this.cardMenu;
+    if (!menu || !command.startsWith(menu.prefix) || kitOff()) return;
+    this.cardMenu = null;
+    const d = this.data();
+    const card = [...d.main, ...d.idle, ...d.hidden].find(({ a }) => a.address === menu.address);
+    if (!card) return;
+    const id = command.slice(menu.prefix.length);
+    const action = this.cardActions(card.a, d.hidden.includes(card)).find((item) => item.id === id);
+    if (action && action.label === menu.labels[id]) this.act(card.a, id, cx);
+  }
+
+  act(a, id, cx) {
+    switch (id) {
+      case "restore": return restore(a.address);
+      case "reply": return this.openReply(a, cx);
+      case "notwait": return setShared(KEY_DISMISSED, { ...(shared(KEY_DISMISSED) ?? {}), [a.address]: a.wait.turn });
+      case "rename": return openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab: a.tab, terminal: a.address } });
+      case "clone": return openOverlay({ mod: "kanban", kind: "popup", width: 270, height: 98,
+        props: { part: "clone-menu", title: "Duplicate " + names(a).head, address: a.address } });
+      case "pin": return run("terminal.pin", { terminal: a.address, pinned: !a.pinned });
+      case "hide": return hide(a.address);
+      case "expand":
+        if (this.open.has(a.address)) this.open.delete(a.address); else this.open.add(a.address);
+        this.readScreens(cx);
+        cx.notify();
+    }
   }
 
   /** The box of a card. It has no click of its own: only the header and the Tail open the terminal, so a click on the
    *  Reply field, an answer or a sub-agent never reaches openTerminal. */
-  frame(t, a, width) {
+  frame(t, a, width, hidden = false) {
     const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
     return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
       .border_1().border_color(hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
-      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); openCommands(a, e.position); })
+      .on_mouse_down("right", (e, cx) => {
+        cx.stop_propagation();
+        const actions = this.cardActions(a, hidden);
+        const prefix = "card-" + Date.now() + "-";
+        this.cardMenu = { prefix, address: a.address, labels: Object.fromEntries(actions.map((item) => [item.id, item.label])) };
+        openCommands(a, e.position, actions, prefix);
+      })
       .when(hot, (e) => e.shadow_md())
       .when(Boolean(a.offline), (e) => e.opacity(0.6))
       .on_hover((on, cx) => {
@@ -516,7 +544,7 @@ export default class AgentWall extends View {
       });
   }
 
-  header(t, a, isHidden, extra = []) {
+  header(t, a, isHidden) {
     const { head, space } = names(a), machine = machineOf(a.address), color = statusColor(t, a.status);
     const sub = [a.sub && "Sub-agent", space !== head && space, a.branch].filter(Boolean).join(" · ");
     return h_flex().id(`aw-head-${a.address}`).w_full().px(11).py(9).gap(9).items_center().cursor_pointer()
@@ -525,8 +553,10 @@ export default class AgentWall extends View {
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().w_full().truncate().text_size(13 * this.scale).font_bold().text_color(t.foreground).child(head))
         .child(div().w_full().truncate().text_size(11 * this.scale).text_color(t.muted).child(sub || a.program?.name || a.app || "Agent")))
-      .children(this.actions(t, a, isHidden))
-      .children(extra)
+      .children(this.cardActions(a, isHidden)
+        .filter(({ id }) => isHidden || this.over === a.address || id === "expand")
+        .map(({ id, icon, label, active }) => iconButton(t, "aw-" + id + "-" + a.address, icon,
+          (cx) => this.act(a, id, cx), { tooltip: label, size: 20, glyph: 12, active })))
       .when(Boolean(a.asks), (e) => e.child(svg(icon("question")).size(14).flex_none().text_color(t.accent)))
       .when(Boolean(machine), (e) => e.child(machineChip(t, `aw-machine-${a.address}`, machine, this.scale)))
       .when(Boolean(a.pinned) && this.over !== a.address, (e) => e.child(svg(icon("pin")).size(11).flex_none().text_color(t.accent)))
@@ -664,9 +694,9 @@ export default class AgentWall extends View {
       .child(div().text_size(10.5 * this.scale).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
   }
 
-  card(t, { a, subs }, width, extra) {
+  card(t, { a, subs }, width) {
     const asked = a.asks ? this.questionsOf(a) : null, prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
-    return this.frame(t, a, width).child(this.header(t, a, false, extra))
+    return this.frame(t, a, width).child(this.header(t, a, false))
       .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11 * this.scale).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
       .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
       .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
@@ -676,16 +706,7 @@ export default class AgentWall extends View {
   }
 
   compactCard(t, { a, subs }, width, isHidden) {
-    const more = isHidden ? [] : [this.expandButton(t, a, false)];
-    return this.frame(t, a, width).child(this.header(t, a, isHidden, more)).children(isHidden ? [] : this.replyRow(t, a, false)).children(subs.map((s) => this.subRow(t, a, s)));
-  }
-
-  expandButton(t, a, isOpen) {
-    return iconButton(t, `aw-expand-${a.address}`, isOpen ? "chevron-up" : "chevron-down", (cx) => {
-      if (isOpen) this.open.delete(a.address); else this.open.add(a.address);
-      this.readScreens(cx);
-      cx.notify();
-    }, { tooltip: isOpen ? "Show less" : "Show the last lines", size: 20, glyph: 12 });
+    return this.frame(t, a, width, isHidden).child(this.header(t, a, isHidden)).children(isHidden ? [] : this.replyRow(t, a, false)).children(subs.map((s) => this.subRow(t, a, s)));
   }
 
   heading(t, label, count, action) {
@@ -716,7 +737,7 @@ export default class AgentWall extends View {
         .when(nothing, (e) => e.child(this.emptyState(t, d, query)))
         .when(d.main.length > 0, (e) => e.child(row(d.main.map((c) => this.card(t, c, width)))))
         .when(idle.length > 0, (e) => e.child(this.heading(t, "Idle", idle.length))
-          .child(row(idle.map((c) => (this.open.has(c.a.address) ? this.card(t, c, width, [this.expandButton(t, c.a, true)]) : this.compactCard(t, c, width, false))))))
+          .child(row(idle.map((c) => (this.open.has(c.a.address) ? this.card(t, c, width) : this.compactCard(t, c, width, false))))))
         .when(hidden.length > 0, (e) => e.child(this.heading(t, "Hidden", hidden.length, restoreAll))
           .child(row(hidden.map((c) => this.compactCard(t, c, width, true))))))));
   }

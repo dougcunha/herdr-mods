@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canSend, commands, provider, updateCommands } from "../mods/agent-wall/commands.js";
+import { canSend, cardActions, commands, provider, updateCommands } from "../mods/agent-wall/commands.js";
 import { sendReply } from "../mods/agent-wall/reply.js";
 
 test("exit is the editable default for every provider", () => {
@@ -53,4 +53,22 @@ test("only the command reaches hc as one literal argument", async () => {
     return { code: 0 };
   };
   assert.equal(await sendReply(exec, "remote/t5", menu[0]), null);
+});
+
+test("header and menu share the action order, including idle and hidden cards", () => {
+  const a = { status: "idle", tab: "tab", pane: "pane" };
+  const options = { rename: true, duplicate: true };
+  const actions = cardActions(a, options);
+  assert.deepEqual(actions.map((item) => item.id), ["reply", "rename", "clone", "pin", "hide", "expand"]);
+  assert.equal(actions.at(-1).label, "Show the last lines");
+  assert.equal(cardActions(a, { expanded: true }).at(-1).label, "Show less");
+  assert.deepEqual(cardActions(a, { ...options, hidden: true }).map((item) => item.id), ["restore"]);
+  assert.deepEqual(cardActions({ ...a, asks: true }, {}).map((item) => item.id), ["reply", "pin", "hide"]);
+});
+
+test("actions follow the agent state and available integrations", () => {
+  const a = { status: "waiting", wait: { turn: 5 }, tab: "tab", pane: "pane", pinned: true };
+  assert.deepEqual(cardActions(a, {}).map((item) => item.label), ["Not waiting", "Unpin", "Hide this agent"]);
+  assert.deepEqual(cardActions({ status: "blocked", sub: true }, {}).map((item) => item.id), ["hide"]);
+  assert.deepEqual(cardActions({ status: "idle", offline: true }, {}).map((item) => item.id), ["pin", "hide", "expand"]);
 });
