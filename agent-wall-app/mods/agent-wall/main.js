@@ -9,7 +9,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, layouts, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
-  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking } from "herdr";
+  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, focused } from "herdr";
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
@@ -100,17 +100,34 @@ function waitText(wait) {
 }
 
 /** The real terminal in a dialog over the wall. A dialog gives the keyboard to its terminal when it opens; a "window"
- *  does not, and `pane.focus` picks the pane in the tab. Esc goes to the agent: the X or a click beside it closes it. */
+ *  does not, and `pane.focus` picks the pane in the tab. The X, a click beside it or Esc (see onEscape) closes it. */
+let opened = null; // { id, terminal }: the last terminal dialog
 function openTerminal(a) {
   if (a.demo || a.offline) return;
   const title = { mod: MOD, props: { part: "title", terminal: a.address, ...names(a) } };
-  openOverlay({
+  const id = openOverlay({
     kind: "dialog", width: 0.72, height: 0.82,
     layout: { type: "column", background: "background", children: [
       { id: "agent-wall-title", type: "block", size: { px: 36 }, content: title },
       { id: "agent-wall-terminal", type: "block", content: { terminal: a.address } },
     ] },
   });
+  opened = { id, terminal: a.address };
+}
+
+/** A dialog leaves Esc to its terminal. This binding takes it first, only in the terminals of this layout: the
+ *  context names the layout, so the text fields and the other layouts keep their Esc. A binding cannot be removed,
+ *  so onEscape sends the key on when it is not for the dialog. */
+const ESCAPE = { keystroke: "escape", action: `${MOD}.escape`, context: "layout == agent-wall > Terminal" };
+const escToTerminal = () => shared("agent-wall.escToTerminal") === true;
+
+function onEscape() {
+  const f = focused();
+  // `pane` is set when no terminal block has the keyboard: the find bar of the dialog has it, and `terminal` is a
+  // terminal of the tab behind the dialog. Never send the key there.
+  const terminal = f?.pane ? null : f?.terminal;
+  if (opened && !kitOff() && !escToTerminal() && (!terminal || terminal === opened.terminal)) closeOverlay(opened.id);
+  else if (terminal) run("terminal.send_key", { keys: "escape", terminal });
 }
 
 const MENU_ROW = 32, MENU_PAD = 5; // px: the settings menu
@@ -122,6 +139,7 @@ export default class AgentWall extends View {
     this.part = ["bar", "title", "gear", "commands", "configure"].includes(this.props.part) ? this.props.part : "wall";
     if (this.part === "configure") return initCommands(this);
     if (this.part === "commands") return;
+    if (this.part === "title" && !escToTerminal()) cx.bind_keys([ESCAPE]);
     if (this.part === "title" || this.part === "gear") return;
     this.seen = new Map();
     this.tracker = new WaitingTracker({ hc, home, exec });
@@ -173,7 +191,8 @@ export default class AgentWall extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = String(await nextCommand());
-        if (c.startsWith("card-")) this.menuAction(c, cx);
+        if (c === "escape") onEscape();
+        else if (c.startsWith("card-")) this.menuAction(c, cx);
         else if (c === "demo") setShared(KEY_DEMO, !shared(KEY_DEMO));
         else if (c === "idle") setShared(KEY_IDLE, showIdle() ? false : null);
         else if (c === "questions") setShared(KEY_QUESTIONS, questionsOn() ? null : true);
@@ -849,7 +868,7 @@ export default class AgentWall extends View {
       .when(Boolean(status), (e) => e.child(this.mark(t, status)))
       .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(this.props.head ?? "Terminal"))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.props.space ?? ""))
-      .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: "Close the terminal. The agent keeps running.", size: 26, glyph: 13 }));
+      .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: `Close the terminal${escToTerminal() ? "" : " (Esc)"}. The agent keeps running.`, size: 26, glyph: 13 }));
   }
 
   render(cx) {
