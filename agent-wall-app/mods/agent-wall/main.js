@@ -15,7 +15,7 @@ import { agents, terminals, panes, spaces, machines, layouts, window, theme, pro
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, escButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
-import { finishColors, lineColors, wordsOf, previewOf, requestColors } from "./colors.js";
+import { finishColors, lineColors, wordsOf, previewOf, remember, requestColors } from "./colors.js";
 import { tailOf } from "./tail.js";
 import { betweenTurns, readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
@@ -621,8 +621,10 @@ export default class AgentWall extends View {
   tail(t, a) {
     const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
     const preview = previewOf(entry, a.status);
-    const lines = preview?.text == null ? [] : tailOf(preview.text, { app: a.app, status: a.status, count });
-    const colors = lineColors(lines, a.demo ? a.colors : preview?.colors);
+    const { lines, words } = remember(entry, [preview?.text ?? null, a.demo ? a.colors : preview?.colors, a.app, a.status, count], (text, rows, app, status, count) => {
+      const lines = text == null ? [] : tailOf(text, { app, status, count });
+      return { lines, words: lineColors(lines, rows).map((runs) => (runs?.some(([, c]) => c != null) ? wordsOf(runs) : null)) };
+    });
     const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
     const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
@@ -634,8 +636,8 @@ export default class AgentWall extends View {
       .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
       .children(lines.map((line, i) => {
         const row = div().w_full().flex_none().min_h(lineH).whitespace_normal();
-        if (!colors[i]) return row.child(line || " ");
-        return row.flex().flex_wrap().children(wordsOf(colors[i]).map(([part, c]) =>
+        if (!words[i]) return row.child(line || " ");
+        return row.flex().flex_wrap().children(words[i].map(([part, c]) =>
           div().max_w_full().text_color(typeof c === "number" ? t["ansi" + c] : c ?? t.foreground).child(part)));
       }))
       .when(Boolean(note), (e) => e.child(div().flex_none().text_color(t.blocked).child(note))));

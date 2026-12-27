@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coloredRows, finishColors, lineColors, previewOf, requestColors } from "../mods/agent-wall/colors.js";
+import { coloredRows, finishColors, lineColors, previewOf, remember, requestColors } from "../mods/agent-wall/colors.js";
 import { ScreenReader } from "../mods/agent-wall/reader.js";
 
 test("terminal foregrounds use the theme, 256-color palette and RGB, ignoring backgrounds and titles", () => {
@@ -58,4 +58,17 @@ test("late or missing colors cannot freeze the preview, overwrite new text or co
   const preview = previewOf(entry, "working");
   assert.equal(preview.text, "ready\nnew");
   assert.deepEqual(preview.colors, [[["ready", 2]]]);
+});
+
+test("a card keeps its lines until its screen, its status or the number of lines changes", () => {
+  const entry = {}, rows = [], calls = [];
+  const make = (...args) => { calls.push(args); return { args }; };
+  const first = remember(entry, ["screen", rows, 12], make);
+  assert.equal(remember(entry, ["screen", rows, 12], make), first);
+  assert.equal(calls.length, 1);
+  assert.notEqual(remember(entry, ["screen 2", rows, 12], make), first);
+  remember(entry, ["screen 2", [], 12], make);
+  assert.equal(calls.length, 3);
+  remember(null, ["screen"], make); // no entry yet: nothing to keep it on
+  assert.equal(calls.length, 4);
 });

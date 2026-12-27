@@ -52,14 +52,22 @@ const MIN_PANE_ROWS = 8, MIN_PANE_COL = 20;
 const WIDE = /\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/u;
 const NO_WIDTH = /[\p{M}\u200d]/u;
 
+/** The columns of 1 character. The regular expressions are slow in Herdr, so the common characters do not use them. */
+function widthOf(ch) {
+  const code = ch.codePointAt(0);
+  if (code < 0x300 || (code >= 0x2500 && code < 0x25a0)) return 1; // Latin text, lines and blocks
+  return NO_WIDTH.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1;
+}
+
 /** The "│" characters of a line: the index in the text and the column on the screen. */
 function barsOf(line) {
   const bars = [];
+  if (!line.includes("│")) return bars;
   let at = 0, col = 0;
   for (const ch of line) {
     if (ch === "│" && col >= MIN_PANE_COL) bars.push({ at, col });
     at += ch.length;
-    col += NO_WIDTH.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1;
+    col += widthOf(ch);
   }
   return bars;
 }
@@ -73,6 +81,7 @@ const barAt = (bars, col, exact) => bars.find((b) => b.col === col) ?? (exact ? 
  * `exact`: cuts a row only at exactly that column, so no text of a menu can go away with the pane.
  */
 export function withoutSidePane(lines, exact = false) {
+  if (!barsOf(lines.at(-1) ?? "").length) return lines;
   const bars = lines.map(barsOf);
   let col = -1, best = MIN_PANE_ROWS - 1;
   for (const b of bars.at(-1) ?? []) {

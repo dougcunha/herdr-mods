@@ -101,6 +101,16 @@ export function finishColors({ entry, text, sig, revision }, rows) {
   entry.preview = { text, sig, revision, colors };
 }
 
+/** Keeps the last result of `make(...args)` on `owner`, until one of `args` changes. Herdr stops a render after about
+ *  50 ms, and the wall renders again for each change of one card, so a card must not read its whole screen each time. */
+export function remember(owner, args, make) {
+  const last = owner?.shown;
+  if (last && last.args.length === args.length && args.every((x, i) => x === last.args[i])) return last.value;
+  const value = make(...args);
+  if (owner) owner.shown = { args, value };
+  return value;
+}
+
 export function previewOf(entry, status) {
   const last = entry?.preview;
   if (!last) return entry;
