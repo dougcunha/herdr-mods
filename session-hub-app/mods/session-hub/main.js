@@ -301,7 +301,7 @@ export default class SessionHub extends View {
       .when(!compact, (e) => e
         .child(h_flex().size(34).rounded(10).bg(tint(t.accent, "20")).items_center().justify_center()
           .child(svg(icon("sessions")).size(21).text_color(t.accent)))
-        .child(div().mr(12).text_size(17).font_semibold().child("Session Hub")))
+        .child(div().mr(12).text_size(17).font_medium().child("Session Hub")))
       .child(h_flex().flex_1().min_w(0).h(35).px(11).gap(9).items_center().rounded(9).border_1().border_color(t.input).bg(t.background)
         .child(svg(icon("search")).size(16).flex_none().text_color(t.muted))
         .child(Input.new(this.query).flex_1().min_w(0).h_full().text_size(13))
@@ -352,7 +352,7 @@ export default class SessionHub extends View {
     return v_flex().w(Math.min(440, this.width * 0.38)).when(this.width < 800 || !this.row(), (e) => e.w_full())
       .flex_none().min_h(0).bg(t.background).border_r_1().border_color(t.border)
       .child(h_flex().flex_none().gap(5).px(14).py(12).items_center().flex_wrap()
-        .child(div().flex_1().font_semibold().text_size(14).child(`${total} session${total === 1 ? "" : "s"}`))
+        .child(div().flex_1().font_medium().text_size(14).child(`${total} session${total === 1 ? "" : "s"}`))
         .children(Object.entries(GROUPS).map(([id, [label]]) => chip(t, `g-${id}`, label, this.group === id, (cx) => {
           this.group = id; this.reveal(); cx.notify();
         }, { tooltip: `Group by ${label.toLowerCase()}` }))))
@@ -362,7 +362,7 @@ export default class SessionHub extends View {
           .when(!waiting && Boolean(this.query.value() || Object.keys(this.filter).length), (x) =>
             x.child(button(t, "empty-reset", "Clear search and filters", (cx) => this.reset(cx))))))
         .children(this.groups().flatMap(([name, list]) => [
-          h_flex().flex_none().gap(8).px(7).pt(10).pb(6).items_center().text_size(11.5).font_semibold().text_color(t.muted)
+          h_flex().flex_none().gap(8).px(7).pt(10).pb(6).items_center().text_size(11.5).font_medium().text_color(t.muted)
             .child(div().truncate().child(name.toUpperCase())).child(div().flex_1().h(1).bg(t.border)),
           ...list.map((r) => this.item(t, r)),
         ]))
@@ -380,7 +380,7 @@ export default class SessionHub extends View {
       .child(this.avatar(t, a))
       .child(v_flex().flex_1().min_w(0).gap(4)
         .child(h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold().text_color(r.deleted ? t.muted : t.foreground).child(titleOf(r)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_medium().text_color(r.deleted ? t.muted : t.foreground).child(titleOf(r)))
           .when(r.handoffs > 0, (e) => e.child(svg(icon("handoff")).size(13).flex_none().text_color(t.muted)))
           .when(r.favorite, (e) => e.child(svg(icon("star-on")).size(14).flex_none().text_color(t.ansi3))))
         .child(h_flex().gap(8).text_size(11.5).text_color(t.muted)
@@ -421,12 +421,12 @@ export default class SessionHub extends View {
         }, { symbol: "sessions" }))))
         .child(h_flex().items_center().gap(8).flex_none()
           .child(this.avatar(t, a))
-          .child(div().font_semibold().child(a.name))
+          .child(div().font_medium().child(a.name))
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(facts))
           .when(Boolean(live), (e) => e.child(this.label(t, "Running", t.ansi2)))
           .child(iconButton(t, "d-star", r.favorite ? "star-on" : "star", (cx) => this.mark({ favorite: !r.favorite }, cx),
             { tooltip: r.favorite ? "Remove from favorites" : "Add to favorites", color: r.favorite ? t.ansi3 : t.muted })))
-        .child(div().id("session-title").flex_none().text_size(20).font_semibold().truncate().tooltip(titleOf(r).slice(0, 500)).child(titleOf(r)))
+        .child(div().id("session-title").flex_none().text_size(20).font_medium().truncate().tooltip(titleOf(r).slice(0, 500)).child(titleOf(r)))
         .child(h_flex().flex_none().items_center().gap(7).text_color(t.muted)
           .child(svg(icon("folder")).size(14).flex_none())
           .child(div().id("session-folder").flex_1().min_w(0).truncate().tooltip(path).child(path))
@@ -467,14 +467,14 @@ export default class SessionHub extends View {
     const page = (id, label, from) => h_flex().justify_center().flex_none().child(button(t, id, label, (cx) => { this.from = from; cx.notify(); }));
     return box
       .child(h_flex().flex_none().gap(8).items_center().text_color(t.muted).text_size(11.5)
-        .child(div().font_semibold().child("CONVERSATION"))
+        .child(div().font_medium().child("CONVERSATION"))
         .child(div().flex_1().child(`${texts.length} message${texts.length === 1 ? "" : "s"}`))
         .when(to < texts.length, (e) => e.child(page("latest", "Latest messages", texts.length - TALK))))
       .when(this.from > 0, (e) => e.child(page("talk-before", `Earlier messages (${this.from})`, Math.max(0, this.from - TALK))))
       .children(texts.slice(this.from, to).map((m, i) => {
         const mine = m.role === "user", text = m.text.length > LONG ? `${m.text.slice(0, LONG)}\n\n… ${m.text.length - LONG} more characters` : m.text;
         return v_flex().flex_none().gap(6).px(13).when(mine, (e) => e.py(12).rounded(10).bg(tint(t.accent, "14")).border_l(3).border_color(t.accent))
-          .child(div().text_size(12).font_semibold().text_color(mine ? t.accent : t.foreground).child(mine ? "You" : AGENTS[r.agent].name))
+          .child(div().text_size(12).font_medium().text_color(mine ? t.accent : t.foreground).child(mine ? "You" : AGENTS[r.agent].name))
           .child(div().w_full().text_size(13.5).child(TextView.markdown(`talk-${r.key}-${this.from + i}`, text).raw_html(false).selectable(true)));
       }))
       .when(to < texts.length, (e) => e.child(page("talk-after", `Later messages (${texts.length - to})`, to)));
