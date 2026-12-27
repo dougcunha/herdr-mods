@@ -17,6 +17,32 @@
       ]
     },
     {
+      "id": "groupBy",
+      "type": "enum",
+      "key": "issues.groupBy",
+      "default": "epic",
+      "label": "Group by",
+      "hint": "Epic: grouped with parent issues and sub-tasks nested. Status: grouped by workflow status. None: flat list.",
+      "options": [
+        { "value": "epic", "label": "Epic" },
+        { "value": "status", "label": "Status" },
+        { "value": "none", "label": "None" }
+      ]
+    },
+    {
+      "id": "sortBy",
+      "type": "enum",
+      "key": "issues.sortBy",
+      "default": "updated",
+      "label": "Sort by",
+      "hint": "How issues are ordered (within each group when grouped).",
+      "options": [
+        { "value": "updated", "label": "Updated" },
+        { "value": "rank", "label": "Rank" },
+        { "value": "key", "label": "Key" }
+      ]
+    },
+    {
       "id": "repoOn",
       "type": "bool",
       "key": "issues.repoOn",

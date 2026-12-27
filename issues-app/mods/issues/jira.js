@@ -88,7 +88,9 @@ export async function metaFields(site) {
   const all = await fieldList(site);
   const sprint = all.find((f) => f.schema?.custom === "com.pyxis.greenhopper.jira:gh-sprint") ?? all.find((f) => /^sprint$/i.test(String(f.name ?? "")));
   const points = all.filter((f) => /^story ?points?( estimate)?$|^story point estimate$/i.test(String(f.name ?? "").trim())).map((f) => f.id);
-  return { sprint: sprint?.id ?? null, points };
+  const rank = all.find((f) => f.schema?.custom === "com.pyxis.greenhopper.jira:gh-lexo-rank")
+    ?? all.find((f) => /^rank$/i.test(String(f.name ?? "").trim()));
+  return { sprint: sprint?.id ?? null, points, rank: rank?.id ?? null };
 }
 function parseSprints(v) {
   return (Array.isArray(v) ? v : v ? [v] : []).map((s) => {
@@ -407,12 +409,14 @@ export async function setIssueIds(site, key, field, ids) {
 
 // Only what the list shows: raw issues (links with their whole target issues) make
 // every render slow enough for the app to interrupt it.
-function slim(i, site, sprintField, pointsFields = []) {
+function slim(i, site, sprintField, pointsFields = [], rankField = null) {
   const f = i.fields;
   const pts = pointsFields.map((id) => f[id]).find((v) => typeof v === "number") ?? null;
+  const rank = rankField && typeof f[rankField] === "string" ? f[rankField] : null;
   return {
     key: i.key, site,
     reopened: false,
+    rank,
     // For the Sprint and Next sprint chips. Null: no sprint, or a site without a Sprint field.
     sprint: sprintField ? sprintOf(f[sprintField]) : null,
     // Story points for the list row. Null: not estimated, or a site without a Story Points field.
@@ -435,9 +439,7 @@ function slim(i, site, sprintField, pointsFields = []) {
 // The JQL of the Sprint and Next sprint chips. It takes the place of a project filter that names
 // a sprint ("sprint in openSprints()" finds nothing between 2 sprints); an other filter stays.
 const SPRINT_JQL = { current: "sprint in openSprints()", next: "sprint in futureSprints()" };
-// Old links saved this as the default, so it does not filter. The "Current sprint" preset saves it
-// in parentheses, which does.
-const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+openSprints\(\)\s*$/i;
+const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+(openSprints|futureSprints)\(\)\s*$/i;
 const projectFilter = (p) => (p.filter && !BARE_SPRINT_FILTER.test(p.filter) ? p.filter : "");
 const narrowed = (p, sprint) => {
   const own = SPRINT_JQL[sprint];
@@ -450,7 +452,7 @@ function slimParent(p, site) {
   const f = p?.fields;
   if (!p?.key || !f?.summary) return null;
   return {
-    key: p.key, site, sprint: null, points: null, assignees: [], author: null, blocked: false, reopened: false,
+    key: p.key, site, sprint: null, points: null, rank: null, assignees: [], author: null, blocked: false, reopened: false,
     fields: {
       summary: f.summary, updated: "", labels: [],
       status: f.status && { name: f.status.name, statusCategory: { key: f.status.statusCategory?.key } },
@@ -461,21 +463,21 @@ function slimParent(p, site) {
   };
 }
 
-async function fetchParents(site, keys, sprintField, pointsFields = []) {
-  const fields = [...new Set([...FIELDS, ...(sprintField ? [sprintField] : []), ...pointsFields])];
+async function fetchParents(site, keys, sprintField, pointsFields = [], rankField = null) {
+  const fields = [...new Set([...FIELDS, ...(sprintField ? [sprintField] : []), ...pointsFields, ...(rankField ? [rankField] : [])])];
   const out = [];
   for (let n = 0; n < keys.length; n += 50) {
     const chunk = keys.slice(n, n + 50);
     const jql = `key in (${chunk.map((k) => `"${k}"`).join(",")})`;
     const page = await call(site, "/rest/api/3/search/jql", { jql, fields, maxResults: 50 }).catch(() => null);
-    if (page?.issues) out.push(...page.issues.map((i) => slim(i, site, sprintField, pointsFields)));
+    if (page?.issues) out.push(...page.issues.map((i) => slim(i, site, sprintField, pointsFields, rankField)));
   }
   return out;
 }
 
 // When a JQL filter (such as `sprint in openSprints()`) excludes epics or parent issues,
 // fetch those missing parents so the tree stays intact.
-async function withParents(site, issues, sprintField, pointsFields, fallbacks) {
+async function withParents(site, issues, sprintField, pointsFields, fallbacks, rankField = null) {
   const byKey = new Map(issues.map((i) => [i.key, i]));
   const extra = new Map();
   let frontier = issues;
@@ -483,11 +485,15 @@ async function withParents(site, issues, sprintField, pointsFields, fallbacks) {
     const missing = [...new Set(frontier.map((i) => i.fields.parent?.key)
       .filter((k) => k && /^[A-Z][A-Z0-9_]+-\d+$/.test(k) && !byKey.has(k)))];
     if (!missing.length) break;
-    const fetched = await fetchParents(site, missing, sprintField, pointsFields);
+    const fetched = await fetchParents(site, missing, sprintField, pointsFields, rankField);
     const got = new Map(fetched.map((i) => [i.key, i]));
     for (const k of missing) {
-      const item = got.get(k) ?? fallbacks.get(k);
-      if (item && !byKey.has(k)) { byKey.set(k, item); extra.set(k, item); }
+      const rawItem = got.get(k) ?? fallbacks.get(k);
+      if (rawItem && !byKey.has(k)) {
+        const item = { ...rawItem, parentOnly: true };
+        byKey.set(k, item);
+        extra.set(k, item);
+      }
     }
     frontier = [...got.values()];
     if (!frontier.length) break;
@@ -577,14 +583,15 @@ async function reopenedKeys(p, baseJql, { extra = [], from = [] } = {}) {
 // `sprint` ("current" | "next", optional): only the issues of the open sprints or of the future sprints.
 // `components` (optional): exact Jira component names (components.js resolveComponents); only the issues that have one of them.
 // `reopened` (optional): `{ extra, from }` extra status lists for reopened history detection.
-export async function search(p, order, sprint = null, components = null, reopened = {}) {
+export async function search(p, order, sprint = null, components = null, reopened = {}, sort = null) {
   // The list must load on a site without a Sprint or Story Points field too.
   const mf = await metaFields(p.site).catch(() => null);
   const sprintField = mf?.sprint ?? null;
   const pointsFields = mf?.points ?? [];
-  const fields = [...new Set([...FIELDS, ...(sprintField ? [sprintField] : []), ...pointsFields])];
+  const rankField = mf?.rank ?? null;
+  const fields = [...new Set([...FIELDS, ...(sprintField ? [sprintField] : []), ...pointsFields, ...(rankField ? [rankField] : [])])];
   const baseJql = `project = "${p.key}" AND statusCategory != Done${narrowed(p, sprint)}${components?.length ? ` AND ${componentJql(components)}` : ""}`;
-  const jql = `${baseJql} ORDER BY ${order === "backlog" ? "Rank ASC" : "updated DESC"}`;
+  const jql = `${baseJql} ORDER BY ${order === "backlog" || sort === "rank" ? "Rank ASC" : "updated DESC"}`;
   const reopenedPromise = reopenedKeys(p, baseJql, reopened).catch(() => new Set());
   const issues = [];
   const fallbacks = new Map();
@@ -592,14 +599,14 @@ export async function search(p, order, sprint = null, components = null, reopene
   do {
     const page = await call(p.site, "/rest/api/3/search/jql", { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
     for (const raw of page.issues ?? []) {
-      issues.push(slim(raw, p.site, sprintField, pointsFields));
+      issues.push(slim(raw, p.site, sprintField, pointsFields, rankField));
       const fb = slimParent(raw.fields?.parent, p.site);
       if (fb && !fallbacks.has(fb.key)) fallbacks.set(fb.key, fb);
     }
     nextPageToken = page.isLast ? null : page.nextPageToken;
   } while (nextPageToken && issues.length < CAP);
   const capped = Boolean(nextPageToken);
-  const full = await withParents(p.site, issues.slice(0, CAP), sprintField, pointsFields, fallbacks);
+  const full = await withParents(p.site, issues.slice(0, CAP), sprintField, pointsFields, fallbacks, rankField);
   const reopenedSet = await reopenedPromise;
   for (const i of full) i.reopened = reopenedSet.has(i.key) || isReopenedStatus(i.fields.status?.name, reopened.extra);
   return { issues: full, capped };

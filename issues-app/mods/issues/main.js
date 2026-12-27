@@ -36,7 +36,7 @@ import { FieldMenu } from "./field-menu.js";
 import { saveAttachments, fileNames, isArchive, sizeText, shownPath, openFolder } from "./attachments.js";
 import { RowMenu, rowAction } from "./row-menu.js";
 const ROW_ACTION = rowAction("issues");
-import { context, activeSpace, knownSites, defaultJira, openLinkDialog, openComponentsDialog, openActionsMenu, openActionsConfigDialog, openActionLogDialog, pref, openSettings, settingsMenu, PAGE, asSplit, pageMode, openPageDialog, pageDialog, splitView, drawn, openAgentDialog, writeIcons, icon, issueKind, kindColor, avatar, segmented, fs, readSizes, openUrl, agentSpaces, agentChip, mostUrgent, liveAgent, AGENT_STATUS, goToSpace, migrateSettings, imagesAsLinks, inDockDialog, iconButton, button, chip, loadPeople, tint } from "./links.js";
+import { context, activeSpace, knownSites, defaultJira, openLinkDialog, openComponentsDialog, openActionsMenu, openActionsConfigDialog, openActionLogDialog, pref, setPref, openSettings, settingsMenu, PAGE, asSplit, pageMode, openPageDialog, pageDialog, splitView, drawn, openAgentDialog, writeIcons, icon, issueKind, kindColor, avatar, segmented, fs, readSizes, openUrl, agentSpaces, agentChip, mostUrgent, liveAgent, AGENT_STATUS, goToSpace, migrateSettings, imagesAsLinks, inDockDialog, iconButton, button, chip, loadPeople, tint } from "./links.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -93,6 +93,9 @@ function dueText(d) {
 // The settings (Settings tab of PowerMods): the list's order (shared "issues.order") and where a page opens ("issues.page").
 const split = () => asSplit("issues");
 const order = () => (pref("issues", "order") === "backlog" ? "backlog" : "priority");
+const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return v === "status" || v === "none" ? v : "epic"; };
+const sortBy = () => { const v = pref("issues", "sortBy", null); return v === "rank" || v === "key" || v === "updated" ? v : (order() === "backlog" ? "rank" : "updated"); };
+const sortDir = (by = sortBy()) => { const v = pref("issues", "sortDir", null); return v === "asc" || v === "desc" ? v : (by === "updated" ? "desc" : "asc"); };
 // The list's space and every link: either changing means another project.
 const REPO_ON = "issues.repoOn";
 const repoFilter = () => shared(REPO_ON) === true;
@@ -417,7 +420,7 @@ export default class SpaceIssues extends View {
             if (!components.length) { missed.push(...wanted); return { issues: [], capped: false }; }
             for (const n of components) used.add(n);
           }
-          return search(p, order(), sprint, components, reopenedOpts());
+          return search(p, order(), sprint, components, reopenedOpts(), sortBy());
         }));
         if (!current()) return;
         // Every project missed: the list says which names it looked for.
@@ -718,11 +721,12 @@ export default class SpaceIssues extends View {
   items() {
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
-    const k = `${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}`;
+    const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
+    const k = `${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
-      const reopenedCount = this.issues.reduce((n, i) => (!isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
-      const groups = rows(this.issues, (i) => matches(this.hay.get(i.key), ws) && this.keep(i), order(), (i) => collapsed.has(i));
+      const reopenedCount = this.issues.reduce((n, i) => (!i.parentOnly && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
+      const groups = rows(this.issues, (i) => matches(this.hay.get(i.key), ws) && this.keep(i), order(), (i) => collapsed.has(i), { groupBy: curGroup, sortBy: curSort, sortDir: curDir });
       const items = [];
       // The issue the shown branch names, pinned on top (it stays in its own group too).
       // Only when it passes the search and the filter too.
@@ -733,8 +737,8 @@ export default class SpaceIssues extends View {
       for (const g of groups) {
         if (left <= 0) break;
         const shown = g.rows.slice(0, left); left -= shown.length;
-        items.push({ key: `group-${g.id}`, group: { label: g.label, count: String(g.total) } },
-          ...shown.map((r) => ({ key: `issue-${r.issue.key}`, data: this.data.get(r.issue.key), issue: r.issue, depth: r.depth, hasKids: r.hasKids, collapsed: r.collapsed, hidden: r.hidden, parent: r.parent })));
+        if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total) } });
+        items.push(...shown.map((r) => ({ key: `issue-${r.issue.key}`, data: this.data.get(r.issue.key), issue: r.issue, depth: r.depth, hasKids: r.hasKids, collapsed: r.collapsed, hidden: r.hidden, parent: r.parent })));
       }
       const flat = groups.flatMap((g) => g.rows.map((r) => r.issue));
       const tree = groups.some((g) => g.rows.some((r) => r.hasKids));
@@ -1675,6 +1679,8 @@ export default class SpaceIssues extends View {
       .child("Reopened")
       .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
     // A wrapped row: the sprint chips go under the filters in a narrow panel. GitHub has no sprints.
+    const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
+    const sortLabel = (id, label) => (curSort === id ? `${label} ${curDir === "asc" ? "↑" : "↓"}` : label);
     const filters = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
       this.filter = id;
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
@@ -1685,6 +1691,15 @@ export default class SpaceIssues extends View {
         .child(chip(t, "repo", "Repo", repoFilter(), (cx) => this.pickRepo(cx))
           .tooltip(repoFilter() && this.repoNames.length ? `Jira components: ${this.repoNames.join(", ")}` : "Only the issues of this repository: its Jira component (the folder name, or the components line of .herdr/jira.toml)"))
         .child(reopenedChip))
+      .child(h_flex().gap(5).items_center()
+        .child(div().text_size(fs.tiny).text_color(t.muted).child("Group"))
+        .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false)))
+      .child(h_flex().gap(5).items_center()
+        .child(div().text_size(fs.tiny).text_color(t.muted).child("Sort"))
+        .child(segmented("sort", [["rank", sortLabel("rank", "Rank")], ["key", sortLabel("key", "Key")], ["updated", sortLabel("updated", "Updated")]], curSort, (v) => {
+          if (v === curSort) setPref("issues", "sortDir", curDir === "asc" ? "desc" : "asc");
+          else { setPref("issues", "sortBy", v); setPref("issues", "sortDir", v === "updated" ? "desc" : "asc"); }
+        }, t, false)))
       .when(tree, (e) => e.child(iconButton(t, "tree-fold", allCollapsed ? "chevrons-up-down" : "chevrons-down-up",
         (cx) => this.foldAll(!allCollapsed, cx), { tooltip: allCollapsed ? "Expand all" : "Collapse all" })));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
