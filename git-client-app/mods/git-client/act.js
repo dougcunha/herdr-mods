@@ -42,7 +42,7 @@ export async function perform(action, values, ctx, { toast = true, quiet = false
       return { ...result, message: error.summary, error };
     }
     if (!quiet) notify({ title: doneText(action, values), level: "success", timeout: 3000 });
-    return { ok: true };
+    return result;
   } catch (e) {
     const error = describeError(action, String(e?.message ?? e), values);
     if (toast) openErrorDialog(error, ctx);
@@ -71,6 +71,10 @@ async function viaCore(action, values, ctx, { quiet }) {
 export function openDialog(action, ctx) {
   if (action.type === "mergeAgent") {
     openOverlay({ mod: "git-client", kind: "dialog", width: 640, height: 560, props: { role: "agent", ctx, merge: action } });
+    return true;
+  }
+  if (action.type === "createPr") {
+    openOverlay({ mod: "git-client", kind: "dialog", width: 660, height: 600, props: { role: "pr", action, ctx } });
     return true;
   }
   if (action.type === "addWorktree") {

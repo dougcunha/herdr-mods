@@ -4,7 +4,7 @@
 // and appendLine(file, line), for the ignore files of a local repository.
 import { READ, commandsFor, gitError, ignoreLine, ignoreChoices, parseUnmerged } from "./git.js";
 import { describeError } from "./errors.js";
-import { prCommandsFor, formatGhError } from "./pr-providers.js";
+import { prCommandsFor, prCreateArgs, prUrlIn, formatGhError } from "./pr-providers.js";
 
 const fail = (action, raw, values) => {
   const error = describeError(action, raw, values);
@@ -40,6 +40,19 @@ export async function executeAction(action, values, ctx, exec, io = null) {
       await git(["fetch", "--all", ...(values.prune === false ? [] : ["--prune"])]).catch(() => null);
     }
     return { ok: true };
+  }
+  if (action.type === "prCreate") {
+    let result;
+    try {
+      result = await exec("gh", prCreateArgs(action, values), { cwd: ctx.root, on: ctx.on, timeout: 60000 });
+    } catch (e) {
+      return fail(action, formatGhError(e?.message ?? e), values);
+    }
+    const url = prUrlIn(result.stdout);
+    if (result.code === 0) return { ok: true, url: url ?? `https://github.com/${action.repo}/pulls` };
+    // gh names the pull request that is already open on its second line.
+    const open = /already exists/i.test(result.stderr) ? prUrlIn(result.stderr) : null;
+    return fail(action, open ? `This branch already has an open pull request: ${open}` : formatGhError(result.stderr || result.stdout), values);
   }
   if (HUNK[action.type]) return applyPatch(action.patch, HUNK[action.type], ctx, exec, io);
   if (action.type === "ignore") {

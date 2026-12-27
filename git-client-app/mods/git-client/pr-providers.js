@@ -67,7 +67,8 @@ export function resolvePrTarget({ remotes = [], spaceLink = null } = {}) {
 
 /**
  * The pull request that merges `from` into `to` (refs of the graph: { kind, name }), or null when they cannot make one.
- * Returns { url, push }: `push` is { name, remote, upstream } when the local branch has commits that its remote lacks.
+ * Returns { url, repo, base, head, headOwner, range, push }: `headOwner` is set when the branch is in a fork, `range`
+ * holds the full refs { base, head } for the diff, and `push` is { name, remote, upstream } when the local branch has commits that its remote lacks.
  * A local target means that branch in the repository of the PR section; a remote one means the repository of its remote.
  */
 export function prBetween(from, to, { target, remotes = [], tracking = null } = {}) {
@@ -80,10 +81,14 @@ export function prBetween(from, to, { target, remotes = [], tracking = null } = 
   };
 
   let base;
-  if (to.kind === "branch") base = { repo: target.repo, branch: to.name };
-  else if (to.kind === "remote") {
+  if (to.kind === "branch") {
+    // GitHub compares with its own copy of the target, which the local one can be behind.
+    const track = tracking?.get(to.name);
+    const copy = track && !track.gone && splitUpstream(track.upstream, names)?.branch === to.name;
+    base = { repo: target.repo, branch: to.name, ref: copy ? `refs/remotes/${track.upstream}` : `refs/heads/${to.name}` };
+  } else if (to.kind === "remote") {
     const up = splitUpstream(to.name, names);
-    base = up && { repo: slugOf(up.remote), branch: up.branch };
+    base = up && { repo: slugOf(up.remote), branch: up.branch, ref: `refs/remotes/${to.name}` };
   }
 
   let head, push = null;
@@ -93,17 +98,21 @@ export function prBetween(from, to, { target, remotes = [], tracking = null } = 
     // A new branch often tracks its base (origin/main): only an upstream of the same name is its pushed copy.
     const own = up?.branch === from.name;
     const remote = own ? up.remote : target.remote;
-    head = { repo: slugOf(remote), branch: from.name };
+    head = { repo: slugOf(remote), branch: from.name, ref: `refs/heads/${from.name}` };
     if (!own || track.ahead > 0) push = { name: from.name, remote, upstream: !up };
   } else if (from.kind === "remote") {
     const up = splitUpstream(from.name, names);
-    head = up && { repo: slugOf(up.remote), branch: up.branch };
+    head = up && { repo: slugOf(up.remote), branch: up.branch, ref: `refs/remotes/${from.name}` };
   }
 
   if (!base?.repo || !head?.repo) return null;
   const sameRepo = base.repo.toLowerCase() === head.repo.toLowerCase();
   if (sameRepo && base.branch === head.branch) return null;
-  return { url: provider.compareUrl(base.repo, head.branch, { base: base.branch, headRepo: sameRepo ? null : head.repo }), push };
+  return {
+    url: provider.compareUrl(base.repo, head.branch, { base: base.branch, headRepo: sameRepo ? null : head.repo }),
+    repo: base.repo, base: base.branch, head: head.branch, headOwner: sameRepo ? null : head.repo.split("/")[0],
+    range: { base: base.ref, head: head.ref }, push,
+  };
 }
 
 /** Aggregates GraphQL statusCheckRollup counts into { pass, fail, pending }. */
@@ -224,6 +233,18 @@ export function prCommandsFor(action, values = {}) {
       throw new Error("Unknown pull request action");
   }
 }
+
+/** The `gh` arguments that create a pull request. action: prBetween's answer. */
+export function prCreateArgs(action, { title, body = "", draft = false } = {}) {
+  if (!SLUG_RE.test(action?.repo ?? "")) throw new Error("Invalid repository slug");
+  if (!action.head || !action.base) throw new Error("Invalid branch");
+  if (!String(title ?? "").trim()) throw new Error("The pull request needs a title");
+  return ["pr", "create", "-R", action.repo, "--head", `${action.headOwner ? `${action.headOwner}:` : ""}${action.head}`,
+    "--base", action.base, `--title=${title}`, `--body=${body}`, ...(draft ? ["--draft"] : [])];
+}
+
+/** The address of the pull request in the output of `gh pr create`, or null. */
+export const prUrlIn = (output) => /https:\/\/\S+\/pull\/\d+/.exec(String(output ?? ""))?.[0] ?? null;
 
 export function formatGhError(raw) {
   const text = String(raw ?? "").trim();

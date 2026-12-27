@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 287 -->
+<!-- herdr-mods-setup-version: 288 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`

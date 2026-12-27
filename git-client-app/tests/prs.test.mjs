@@ -4,6 +4,8 @@ import {
   parseGitHubSlug,
   resolvePrTarget,
   prBetween,
+  prCreateArgs,
+  prUrlIn,
   countChecks,
   normalizeGitHubPr,
   prStatusInfo,
@@ -12,7 +14,8 @@ import {
   prCommandsFor,
   formatGhError,
 } from "../mods/git-client/pr-providers.js";
-import { menuFor, dialogFor, initialValues, doneText } from "../mods/git-client/git.js";
+import { executeAction } from "../mods/git-client/execute.js";
+import { menuFor, dialogFor, initialValues, doneText, prPrompt, parsePrReply } from "../mods/git-client/git.js";
 
 // ---- parseGitHubSlug
 {
@@ -200,8 +203,9 @@ import { menuFor, dialogFor, initialValues, doneText } from "../mods/git-client/
   const local = (name) => ({ kind: "branch", name }), remote = (name) => ({ kind: "remote", name });
   const pr = (from, to, over = {}) => prBetween(from, to, { target, remotes, tracking, ...over });
 
-  assert.deepEqual(pr(local("feat/x"), local("main")),
-    { url: "https://github.com/me/repo/compare/main...feat%2Fx?expand=1", push: null });
+  assert.deepEqual(pr(local("feat/x"), local("main")), {
+    url: "https://github.com/me/repo/compare/main...feat%2Fx?expand=1", repo: "me/repo", base: "main", head: "feat/x", headOwner: null,
+    range: { base: "refs/remotes/origin/main", head: "refs/heads/feat/x" }, push: null });
   assert.deepEqual(pr(local("ahead"), local("main")).push, { name: "ahead", remote: "origin", upstream: false });
   assert.deepEqual(pr(local("fresh"), local("main")).push, { name: "fresh", remote: "origin", upstream: false }, "tracks its base, not pushed");
   assert.deepEqual(pr(local("gone"), local("main")).push, { name: "gone", remote: "origin", upstream: true });
@@ -216,9 +220,47 @@ import { menuFor, dialogFor, initialValues, doneText } from "../mods/git-client/
 
   const ctx = { current: "main", remotes: ["origin"], branches: ["main"] };
   const menu = (from, to) => menuFor({ kind: "refDrop", from, to, pr: pr(from, to) }, ctx);
-  assert.equal(menu(local("feat/x"), local("main")).at(-1).label, "Open PR from feat/x into main");
-  assert.equal(menu(local("new"), local("main")).at(-1).label, "Push new and open PR into main");
+  assert.equal(menu(local("feat/x"), local("main")).at(-1).label, "Open PR from feat/x into main…");
   assert.deepEqual(menu(remote("origin/feat/x"), remote("origin/main")).map((i) => i.action.type), ["createPr"]);
+}
+
+// ---- creating: gh arguments, the prompt and the reply of the model
+{
+  const action = { repo: "org/repo", base: "main", head: "feat/x", headOwner: null };
+  assert.deepEqual(prCreateArgs(action, { title: "T", body: "a\nb" }),
+    ["pr", "create", "-R", "org/repo", "--head", "feat/x", "--base", "main", "--title=T", "--body=a\nb"]);
+  assert.deepEqual(prCreateArgs({ ...action, headOwner: "me" }, { title: "T", draft: true }).slice(5), ["me:feat/x", "--base", "main", "--title=T", "--body=", "--draft"]);
+  assert.throws(() => prCreateArgs(action, { title: " " }), /title/);
+  assert.throws(() => prCreateArgs({ ...action, repo: "--web" }, { title: "T" }), /slug/);
+  assert.equal(prUrlIn("Creating…\nhttps://github.com/org/repo/pull/12\n"), "https://github.com/org/repo/pull/12");
+  assert.equal(prUrlIn("no address"), null);
+
+  const big = prPrompt({ head: "x", base: "main", commits: "c".repeat(9000), stat: "s".repeat(9000), diff: "d".repeat(90000), template: "t".repeat(9000), instructions: "i".repeat(1000) });
+  assert.ok(big.length < 8000, `the prompt fits in one argument of a .cmd shim (${big.length})`);
+  assert.match(prPrompt({ head: "x", base: "main", commits: "- one", stat: "", diff: "", template: "## Why" }), /<template>\n## Why/);
+
+  assert.deepEqual(parsePrReply("# Add login\n\n## Why\ntext"), { title: "Add login", body: "## Why\ntext" });
+  assert.deepEqual(parsePrReply("```markdown\n**Title:** Add login\n\nBody\n```"), { title: "Add login", body: "Body" });
+  assert.deepEqual(parsePrReply("Sure!\r\n<title>Add login</title>\n<description>\n## Why\ntext\n</description>\n"), { title: "Add login", body: "## Why\ntext" });
+  assert.equal(parsePrReply("  "), null);
+}
+
+// ---- running gh pr create
+{
+  const action = { type: "prCreate", repo: "org/repo", base: "main", head: "feat/x", headOwner: null }, ctx = { root: "/r", on: "box" };
+  const run = async (answer) => {
+    const calls = [];
+    const result = await executeAction(action, { title: "T", body: "B" }, ctx, async (...a) => { calls.push(a); return { code: 0, stdout: "", stderr: "", ...answer }; });
+    return { result, calls };
+  };
+  const ok = await run({ stdout: "https://github.com/org/repo/pull/12\n" });
+  assert.deepEqual(ok.result, { ok: true, url: "https://github.com/org/repo/pull/12" });
+  assert.equal(ok.calls.length, 1);
+  assert.equal(ok.calls[0][0], "gh");
+  assert.equal(ok.calls[0][2].on, "box", "on the machine of the repository");
+  const open = await run({ code: 1, stderr: 'a pull request for branch "feat/x" into branch "main" already exists:\nhttps://github.com/org/repo/pull/7\n' });
+  assert.equal(open.result.ok, false);
+  assert.match(open.result.message, /already has an open pull request: https:\/\/github\.com\/org\/repo\/pull\/7/);
 }
 
 console.log("prs ok");
