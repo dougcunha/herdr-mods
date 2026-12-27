@@ -1,5 +1,6 @@
 // Provider-extensible Pull Requests data, filtering, and command builders.
 // Pure module (no herdr or gpui-kit imports) so Node unit tests can import it directly.
+import { splitUpstream } from "./git.js";
 
 const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TRANSIENT = /HTTP 50[234]|Gateway Time-?out|Bad Gateway|Service Unavailable/i;
@@ -62,6 +63,47 @@ export function resolvePrTarget({ remotes = [], spaceLink = null } = {}) {
     if (slug) return { provider: "github", repo: slug, remote: r.name };
   }
   return null;
+}
+
+/**
+ * The pull request that merges `from` into `to` (refs of the graph: { kind, name }), or null when they cannot make one.
+ * Returns { url, push }: `push` is { name, remote, upstream } when the local branch has commits that its remote lacks.
+ * A local target means that branch in the repository of the PR section; a remote one means the repository of its remote.
+ */
+export function prBetween(from, to, { target, remotes = [], tracking = null } = {}) {
+  const provider = PROVIDERS[target?.provider];
+  if (!provider || !from || !to) return null;
+  const names = remotes.map((r) => r.name);
+  const slugOf = (name) => {
+    const r = remotes.find((x) => x.name === name);
+    return parseGitHubSlug(r?.url || r?.pushUrl);
+  };
+
+  let base;
+  if (to.kind === "branch") base = { repo: target.repo, branch: to.name };
+  else if (to.kind === "remote") {
+    const up = splitUpstream(to.name, names);
+    base = up && { repo: slugOf(up.remote), branch: up.branch };
+  }
+
+  let head, push = null;
+  if (from.kind === "branch") {
+    const track = tracking?.get(from.name);
+    const up = track && !track.gone ? splitUpstream(track.upstream, names) : null;
+    // A new branch often tracks its base (origin/main): only an upstream of the same name is its pushed copy.
+    const own = up?.branch === from.name;
+    const remote = own ? up.remote : target.remote;
+    head = { repo: slugOf(remote), branch: from.name };
+    if (!own || track.ahead > 0) push = { name: from.name, remote, upstream: !up };
+  } else if (from.kind === "remote") {
+    const up = splitUpstream(from.name, names);
+    head = up && { repo: slugOf(up.remote), branch: up.branch };
+  }
+
+  if (!base?.repo || !head?.repo) return null;
+  const sameRepo = base.repo.toLowerCase() === head.repo.toLowerCase();
+  if (sameRepo && base.branch === head.branch) return null;
+  return { url: provider.compareUrl(base.repo, head.branch, { base: base.branch, headRepo: sameRepo ? null : head.repo }), push };
 }
 
 /** Aggregates GraphQL statusCheckRollup counts into { pass, fail, pending }. */
@@ -240,9 +282,12 @@ export const PROVIDERS = {
       const args = ["pr", "create", "--web", "-R", target.repo, ...(branch ? ["--head", branch] : [])];
       await runGh(args, exec, opts);
     },
-    compareUrl(repo, branch) {
+    // headRepo: "owner/repo" of the branch when it is in a fork.
+    compareUrl(repo, branch, { base = null, headRepo = null } = {}) {
+      const from = base ? `${encodeURIComponent(base)}...` : "";
+      const fork = headRepo ? `${headRepo.replace("/", ":")}:` : "";
       return branch
-        ? `https://github.com/${repo}/compare/${encodeURIComponent(branch)}?expand=1`
+        ? `https://github.com/${repo}/compare/${from}${fork}${encodeURIComponent(branch)}?expand=1`
         : `https://github.com/${repo}/pulls`;
     },
   },

@@ -615,7 +615,7 @@ export class History {
     cx.notify();
     if (!e.local_position || this.filter || !this.ctx) return;
     const to = this.refAt(e.local_position.x / this.unit(), e.local_position.y / this.unit());
-    const target = { kind: "refDrop", from: d.from, to };
+    const target = { kind: "refDrop", from: d.from, to, pr: this.host.prs.between(d.from, to) };
     const items = menuFor(target, this.ctx);
     if (items.length) openOverlay({ mod: "git-client", kind: "popup", at: atEvent(e), width: 360,
       height: menuHeight(items), props: { role: "menu", target, ctx: this.ctx } });
@@ -1358,7 +1358,7 @@ export class History {
   dragHint(t) {
     const d = this.refDrag, { width, height } = this.listScroll.viewport_size();
     const to = this.refAt(d.x, d.y);
-    const valid = canDropRef(d.from, to);
+    const valid = canDropRef(d.from, to) || Boolean(this.host.prs.between(d.from, to));
     const text = valid ? `${d.from.name} → ${to.name}` : `Drag ${d.from.name} onto another branch or tag`;
     const w = Math.min(width - 8, textWidth(text, 12) + 42);
     const x = Math.max(4, Math.min(width - w - 4, d.x + 12));

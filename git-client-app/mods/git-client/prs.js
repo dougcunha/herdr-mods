@@ -6,7 +6,7 @@ import { appHome, exec, openOverlay, readTextFile, shared, spaces, window as app
 import { atEvent } from "./act.js";
 import { menuFor, menuHeight } from "./git.js";
 import { ago, samePath } from "./refs.js";
-import { PROVIDERS, filterPrs, prQuickCounts, prStatusInfo, resolvePrTarget } from "./pr-providers.js";
+import { PROVIDERS, filterPrs, prQuickCounts, prBetween, prStatusInfo, resolvePrTarget } from "./pr-providers.js";
 
 const ROW_H = 40;
 const REFRESH_MS = 60000;
@@ -170,6 +170,12 @@ export class PullRequests {
       return;
     }
     if (/^https?:\/\/[^\s]+$/i.test(pr.url ?? "")) cx.open_url(pr.url);
+  }
+
+  /** The pull request for a branch label dropped on another one, or null. */
+  between(from, to) {
+    const h = this.host.history;
+    return prBetween(from, to, { target: this.syncTarget(), remotes: h.parsedRemotes, tracking: h.tracking });
   }
 
   createPr(cx) {

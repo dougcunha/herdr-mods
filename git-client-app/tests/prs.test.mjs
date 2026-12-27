@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseGitHubSlug,
   resolvePrTarget,
+  prBetween,
   countChecks,
   normalizeGitHubPr,
   prStatusInfo,
@@ -181,6 +182,43 @@ import { menuFor, dialogFor, initialValues, doneText } from "../mods/git-client/
 
   assert.equal(doneText(mergeAction, { method: "rebase" }), "Accepted PR #7 (rebased)");
   assert.equal(doneText(closeAction, {}), "Closed PR #7");
+}
+
+// ---- prBetween & the menu of a dropped branch
+{
+  const remotes = [
+    { name: "origin", url: "git@github.com:me/repo.git", pushUrl: "" },
+    { name: "upstream", url: "https://github.com/org/repo.git", pushUrl: "" },
+    { name: "lab", url: "https://gitlab.com/a/b.git", pushUrl: "" },
+  ];
+  const track = (upstream, ahead = 0, gone = false) => ({ upstream, ahead, behind: 0, gone });
+  const tracking = new Map([
+    ["main", track("origin/main")], ["feat/x", track("origin/feat/x")], ["ahead", track("origin/ahead", 2)],
+    ["fresh", track("origin/main")], ["gone", track("origin/gone", 0, true)],
+  ]);
+  const target = { provider: "github", repo: "me/repo", remote: "origin" };
+  const local = (name) => ({ kind: "branch", name }), remote = (name) => ({ kind: "remote", name });
+  const pr = (from, to, over = {}) => prBetween(from, to, { target, remotes, tracking, ...over });
+
+  assert.deepEqual(pr(local("feat/x"), local("main")),
+    { url: "https://github.com/me/repo/compare/main...feat%2Fx?expand=1", push: null });
+  assert.deepEqual(pr(local("ahead"), local("main")).push, { name: "ahead", remote: "origin", upstream: false });
+  assert.deepEqual(pr(local("fresh"), local("main")).push, { name: "fresh", remote: "origin", upstream: false }, "tracks its base, not pushed");
+  assert.deepEqual(pr(local("gone"), local("main")).push, { name: "gone", remote: "origin", upstream: true });
+  assert.deepEqual(pr(local("new"), local("main")).push, { name: "new", remote: "origin", upstream: true });
+  assert.equal(pr(remote("origin/feat/x"), remote("upstream/main")).url, "https://github.com/org/repo/compare/main...me:repo:feat%2Fx?expand=1");
+
+  assert.equal(pr(local("feat/x"), remote("origin/feat/x")), null, "a branch and its own remote copy");
+  assert.equal(pr(local("feat/x"), { kind: "tag", name: "v1" }), null);
+  assert.equal(pr(local("feat/x"), remote("lab/main")), null, "not a GitHub remote");
+  assert.equal(pr(local("feat/x"), null), null);
+  assert.equal(pr(local("feat/x"), local("main"), { target: null }), null);
+
+  const ctx = { current: "main", remotes: ["origin"], branches: ["main"] };
+  const menu = (from, to) => menuFor({ kind: "refDrop", from, to, pr: pr(from, to) }, ctx);
+  assert.equal(menu(local("feat/x"), local("main")).at(-1).label, "Open PR from feat/x into main");
+  assert.equal(menu(local("new"), local("main")).at(-1).label, "Push new and open PR into main");
+  assert.deepEqual(menu(remote("origin/feat/x"), remote("origin/main")).map((i) => i.action.type), ["createPr"]);
 }
 
 console.log("prs ok");

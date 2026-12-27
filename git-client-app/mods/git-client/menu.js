@@ -31,6 +31,15 @@ export class Menu {
     } else if (a.type === "openUrl") {
       closeOverlay(overlay);
       cx.open_url(a.url);
+    } else if (a.type === "createPr") {
+      // The push runs here, then the menu closes: a closed popup's tasks would be cancelled.
+      this.busy = i;
+      cx.spawn(async (cx) => {
+        const pushed = !a.push || (await perform({ type: "push", name: a.push.name }, { remote: a.push.remote, upstream: a.push.upstream }, ctx)).ok;
+        if (pushed) cx.open_url(a.url);
+        closeOverlay(overlay);
+        cx.notify();
+      });
     } else if (a.type === "openFile") {
       closeOverlay(overlay);
       cx.open_url(`file:///${`${ctx.root}/${a.path}`.replace(/\\/g, "/").replace(/^\/+/, "")}`);

@@ -546,8 +546,10 @@ export function canDropRef(from, to) {
     && (from.kind !== to.kind || from.name !== to.name));
 }
 
-function dropMenu(from, to) {
-  if (!canDropRef(from, to)) return [];
+// pr: prBetween's answer, or null when the two refs cannot make a pull request.
+function dropMenu(from, to, pr) {
+  const prItem = pr && item(`${pr.push ? `Push ${from.name} and open PR` : `Open PR from ${from.name}`} into ${to.name}`, "pr", { type: "createPr", ...pr });
+  if (!canDropRef(from, to)) return prItem ? [prItem] : [];
   const action = (type, branch, other) => ({
     type, branch: branch.name, branchHash: branch.hash,
     ref: refPrefixes[other.kind] + other.name, refHash: other.hash,
@@ -564,13 +566,14 @@ function dropMenu(from, to) {
     const rebase = action("rebase", from, to);
     items.push(item(`Rebase ${from.name} onto ${rebase.what}…`, "rebase", rebase));
   }
+  if (prItem) items.push({ separator: true }, prItem);
   return items;
 }
 
 // The right-click menu for a commit, a label part or the uncommitted row:
 // Git Graph's menus, minus what needs VS Code. Sections are separated.
 export function menuFor(target, ctx) {
-  if (target.kind === "refDrop") return dropMenu(target.from, target.to);
+  if (target.kind === "refDrop") return dropMenu(target.from, target.to, target.pr);
   const cur = currentName(ctx), c = target.commit;
   let sections;
   if (target.kind === "file") {
