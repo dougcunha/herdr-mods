@@ -1,9 +1,10 @@
 // Agent Wall for the Herdr app: every agent is a card with the last lines of its terminal, in one grid by urgency.
-// One mod, four parts chosen by props.part:
+// One mod, six parts chosen by props.part:
 //   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, layout switch, window buttons
 //   "wall"   the grid of cards; it reads the screens
 //   "title"  the title row of the terminal dialog (the wall opens it, see openTerminal)
 //   "gear"   the menu of the settings button, a popup (the bar opens it, see openSettings)
+//   commands and configure: the card context menu and its settings dialog
 // The parts share their state through shared().
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
@@ -19,6 +20,7 @@ import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
 import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
+import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
 import { demoAgents } from "./demo.js";
 
 const KEY_OFF = "herdr-mods.disabled";
@@ -116,7 +118,9 @@ export default class AgentWall extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["bar", "title", "gear"].includes(this.props.part) ? this.props.part : "wall";
+    this.part = ["bar", "title", "gear", "commands", "configure"].includes(this.props.part) ? this.props.part : "wall";
+    if (this.part === "configure") return initCommands(this);
+    if (this.part === "commands") return;
     if (this.part === "title" || this.part === "gear") return;
     this.seen = new Map();
     this.tracker = new WaitingTracker({ hc, home, exec });
@@ -509,6 +513,7 @@ export default class AgentWall extends View {
     const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline;
     return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
       .border_1().border_color(hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); openCommands(a, e.position); })
       .when(hot, (e) => e.shadow_md())
       .when(Boolean(a.offline), (e) => e.opacity(0.6))
       .on_hover((on, cx) => {
@@ -833,6 +838,8 @@ export default class AgentWall extends View {
 
   render(cx) {
     const t = theme();
+    if (this.part === "commands") return kitOff() ? offView() : commandMenu(t, this);
+    if (this.part === "configure") return kitOff() ? offView() : commandDialog(t, this);
     if (this.part === "title") return kitOff() ? offView() : this.title(t);
     if (this.part === "gear") return kitOff() ? offView() : this.gearMenu(t);
     if (kitOff()) return this.part === "bar" ? this.bar(t) : offView();
