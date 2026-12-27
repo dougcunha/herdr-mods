@@ -115,6 +115,18 @@ export function prBetween(from, to, { target, remotes = [], tracking = null } = 
   };
 }
 
+/**
+ * The pull request of the checked-out branch for the + button: prBetween's answer for the default branch of the
+ * remote, with `bases`, the answers for every branch that can be the target. refs: the branches of target.remote
+ * ("origin/main"); def: its default branch ("origin/main") or null. Returns null when there is no target to propose.
+ */
+export function prFromBranch(current, refs, def, opts) {
+  const bases = refs.map((name) => ({ name, pr: prBetween({ kind: "branch", name: current }, { kind: "remote", name }, opts) })).filter((b) => b.pr);
+  const remote = opts.target?.remote;
+  const first = [def, `${remote}/main`, `${remote}/master`].map((name) => bases.find((b) => b.name === name)).find(Boolean);
+  return first ? { ...first.pr, bases: bases.map(({ pr }) => ({ base: pr.base, url: pr.url, range: pr.range })) } : null;
+}
+
 /** Aggregates GraphQL statusCheckRollup counts into { pass, fail, pending }. */
 export function countChecks(rollup) {
   const n = { pass: 0, fail: 0, pending: 0 };
@@ -298,10 +310,6 @@ export const PROVIDERS = {
       const parsed = JSON.parse(raw);
       const nodes = (parsed?.data?.repository?.pullRequests?.nodes ?? []).filter(Boolean);
       return { login, prs: nodes.map((n) => normalizeGitHubPr(n, login)) };
-    },
-    async createWeb(target, branch, exec, opts = {}) {
-      const args = ["pr", "create", "--web", "-R", target.repo, ...(branch ? ["--head", branch] : [])];
-      await runGh(args, exec, opts);
     },
     // headRepo: "owner/repo" of the branch when it is in a fork.
     compareUrl(repo, branch, { base = null, headRepo = null } = {}) {

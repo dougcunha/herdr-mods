@@ -1,5 +1,5 @@
 // The new pull request, opened with props { role: "pr", action, ctx } by a branch dropped on another one in the
-// graph (action: prBetween's answer). The person types the title and the description, or a model writes them.
+// graph (action: prBetween's answer) or by the + button (prFromBranch's answer: the person can change the target). The person types the title and the description, or a model writes them.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { props, closeOverlay, theme, notify, shared, setShared } from "herdr";
@@ -13,12 +13,14 @@ const PROVIDERS = [["auto", "Auto"], ["claude", "Claude Code"], ["codex", "Codex
 
 export class PrDialog {
   init(cx) {
-    const { action } = props();
+    const action = this.action = props().action;
+    this.filter = InputState.new({ placeholder: "Filter branches…" });
+    this.filter.on("change", (_e, cx) => cx.notify());
     this.title = InputState.new({ placeholder: "Title" });
     this.body = TextareaState.new({ placeholder: "Description (Markdown)", rows: 12 });
     this.model = InputState.new({ value: prAiSettings().model, placeholder: "haiku / gpt-6-luna" });
     this.focused = null;
-    for (const name of ["title", "body", "model"]) {
+    for (const name of ["title", "body", "model", "filter"]) {
       this[name].on("focus", (_e, cx) => { this.focused = name; cx.notify(); });
       this[name].on("blur", (_e, cx) => { if (this.focused === name) this.focused = null; cx.notify(); });
     }
@@ -37,7 +39,20 @@ export class PrDialog {
     });
   }
 
-  where() { const { action, ctx } = props(); return { root: ctx.root, on: ctx.on ?? null, range: action.range }; }
+  where() { const { ctx } = props(); return { root: ctx.root, on: ctx.on ?? null, range: this.action.range }; }
+
+  // Another target: other commits, so a text of the AI that nobody changed is written again.
+  setBase(choice, cx) {
+    this.choosing = false;
+    this.title.focus();
+    if (choice.base === this.action.base || this.busy) return;
+    this.action = { ...this.action, ...choice };
+    const title = this.title.value(), body = this.body.value(), last = this.written;
+    const untouched = last ? title === last.title && body === last.body : !title && !body;
+    if (untouched && (last || this.generating)) { this.generating = false; this.generate(cx); }
+    else if (title || body) this.note = "The target changed. Generate again to update the text.";
+    cx.notify();
+  }
 
   saveAi(patch) {
     const old = shared(PR_AI_KEY);
@@ -47,14 +62,17 @@ export class PrDialog {
   generate(cx) {
     if (this.generating || this.busy) return;
     const title = this.title.value(), body = this.body.value();
+    const seq = this.seq = (this.seq ?? 0) + 1;
     this.generating = true; this.error = this.note = null;
     cx.spawn(async (cx) => {
       try {
         const pr = await generatePr(this.where());
+        if (seq !== this.seq) return;
         // Text typed while the model worked stays.
         if (this.title.value() !== title || this.body.value() !== body) this.note = "Your text changed while the AI wrote, so it was kept. Generate again to replace it.";
-        else { this.title.set_value(pr.title); this.body.set_value(pr.body); }
+        else { this.title.set_value(pr.title); this.body.set_value(pr.body); this.written = { title: this.title.value(), body: this.body.value() }; }
       } catch (e) {
+        if (seq !== this.seq) return;
         this.error = describeError({ type: "aiPr" }, String(e?.message ?? e));
       }
       this.generating = false; cx.notify();
@@ -84,16 +102,16 @@ export class PrDialog {
 
   create(cx) {
     const title = this.title.value().trim();
-    if (!title || this.created) return;
+    if (!title || this.created || this.choosing) return;
     this.run(cx, async () => {
-      const { action, ctx } = props();
+      const { ctx } = props(), { bases, ...action } = this.action;
       const done = await perform({ ...action, type: "prCreate" }, { title, body: this.body.value().trim(), draft: this.draft }, ctx, { toast: false, quiet: true });
       if (done.ok) { this.created = done.url; this.handle.focus(); } else this.error = done.error;
     });
   }
 
   openWeb(cx) {
-    this.run(cx, async (cx) => { cx.open_url(props().action.url); closeOverlay(props().overlay); });
+    this.run(cx, async (cx) => { cx.open_url(this.action.url); closeOverlay(props().overlay); });
   }
 
   button(id, text, primary, enabled, action, t, glyph = null) {
@@ -104,6 +122,22 @@ export class PrDialog {
       .on_click((_e, cx) => { if (enabled) action(cx); })
       .when(Boolean(glyph), (e) => e.child(svg(icon(glyph)).size(13).flex_none().text_color(enabled ? t.accent : t.dim)))
       .child(text);
+  }
+
+  // The branches that can be the target, in place of the form.
+  renderBases(t) {
+    const query = this.filter.value().trim().toLowerCase();
+    const found = this.action.bases.filter((b) => b.base.toLowerCase().includes(query)), shown = found.slice(0, 50);
+    return v_flex().flex_1().min_h(0).p(8).gap(6).rounded(9).border_1().border_color(t.border).bg(t.background)
+      .child(Input.new(this.filter).h(28).flex_none().px(8).rounded(6).border_1().border_color(this.focused === "filter" ? t.accent : t.input).text_size(12).text_color(t.foreground))
+      .child(v_flex().id("gpr-bases").flex_1().min_h(0).overflow_y_scrollbar()
+        .children(shown.map((b, i) => h_flex().id(`gpr-base-${i}`).h(28).flex_none().px(8).gap(8).items_center().rounded(6).cursor_pointer()
+          .when(b.base === this.action.base, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.setBase(b, cx))
+          .child(svg(icon("branch")).size(12).flex_none().text_color(t.muted))
+          .child(div().min_w(0).truncate().child(b.base))))
+        .when(!found.length, (e) => e.child(div().p(8).text_color(t.dim).child("No matching branches")))
+        .when(found.length > shown.length, (e) => e.child(div().p(8).text_size(11.5).text_color(t.dim).child(`${found.length - shown.length} more. Type to filter.`))));
   }
 
   renderCreated(t) {
@@ -121,7 +155,7 @@ export class PrDialog {
   }
 
   renderForm(t) {
-    const { action } = props(), ai = prAiSettings(), idle = !this.busy && !this.generating;
+    const ai = prAiSettings(), idle = !this.busy && !this.generating;
     const border = (name) => (this.focused === name ? t.accent : t.input);
     const label = (text) => div().flex_none().text_size(11.5).text_color(t.dim).child(text);
     return [
@@ -158,10 +192,11 @@ export class PrDialog {
   }
 
   render() {
-    const t = theme(), { action } = props();
+    const t = theme(), action = this.action, canChoose = action.bases?.length > 1 && !this.created;
     return v_flex().id("git-client-pr").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") closeOverlay(props().overlay);
+        if (e.key === "escape" && this.choosing) { this.choosing = false; this.title.focus(); cx.notify(); }
+        else if (e.key === "escape") closeOverlay(props().overlay);
         else if (e.key === "enter" && (e.modifiers?.control || e.modifiers?.platform)) this.create(cx);
         else return;
         cx.stop_propagation();
@@ -169,8 +204,13 @@ export class PrDialog {
       .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(15).font_bold().child("New pull request")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(h_flex().flex_none().gap(6).items_center().text_color(t.muted)
         .child(svg(icon("pr")).size(13).flex_none().text_color(t.accent))
-        .child(div().min_w(0).truncate().child(`${action.headOwner ? `${action.headOwner}:` : ""}${action.head} → ${action.base}`))
+        .child(div().min_w(0).truncate().child(`${action.headOwner ? `${action.headOwner}:` : ""}${action.head} →`))
+        .child(h_flex().id("gpr-base").min_w(0).h(24).gap(4).items_center().rounded(6)
+          .when(canChoose, (e) => e.px(7).border_1().border_color(this.choosing ? t.accent : t.border).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Change the target branch")
+            .on_click((_e, cx) => { if (this.busy) return; this.choosing = !this.choosing; (this.choosing ? this.filter : this.title).focus(); cx.notify(); }))
+          .child(div().min_w(0).truncate().text_color(t.foreground).child(action.base))
+          .when(canChoose, (e) => e.child(svg(icon("chevron-down")).size(12).flex_none().text_color(t.muted))))
         .child(div().flex_none().text_color(t.dim).child(action.repo)))
-      .children(this.created ? this.renderCreated(t) : this.renderForm(t));
+      .children(this.created ? this.renderCreated(t) : this.choosing ? [this.renderBases(t)] : this.renderForm(t));
   }
 }

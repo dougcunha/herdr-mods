@@ -4,6 +4,7 @@ import {
   parseGitHubSlug,
   resolvePrTarget,
   prBetween,
+  prFromBranch,
   prCreateArgs,
   prUrlIn,
   countChecks,
@@ -217,6 +218,17 @@ import { menuFor, dialogFor, initialValues, doneText, prPrompt, parsePrReply } f
   assert.equal(pr(local("feat/x"), remote("lab/main")), null, "not a GitHub remote");
   assert.equal(pr(local("feat/x"), null), null);
   assert.equal(pr(local("feat/x"), local("main"), { target: null }), null);
+
+  // The + button: the checked-out branch into the default branch, with the other targets to choose.
+  const opts = { target, remotes, tracking }, refs = ["origin/feat/x", "origin/develop", "origin/main"];
+  const plus = prFromBranch("feat/x", refs, "origin/develop", opts);
+  assert.equal(plus.base, "develop");
+  assert.deepEqual(plus.bases.map((b) => b.base), ["develop", "main"], "not into itself");
+  assert.equal(plus.bases[1].range.base, "refs/remotes/origin/main");
+  assert.equal(prFromBranch("feat/x", refs, null, opts).base, "main", "no origin/HEAD");
+  assert.equal(prFromBranch("develop", refs, "origin/develop", opts).base, "main", "from the default branch");
+  assert.equal(prFromBranch("main", refs, "origin/main", opts), null);
+  assert.equal(prFromBranch("feat/x", [], null, opts), null);
 
   const ctx = { current: "main", remotes: ["origin"], branches: ["main"] };
   const menu = (from, to) => menuFor({ kind: "refDrop", from, to, pr: pr(from, to) }, ctx);
