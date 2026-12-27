@@ -1625,11 +1625,13 @@ export default class Kanban extends View {
   }
 
   /** The layout the switch offers to go back to: the one the person came from (saved by the dock
-   *  bar or by this bar), else props.back, else "main", else the first other layout. */
+   *  bar or by this bar), else props.back, else "main", else the first other layout. A layout with an
+   *  entry in dock/panels.json has its own button, so it does not take this place. */
   back() {
     const names = layouts(), here = shared("layout");
+    const own = new Set(this.entries.filter((e) => e.opens === "command" && e.run === "layout.switch").map((e) => e.args?.name));
     return [shared("layout.previous"), this.props.back, "main", ...names]
-      .find((n) => typeof n === "string" && n !== here && names.includes(n)) ?? null;
+      .find((n) => typeof n === "string" && n !== here && !own.has(n) && names.includes(n)) ?? null;
   }
 
   switchLayout(name) {

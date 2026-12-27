@@ -778,7 +778,8 @@ export default class AgentWall extends View {
   layoutSwitch(t) {
     const all = layouts(), here = shared("layout"), items = [];
     const add = (name, label, symbol) => { if (all.includes(name) && !items.some((i) => i.name === name)) items.push({ name, label, symbol }); };
-    const back = [shared("layout.previous"), "main-dock", "main", ...all].find((n) => typeof n === "string" && n !== here && all.includes(n));
+    const own = new Set(this.switches.map((e) => e.args.name)); // these have their own button
+    const back = [shared("layout.previous"), "main-dock", "main", ...all].find((n) => typeof n === "string" && n !== here && !own.has(n) && all.includes(n));
     if (back) add(back, layoutLabel(back), icon("layout-main"));
     for (const e of this.switches) add(e.args.name, e.label ?? layoutLabel(e.args.name), e.icon ?? icon("layout-main"));
     add(here, layoutLabel(here), icon("wall"));
