@@ -46,6 +46,7 @@ export class ScreenReader {
       let text = e.text, failed = false;
       try { text = await this.read(a.address); } catch { failed = true; } // keep the last text
       const other = text !== e.text || failed !== e.failed;
+      if (text !== e.text) e.revision = (e.revision ?? 0) + 1;
       Object.assign(e, { text, failed, busy: false, at: this.now() });
       if (other && this.entries.get(a.address) === e) changed(a, e);
     }));

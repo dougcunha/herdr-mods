@@ -53,11 +53,12 @@ export function coloredRows(frame) {
 // Only reuse colors when the actual text agrees, allowing for tailOf's dedent.
 export function lineColors(lines, rows) {
   const result = [];
-  let end = rows?.length ?? 0;
+  const texts = rows?.map((row) => row.map(([part]) => part).join("")) ?? [];
+  let end = texts.length;
   for (let i = lines.length - 1; i >= 0 && end; i--) {
     if (!lines[i]) continue;
     for (let j = end - 1; j >= 0; j--) {
-      const text = rows[j].map(([part]) => part).join("");
+      const text = texts[j];
       if (!text.endsWith(lines[i]) || text.trimStart() !== lines[i].trimStart()) continue;
       let skip = text.length - lines[i].length;
       result[i] = rows[j].map(([part, c]) => {
@@ -70,4 +71,30 @@ export function lineColors(lines, rows) {
     }
   }
   return result;
+}
+
+// Keep the screen used for prompts live. Only the card preview waits for color.
+export function requestColors(entry) {
+  if (!entry?.text || entry.failed || entry.busy || entry.requested === entry.revision) return null;
+  entry.requested = entry.revision;
+  return { entry, text: entry.text, sig: entry.sig, revision: entry.revision };
+}
+
+export function finishColors({ entry, text, sig, revision }, rows) {
+  if (entry.revision !== revision) return;
+  // The observer can be ahead of hc read. Fill gaps only from identical lines.
+  const lines = text.trimEnd().split("\n").slice(-80).map((s) => s.trimEnd());
+  const fresh = lineColors(lines, rows);
+  const previous = lineColors(lines, entry.preview?.colors);
+  const colors = lines.map((_, i) => fresh[i] ?? previous[i]).filter(Boolean);
+  entry.preview = { text, sig, revision, colors };
+}
+
+export function previewOf(entry, status) {
+  const last = entry?.preview;
+  if (!last) return entry;
+  // Never hold back a prompt, a new turn or a stream that outruns the observer.
+  if (status === "working" && last.sig === entry.sig && last.colors.length &&
+      entry.revision === last.revision + 1 && entry.text && !entry.failed) return last;
+  return { text: entry.text, colors: last.colors };
 }

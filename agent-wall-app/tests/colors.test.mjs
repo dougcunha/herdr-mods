@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coloredRows, lineColors } from "../mods/agent-wall/colors.js";
+import { coloredRows, finishColors, lineColors, previewOf, requestColors } from "../mods/agent-wall/colors.js";
+import { ScreenReader } from "../mods/agent-wall/reader.js";
 
 test("terminal foregrounds use the theme, 256-color palette and RGB, ignoring backgrounds and titles", () => {
   const rows = coloredRows("\x1b]2;title\x07  \x1b[32mPASS\x1b[0m ok   \r\n\x1b[48;2;31;32;33;38;5;196mred\x1b[39m!\r\n\x1b[38;2;1;2;255mRGB\x1b[0m");
@@ -17,4 +18,44 @@ test("only matching lines receive colors, with duplicate lines matched from the 
   assert.equal(colors[2][0][1], 10);
   assert.equal(colors[3][0][1], "#585858");
   assert.deepEqual(lineColors(["Yes"], undefined), []);
+});
+
+test("working cards publish text and colors together while prompt detection stays live", async () => {
+  let now = 0, text = "ready\nstep 1";
+  const reader = new ScreenReader(async () => text, () => now);
+  const list = [{ address: "a", status: "working", sig: "working:1" }];
+  await reader.tick(list, () => {});
+  const entry = reader.get("a");
+  finishColors(requestColors(entry), coloredRows("\x1b[32mready\nstep 1"));
+  for (let i = 2; i <= 10; i++) {
+    now += 1000;
+    text = "ready\nstep " + i;
+    await reader.tick(list, () => {
+      assert.equal(entry.text, text);
+      const before = previewOf(entry, "working");
+      assert.equal(before.text, "ready\nstep " + (i - 1));
+      assert.equal(before.colors.length, 2);
+    });
+    const request = requestColors(entry);
+    assert.equal(requestColors(entry), null);
+    finishColors(request, coloredRows("\x1b[34mstep " + i));
+    const after = previewOf(entry, "working");
+    assert.equal(after.text, text);
+    assert.deepEqual(after.colors, [[["ready", 2]], [["step " + i, 4]]]);
+  }
+});
+
+test("late or missing colors cannot freeze the preview, overwrite new text or color unrelated lines", () => {
+  const entry = { text: "ready\nold", revision: 1, sig: "working:1" };
+  finishColors(requestColors(entry), coloredRows("\x1b[32mready\nold"));
+  Object.assign(entry, { text: "ready\nnext", revision: 2 });
+  const slow = requestColors(entry);
+  assert.equal(previewOf(entry, "blocked").text, entry.text);
+  Object.assign(entry, { text: "ready\nnew", revision: 3 });
+  assert.equal(previewOf(entry, "working").text, entry.text);
+  finishColors(requestColors(entry), undefined);
+  finishColors(slow, coloredRows("\x1b[31mnext"));
+  const preview = previewOf(entry, "working");
+  assert.equal(preview.text, "ready\nnew");
+  assert.deepEqual(preview.colors, [[["ready", 2]]]);
 });

@@ -13,7 +13,7 @@ import { agents, terminals, panes, spaces, machines, layouts, window, theme, pro
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
 import { ScreenReader } from "./reader.js";
-import { lineColors } from "./colors.js";
+import { finishColors, lineColors, previewOf, requestColors } from "./colors.js";
 import { tailOf } from "./tail.js";
 import { betweenTurns, readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
@@ -429,15 +429,14 @@ export default class AgentWall extends View {
   async readColors(changed, cx) {
     for (let i = 0; i < changed.length; i += 6) {
       const batch = changed.slice(i, i + 6);
+      let rows;
       try {
         const args = ["--no-warnings", appHome() + "/mods/agent-wall/engine/colors.mjs", JSON.stringify(batch.map((a) => a.address))];
         const result = await exec("node", args, { timeout: 3000 });
-        const rows = JSON.parse(result.stdout);
-        batch.forEach(({ entry, text }, j) => {
-          if (entry.text === text) entry.colors = rows[j] ?? [];
-        });
-        cx.notify();
-      } catch { return; } // Plain text still works without Node or an observer.
+        rows = JSON.parse(result.stdout);
+      } catch {} // Publish the text even when the observer is unavailable.
+      batch.forEach((request, j) => finishColors(request, rows?.[j]));
+      cx.notify();
     }
   }
 
@@ -453,20 +452,15 @@ export default class AgentWall extends View {
     const offline = this.tailCards(this.data()).filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
     cx.spawn(async (cx) => {
       const changed = [];
-      const done = this.reader.tick(list, (_a, entry) => {
-        if (!entry.failed) entry.colors = null;
-        cx.notify();
-      });
+      const done = this.reader.tick(list, () => cx.notify());
       for (const [address, entry] of offline) if (entry) this.reader.entries.set(address, entry);
       await done;
       const pickers = agents().filter((a) => betweenTurns(a.app, a.status) && this.promptOf(a)?.kind === "question").map((a) => a.address);
       if (JSON.stringify(pickers) !== JSON.stringify(shared(KEY_PICKERS) ?? [])) setShared(KEY_PICKERS, pickers);
       for (const { address, status } of list) {
         if (status === "idle" && !this.open.has(address)) continue;
-        const entry = this.reader.get(address);
-        if (!entry?.text || entry.failed || entry.colors || entry.busy) continue;
-        entry.colors = []; // Do not start another observer for this frame.
-        changed.push({ address, entry, text: entry.text });
+        const request = requestColors(this.reader.get(address));
+        if (request) changed.push({ address, ...request });
       }
       await this.readColors(changed, cx);
     });
@@ -546,8 +540,9 @@ export default class AgentWall extends View {
   /** The last lines, at the bottom of a box of a fixed height: a long line wraps and pushes the first lines out. */
   tail(t, a) {
     const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
-    const lines = entry?.text == null ? [] : tailOf(entry.text, { app: a.app, status: a.status, count });
-    const colors = lineColors(lines, a.demo ? a.colors : entry?.colors);
+    const preview = previewOf(entry, a.status);
+    const lines = preview?.text == null ? [] : tailOf(preview.text, { app: a.app, status: a.status, count });
+    const colors = lineColors(lines, a.demo ? a.colors : preview?.colors);
     const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
     const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
