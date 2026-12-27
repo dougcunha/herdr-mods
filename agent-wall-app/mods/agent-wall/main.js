@@ -128,6 +128,13 @@ function openTerminal(a, parent = null) {
   opened = { id, terminal: a.address };
 }
 
+/** A click on a card: with Ctrl (Cmd) or Shift it only selects the agent, else it also opens the terminal. */
+function clickCard(e, a, parent = null) {
+  const m = e?.modifiers;
+  if (m?.control || m?.platform || m?.shift) select(a, parent);
+  else openTerminal(a, parent);
+}
+
 /** A dialog leaves Esc to its terminal. This binding takes it first, only in the terminals of this layout: the
  *  context names the layout, so the text fields and the other layouts keep their Esc. A binding cannot be removed,
  *  so onEscape sends the key on when it is not for the dialog. */
@@ -591,7 +598,7 @@ export default class AgentWall extends View {
     const mine = this.selected === a.address;
     return h_flex().id(`aw-head-${a.address}`).w_full().px(mine ? 10 : 11).py(9).gap(9).items_center().cursor_pointer()
       .when(mine, (e) => e.bg(tint(t.accent, "33")))
-      .hover((s) => s.bg(mine ? tint(t.accent, "44") : t.raised)).on_click(() => openTerminal(a))
+      .hover((s) => s.bg(mine ? tint(t.accent, "44") : t.raised)).on_click((e) => clickCard(e, a))
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().w_full().truncate().text_size(13 * this.scale).font_bold().text_color(t.foreground).child(head))
@@ -621,7 +628,7 @@ export default class AgentWall extends View {
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
     // window px, so with a zoom of 1.1 a line is not exactly LINE_H.
     const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * this.scale * zoom) / zoom;
-    return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click(() => openTerminal(a)).bg(t.background).border_t(1).border_color(t.border)
+    return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click((e) => clickCard(e, a)).bg(t.background).border_t(1).border_color(t.border)
       .child(v_flex().w_full().h(count * lineH).overflow_hidden().justify_end()
       .font_family(mono()).text_size(11 * this.scale).line_height(`${lineH}px`).text_color(t.foreground)
       .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
@@ -731,7 +738,7 @@ export default class AgentWall extends View {
   subRow(t, a, s) {
     return h_flex().id(`aw-sub-${a.address}-${s.address}`).w_full().min_h(26 * this.scale).pl(12 + s.depth * 12).pr(11).gap(8).items_center().border_t(1).border_color(t.border)
       .hover((e) => e.bg(t.hover)).tooltip("Open the terminal of this sub-agent")
-      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openTerminal({ address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }, a); })
+      .on_mouse_down("left", stop).on_click((e, cx) => { cx.stop_propagation(); clickCard(e, { address: s.address, title: s.name, space_name: a.space_name, demo: a.demo, offline: a.offline }, a); })
       .child(this.mark(t, s.status))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5 * this.scale).text_color(t.muted).child(s.name))
       .child(div().text_size(10.5 * this.scale).text_color(statusColor(t, s.status)).child(STATUS[s.status] ?? s.status));
@@ -836,7 +843,7 @@ export default class AgentWall extends View {
     const where = [to.space, to.branch].filter(Boolean).join(" · ");
     return [h_flex().id("aw-target").h(30).max_w(names ? 260 : 150).px(9).gap(6).flex_none().items_center().rounded(9).text_size(12)
       .bg(tint(t.accent, "1c")).border_1().border_color(tint(t.accent, "66")).text_color(t.foreground)
-      .tooltip(`The buttons of the bar work in ${where}${to.machine ? ` on ${to.machine}` : ""}. Click a card to select its space.`)
+      .tooltip(`The buttons of the bar work in ${where}${to.machine ? ` on ${to.machine}` : ""}. Ctrl+click or Shift+click a card to select its space without opening the terminal.`)
       .child(svg(icon("target")).size(13).flex_none().text_color(t.accent))
       .child(div().min_w(0).truncate().child(names ? where : to.space))];
   }
