@@ -435,10 +435,13 @@ function slim(i, site, sprintField, pointsFields = []) {
 // The JQL of the Sprint and Next sprint chips. It takes the place of a project filter that names
 // a sprint ("sprint in openSprints()" finds nothing between 2 sprints); an other filter stays.
 const SPRINT_JQL = { current: "sprint in openSprints()", next: "sprint in futureSprints()" };
+const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+(openSprints|futureSprints)\(\)\s*$/i;
+const projectFilter = (p) => (p.filter && !BARE_SPRINT_FILTER.test(p.filter) ? p.filter : "");
 const narrowed = (p, sprint) => {
   const own = SPRINT_JQL[sprint];
-  if (!own) return p.filter ? ` AND (${p.filter})` : "";
-  return `${p.filter && !/\bsprint\b/i.test(p.filter) ? ` AND (${p.filter})` : ""} AND ${own}`;
+  const extra = projectFilter(p);
+  if (!own) return extra ? ` AND (${extra})` : "";
+  return `${extra && !/\bsprint\b/i.test(extra) ? ` AND (${extra})` : ""} AND ${own}`;
 };
 
 function slimParent(p, site) {
@@ -603,7 +606,8 @@ export async function search(p, order, sprint = null, components = null, reopene
 // The keys of the open issues the signed-in account watches. Jira can't search for
 // mentions, so its third filter is Watching (`watcher = currentUser()`).
 export async function watched(p) {
-  const jql = `project = "${p.key}" AND statusCategory != Done AND watcher = currentUser()${p.filter ? ` AND (${p.filter})` : ""}`;
+  const extra = projectFilter(p);
+  const jql = `project = "${p.key}" AND statusCategory != Done AND watcher = currentUser()${extra ? ` AND (${extra})` : ""}`;
   const keys = [];
   let nextPageToken;
   do {
