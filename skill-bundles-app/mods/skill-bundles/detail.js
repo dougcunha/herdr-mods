@@ -98,7 +98,7 @@ function curateInlinePanel(t, m, sel) {
 function metricCard(t, label, value, sub, color = t.foreground) {
   return v_flex().flex_1().min_w(132).p(12).gap(5).rounded(10).bg(t.raised).border_1().border_color(t.border)
     .child(div().text_size(12).text_color(t.muted).child(label))
-    .child(div().text_size(18).font_semibold().text_color(color).child(value))
+    .child(div().text_size(18).font_medium().text_color(color).child(value))
     .when(Boolean(sub), (e) => e.child(div().text_size(11.5).text_color(t.muted).truncate().child(sub)));
 }
 
@@ -250,7 +250,7 @@ export function detailView(t, m, s) {
       .child(h_flex().gap(8).items_center().min_w(0)
         .when(!m.wide, (e) => e.child(button(t, "sb-det-back", str.back, (cx) => m.a.closeDetail(cx), { icon: "back" })))
         .when(Boolean(row), (e) => e.child(div().size(8).flex_none().rounded(4).bg(stateColor(t, row.state))))
-        .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(sel.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(20).font_medium().child(sel.name))
         .when(Boolean(sel.dir), (e) => e.child(iconButton(t, "sb-det-folder", "folder", str.openFolderTip, (cx) => m.a.openFolder(sel.dir, cx)))))
       .child(h_flex().gap(6).flex_wrap().items_center()
         .when(Boolean(row), (e) => e.child(pill(t, str[`state_${row.state}`], stateColor(t, row.state))))
