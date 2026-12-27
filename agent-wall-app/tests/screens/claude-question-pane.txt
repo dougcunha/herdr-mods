@@ -1,0 +1,21 @@
+                                                                                                                                                           │
+                                                                                                                                                           │
+                                                                                                                                                           │
+                                                                                                                                                           │
+                                                                                                                                                           │
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
+  Ask · Storage                                                                                                                                            │
+                                                                                                                                                           │
+  Which storage engine should the rate limiter use for its counters in production?                                                                         │
+  ❯ 1. Redis                                                                                                                                               │
+       Armazenamento em memória compartilhado entre todas as instâncias, com incremento atômico e expiração nativa das chaves. Escala bem e é a escolha    │
+       usual para limites em produção distribuída.                                                                                                         │
+    2. In memory                                                                                                                                           │
+       Contadores guardados no próprio processo da aplicação. É o mais rápido e o mais simples, mas cada instância conta sozinha e os contadores se        │
+       perdem em reinícios.                                                                                                                                │
+    3. Postgres                                                                                                                                            │
+       Contadores gravados em tabela relacional com transações, o que dá consistência e auditoria. Porém, cada requisição exige uma escrita no banco, que  │
+       pode virar gargalo sob carga alta.                                                                                                                  │
+    4. Type something else                                                                                                                                 │
+                                                                                                                                                           │
+  ↑/↓ to navigate · enter to select · esc to cancel                                                                                                        │

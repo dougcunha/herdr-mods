@@ -50,6 +50,11 @@ export function coloredRows(frame) {
   return rows;
 }
 
+// The line is the text of the row, or that text without the side pane at its right.
+function sameText(text, line) {
+  return text.startsWith(line) && /^(\s*$|\s*│)/.test(text.slice(line.length));
+}
+
 // Only reuse colors when the actual text agrees, allowing for tailOf's dedent.
 export function lineColors(lines, rows) {
   const result = [];
@@ -59,11 +64,14 @@ export function lineColors(lines, rows) {
     if (!lines[i]) continue;
     for (let j = end - 1; j >= 0; j--) {
       const text = texts[j];
-      if (!text.endsWith(lines[i]) || text.trimStart() !== lines[i].trimStart()) continue;
-      let skip = text.length - lines[i].length;
+      const line = lines[i].trimStart();
+      let skip = text.length - text.trimStart().length - (lines[i].length - line.length);
+      if (skip < 0 || !sameText(text.trimStart(), line)) continue;
+      let left = lines[i].length;
       result[i] = rows[j].map(([part, c]) => {
-        const visible = part.slice(skip);
+        const visible = part.slice(skip, skip + left);
         skip = Math.max(0, skip - part.length);
+        left -= visible.length;
         return [visible, c];
       }).filter(([part]) => part);
       end = j;
@@ -72,6 +80,9 @@ export function lineColors(lines, rows) {
   }
   return result;
 }
+
+// A row is a flex row of colored blocks. A block for each word wraps like plain text; a block for each color does not.
+export const wordsOf = (runs) => runs.flatMap(([part, c]) => (part.match(/\s+|\S+\s*/g) ?? []).map((word) => [word, c]));
 
 // Keep the screen used for prompts live. Only the card preview waits for color.
 export function requestColors(entry) {

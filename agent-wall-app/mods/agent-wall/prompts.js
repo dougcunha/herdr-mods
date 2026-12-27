@@ -1,6 +1,7 @@
 // Reads the Prompt (a menu) that a blocked agent shows, from the text of its screen. See docs/adr/0008.
 // Rule of this file: when anything is not exactly as expected, return null. The card then only offers
-// "Open terminal". A wrong button is worse than no button. No imports, so a plain Node script can test it.
+// "Open terminal". A wrong button is worse than no button. No Herdr imports, so a plain Node script can test it.
+import { withoutSidePane } from "./tail.js";
 
 /** The longest body (a command or a change) that a card shows whole. */
 export const MAX_BODY_LINES = 16;
@@ -157,7 +158,8 @@ const READERS = { "claude-code": claude, codex };
 export function readPrompt(app, screen) {
   const read = READERS[app];
   if (!read) return null;
-  const lines = String(screen ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
+  let lines = String(screen ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
   while (lines.length && !lines[lines.length - 1]) lines.pop();
+  if (app === "claude-code") lines = withoutSidePane(lines, true);
   return lines.length ? read(lines) : null;
 }

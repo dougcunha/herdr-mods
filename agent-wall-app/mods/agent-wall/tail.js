@@ -47,6 +47,43 @@ function codexBox(lines) {
   return -1;
 }
 
+/** A side pane is at least this many rows tall, and never this near to the left edge. */
+const MIN_PANE_ROWS = 8, MIN_PANE_COL = 20;
+const WIDE = /\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/u;
+const NO_WIDTH = /[\p{M}\u200d]/u;
+
+/** The "│" characters of a line: the index in the text and the column on the screen. */
+function barsOf(line) {
+  const bars = [];
+  let at = 0, col = 0;
+  for (const ch of line) {
+    if (ch === "│" && col >= MIN_PANE_COL) bars.push({ at, col });
+    at += ch.length;
+    col += NO_WIDTH.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1;
+  }
+  return bars;
+}
+
+/** The bar at column `col`. Terminals do not agree on the width of some emoji, so 2 columns to a side also count. */
+const barAt = (bars, col, exact) => bars.find((b) => b.col === col) ?? (exact ? undefined : bars.find((b) => Math.abs(b.col - col) <= 2));
+
+/**
+ * Cuts the side pane of Claude Code. Its left edge is a "│" in the same column of each row, down to the input box,
+ * or down to the last row of a menu. `lines` end there. A table does not match: its last row is an edge without "│".
+ * `exact`: cuts a row only at exactly that column, so no text of a menu can go away with the pane.
+ */
+export function withoutSidePane(lines, exact = false) {
+  const bars = lines.map(barsOf);
+  let col = -1, best = MIN_PANE_ROWS - 1;
+  for (const b of bars.at(-1) ?? []) {
+    let rows = 0;
+    while (rows < bars.length && barAt(bars[bars.length - 1 - rows], b.col, exact)) rows++;
+    if (rows > best) { best = rows; col = b.col; }
+  }
+  if (col < 0) return lines;
+  return lines.map((l, i) => { const b = barAt(bars[i], col, exact); return b ? l.slice(0, b.at).trimEnd() : l; });
+}
+
 const BOXES = { "claude-code": claudeBox, codex: codexBox };
 
 /**
@@ -56,12 +93,14 @@ const BOXES = { "claude-code": claudeBox, codex: codexBox };
  */
 export function tailOf(screen, { app = null, status = null, count = 12 } = {}) {
   let lines = String(screen ?? "").replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
-  lines = withoutImages(lines);
   const drop = () => { while (lines.length && !lines[lines.length - 1]) lines.pop(); };
   drop();
   const find = status === "blocked" ? null : BOXES[app];
   const at = find ? find(lines) : -1;
   if (at >= 0) { lines = lines.slice(0, at); drop(); }
+  if (app === "claude-code") lines = withoutSidePane(lines);
+  lines = withoutImages(lines);
+  drop();
   lines = lines.filter((l, i) => l || (i > 0 && lines[i - 1])).slice(-count);
   while (lines.length && !lines[0]) lines.shift();
   lines = lines.map((l) => l.replace(/([─━╌┄═])\1{23,}/g, (m) => m.slice(0, 24)));

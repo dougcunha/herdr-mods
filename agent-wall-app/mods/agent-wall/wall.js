@@ -8,9 +8,11 @@ export const machineOf = (address) => (String(address ?? "").includes("/") ? Str
 
 /** A sub-agent without a pane is not in agents(): this makes a card of its terminal. */
 function cardOfTerminal(t, status, parent) {
+  // Without a pane, Herdr gives the name of the program ("claude"), not the name that the agent reports.
   const app = typeof t.status === "object" ? t.status?.app : null;
+  const name = t.agent ?? t.labels?.["resume.agent"] ?? String(t.argv?.[0] ?? "").split(/[\\/]/).pop().replace(/\.\w+$/, "");
   return {
-    address: t.address, status, app: app ?? t.agent ?? null, title: t.title || t.name || "", space_name: parent.space_name,
+    address: t.address, status, app: app ?? (name === "claude" ? "claude-code" : name) ?? null, title: t.title || t.name || "", space_name: parent.space_name,
     space: parent.space, tab: null, tab_name: "", pane: null, program: null, pinned: false, since: null, seq: 0, sub: true,
   };
 }
