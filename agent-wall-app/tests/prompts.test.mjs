@@ -28,12 +28,25 @@ test("agy: show only the active question, join wraps and leave write-in to the t
 test("agy: keep buttons when Back appears after the first question", () => {
   const first = screen("agy-question");
   const middle = first.replace("1/6", "2/6").replace("→ Next", "← Back · → Next");
-  const last = middle.replace("2/6", "6/6").replace("→ Next · ", "");
-  for (const [text, title] of [[middle, "Question 2/6"], [last, "Question 6/6"]]) {
+  const last = middle.replace("2/6", "6/6").replace("→ Next · enter Select", "enter Submit All");
+  for (const [text, title] of [[middle, "Question 2/6"], [last, "Question 6/6 · Choosing an option submits all answers"]]) {
     const prompt = readPrompt("antigravity", text);
     assert.equal(prompt.title, title);
     assert.equal(keys(prompt), "123");
   }
+});
+
+test("agy: submit all only when the card showed the same final action", async () => {
+  const app = "antigravity", status = { state: "blocked", kind: "question", app };
+  const text = screen("agy-question").replace("1/6", "6/6").replace("→ Next · enter Select", "← Back · enter Submit All");
+  const prompt = readPrompt(app, text);
+  const f = fake({ status, text });
+  const answer = (prompt) => sendAnswer(f.hc, { address: "t1", app, prompt, key: "2" });
+  assert.equal(readPrompt(app, text.replace("6/6", "5/6")), null);
+  assert.ok(await answer(readPrompt(app, text.replace("Submit All", "Select"))));
+  assert.deepEqual(f.pressed(), []);
+  assert.equal(await answer(prompt), null);
+  assert.deepEqual(f.pressed(), ["keys t1 down enter"]);
 });
 
 test("agy: navigate from the latest cursor and never answer a different step or write-in", async () => {

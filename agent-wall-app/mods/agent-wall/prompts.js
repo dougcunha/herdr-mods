@@ -150,7 +150,8 @@ function codex(lines) {
 /** Antigravity prints a summary in the transcript and a separate live question at the bottom. */
 function antigravity(lines) {
   const end = /^\s*esc to cancel(?:\s+.*)?$/i.test(lines.at(-1)) ? -2 : -1;
-  if (!/^\s*↑\/↓ Navigate(?:\s+·\s+← (?:Back|Prev(?:ious)?))?(?:\s+·\s+→ Next)?\s+·\s+enter Select\s+·\s+esc Skip$/i.test(lines.at(end))) return null;
+  const footer = /^\s*↑\/↓ Navigate(?:\s+·\s+← (?:Back|Prev(?:ious)?))?(?:\s+·\s+→ Next)?\s+·\s+enter (Select|Submit All)\s+·\s+esc Skip$/i.exec(lines.at(end));
+  if (!footer) return null;
   const top = lines.lastIndexOf("Question");
   if (top < 0 || !/^─{10,}$/.test(lines[top + 1])) return null;
   const menu = trimBlank(lines.slice(top + 2, end));
@@ -168,6 +169,10 @@ function antigravity(lines) {
     if (+step[1] < 1 || +step[1] > +step[2]) return null;
     title += " " + step[1] + "/" + step[2];
     text = text.slice(step[0].length);
+  }
+  if (footer[1].toLowerCase() === "submit all") {
+    if (step && step[1] !== step[2]) return null;
+    title += " · Choosing an option submits all answers";
   }
   // Wrapped rows continue at column zero. Write-in opens an editor and needs the terminal.
   const options = found.options;
