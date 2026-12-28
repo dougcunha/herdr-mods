@@ -576,7 +576,9 @@ export default class AgentWall extends View {
    *  Reply field, an answer or a sub-agent never reaches openTerminal. */
   frame(t, a, width, hidden = false) {
     const color = statusColor(t, a.status), hot = a.status === "blocked" && !a.offline, mine = this.selected === a.address;
-    return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden().bg(t.surface)
+    return v_flex().id(`aw-card-${a.address}`).w(width).flex_none().rounded(12).overflow_hidden()
+      .bg(mine ? tint(t.accent, "40") : t.surface)
+      .when(mine, (e) => e.hover((s) => s.bg(tint(t.accent, "55"))))
       .border(mine ? 2 : 1).border_color(mine ? t.accent : hot ? color : a.asks ? t.accent : a.status === "done" ? tint(color, "88") : t.border)
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
@@ -598,8 +600,8 @@ export default class AgentWall extends View {
     const sub = [a.sub && "Sub-agent", space !== head && space, a.branch].filter(Boolean).join(" · ");
     const mine = this.selected === a.address;
     return h_flex().id(`aw-head-${a.address}`).w_full().px(mine ? 10 : 11).py(9).gap(9).items_center().cursor_pointer()
-      .when(mine, (e) => e.bg(tint(t.accent, "33")))
-      .hover((s) => s.bg(mine ? tint(t.accent, "44") : t.raised)).on_click((e) => clickCard(e, a))
+      .when(!mine, (e) => e.hover((s) => s.bg(t.raised)))
+      .on_click((e) => clickCard(e, a))
       .child(this.programIcon(t, a, 28))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().w_full().truncate().text_size(13 * this.scale).font_bold().text_color(t.foreground).child(head))
@@ -631,7 +633,8 @@ export default class AgentWall extends View {
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
     // window px, so with a zoom of 1.1 a line is not exactly LINE_H.
     const zoom = settings().zoom || 1, lineH = Math.round(LINE_H * this.scale * zoom) / zoom;
-    return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click((e) => clickCard(e, a)).bg(t.background).border_t(1).border_color(t.border)
+    return div().id(`aw-tail-${a.address}`).w_full().flex_none().px(11).py(8).cursor_pointer().on_click((e) => clickCard(e, a))
+      .when(this.selected !== a.address, (e) => e.bg(t.background)).border_t(1).border_color(t.border)
       .child(v_flex().w_full().h(count * lineH).overflow_hidden().justify_end()
       .font_family(mono()).text_size(11 * this.scale).line_height(`${lineH}px`).text_color(t.foreground)
       .when(!lines.length, (e) => e.child(div().text_color(t.dim).child(empty)))
@@ -661,7 +664,8 @@ export default class AgentWall extends View {
           .child(div().w_full().whitespace_normal().text_size(12 * this.scale).line_height(`${17 * this.scale}px`).text_color(t.foreground).child(o.label))
           .when(Boolean(o.about), (e) => e.child(div().w_full().whitespace_normal().text_size(11 * this.scale).line_height(`${15 * this.scale}px`).text_color(t.muted).child(o.about))));
     };
-    return v_flex().w_full().px(11).py(9).gap(7).bg(t.background).border_t(1).border_color(t.border)
+    return v_flex().w_full().px(11).py(9).gap(7)
+      .when(this.selected !== a.address, (e) => e.bg(t.background)).border_t(1).border_color(t.border)
       .child(div().w_full().whitespace_normal().text_size(11 * this.scale).text_color(t.dim).child(prompt.title))
       .when(Boolean(prompt.body), (e) => e.child(v_flex().w_full().px(8).py(6).rounded(7).bg(tint(t.foreground, "0f"))
         .font_family(mono()).text_size(11 * this.scale).line_height(`${16 * this.scale}px`).text_color(t.foreground)
@@ -789,7 +793,7 @@ export default class AgentWall extends View {
   wall(t, cx) {
     const d = this.data(), idle = showIdle() ? d.idle : [], hidden = showHidden() ? d.hidden : [];
     if (!shared(KEY_DEMO)) setAgentOrder([...d.main, ...d.idle].filter((c) => !c.a.offline).map((c) => c.a.address));
-    this.selected = shared(KEY_DEMO) ? null : targetOf({ focused: focused(), panes: panes(), spaces: spaces() })?.terminal;
+    this.selected = shared(KEY_DEMO) ? "demo3" : targetOf({ focused: focused(), panes: panes(), spaces: spaces() })?.terminal;
     this.scale = Math.max(80, Math.min(160, Number(shared("agent-wall.fontScale")) || 100)) / 100;
     const min = Math.max(280, Math.min(960, Number(shared("agent-wall.width")) || 360));
     const { card: width } = gridOf(Math.max(0, this.width - PAD * 2 - SCROLLBAR), { min, gap: GAP });
