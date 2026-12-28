@@ -21,7 +21,7 @@ import { betweenTurns, readPrompt } from "./prompts.js";
 import { sendAnswer } from "./answer.js";
 import { canReply, sendReply, withoutEnter } from "./reply.js";
 import { WAITING, gridOf, machineOf, sections, wallCards, withOffline } from "./wall.js";
-import { QuestionTracker, answerText, sendAnswers, sessionOf } from "./questions.js";
+import { QuestionTracker, answerText, sendAnswers, sessionOf, dismiss, visible } from "./questions.js";
 import { cardActions } from "./actions.js";
 import { selectCommand, targetOf } from "./target.js";
 import { openCommands, initCommands, commandMenu, commandDialog } from "./command-ui.js";
@@ -39,7 +39,7 @@ const KEY_SHOW_HIDDEN = "agent-wall.showHidden"; // true: the hidden agents show
 const KEY_QUERY = "agent-wall.query";
 const KEY_QUESTIONS = "agent-wall.questions"; // true: look for questions in the last answer of finished agents
 const KEY_WRITER = "agent-wall.questionsWriter"; // "claude" | "codex": the small model that lists them
-const KEY_CLOSED = "agent-wall.questionsClosed"; // { "<terminal>": key of the answer that was answered or dismissed }
+const KEY_CLOSED = "agent-wall.questionsClosed"; // { "<terminal>": answer key or { key, section } for a partial dismissal }
 const KEY_ASKED = "agent-wall.asked"; // how many agents have such questions: the wall counts them, the bar shows the number
 const JEV_KEYS = ["handoff.jev", "handoff.jevKeyEnv", "handoff.jevModel", "handoff.jevUrl"]; // the provider that handoff uses
 const KEY_PICKERS = "agent-wall.pickers"; // addresses with a Codex picker between turns, for the bar
@@ -376,18 +376,19 @@ export default class AgentWall extends View {
 
   /** The questions of a card: { questions, picks, … }, or null. */
   questionsOf(a) {
-    if (a.demo) return a.asks ? (this.demoEntry ??= { questions: a.asks, picks: {}, sending: false, error: null }) : null;
+    if (a.demo) return a.asks ? (this.demoEntry ??= { key: "demo", questions: a.asks, actions: a.actions, picks: {}, sending: false, error: null }) : null;
     return questionsOn() ? this.questions.get(a.address, closedList()) : null;
   }
 
   readyMachines() { return new Set((machines() ?? []).filter((m) => m.name && m.layout === "ready").map((m) => m.name)); }
 
-  /** The card does not show the questions of this answer again. The list drops the terminals that are gone, but not the
+  /** Hide only the dismissed section of this answer. The list drops the terminals that are gone, but not the
    *  ones of a machine that is still loading. */
-  closeQuestions(a, entry) {
+  closeQuestions(a, entry, section = "questions") {
     const live = new Set(terminals().map((x) => x.address)), ready = this.readyMachines();
     const keep = (address) => live.has(address) || (machineOf(address) && !ready.has(machineOf(address)));
-    setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closedList()).filter(([address]) => keep(address))), [a.address]: entry.key });
+    const closed = closedList();
+    setShared(KEY_CLOSED, { ...Object.fromEntries(Object.entries(closed).filter(([address]) => keep(address))), [a.address]: dismiss(entry, closed[a.address], section) });
     this.countAsked();
   }
 
@@ -681,6 +682,21 @@ export default class AgentWall extends View {
         .child(svg(icon("terminal")).size(12).flex_none().text_color(t.muted)).child("Open terminal"));
   }
 
+  actionBox(t, a, entry) {
+    return v_flex().w_full().px(11).py(9).gap(6).border_t(1).border_color(t.border).bg(tint(t.blocked, "0d"))
+      .child(h_flex().w_full().items_center().gap(8)
+        .child(div().flex_1().text_size(12 * this.scale).font_semibold().text_color(t.blocked).child("Action needed"))
+        .child(div().id("aw-ack-" + a.address).px(10).py(4).rounded(6).bg(t.raised).border_1().border_color(t.border)
+          .text_color(t.foreground).text_size(12 * this.scale).cursor_pointer().hover((s) => s.bg(t.hover))
+          .tooltip("Dismiss these actions without sending a reply")
+          .on_mouse_down("left", stop).on_click((_e, cx) => {
+            cx.stop_propagation();
+            if (!a.demo) this.closeQuestions(a, entry, "actions");
+          }).child("OK")))
+      .children(entry.actions.map((text) => div().w_full().whitespace_normal().text_size(12.5 * this.scale)
+        .line_height(18 * this.scale + "px").text_color(t.foreground).child(entry.actions.length > 1 ? "• " + text : text)));
+  }
+
   /** The questions of the last answer of a finished agent, with one button for each option. The Tail stays above them. */
   questionBox(t, a, entry) {
     const { questions, picks, sending } = entry, many = questions.length > 1, missing = this.picked(entry).filter((l) => !l).length;
@@ -748,11 +764,13 @@ export default class AgentWall extends View {
 
   card(t, { a, subs }, width) {
     const asked = a.asks ? this.questionsOf(a) : null, prompt = this.promptOf(a), blocked = a.status === "blocked" && !a.offline;
+    const closed = asked && !a.demo ? closedList()[a.address] : null;
     return this.frame(t, a, width).child(this.header(t, a, false))
       .when(Boolean(a.wait), (e) => e.child(div().w_full().px(11).pb(7).truncate().text_size(11 * this.scale).text_color(statusColor(t, WAITING)).child(waitText(a.wait))))
       .child(prompt && !prompt.long ? this.promptBox(t, a, prompt) : this.tail(t, a))
       .when(blocked, (e) => e.child(this.blockedRow(t, a, prompt)))
-      .when(Boolean(asked), (e) => e.child(this.questionBox(t, a, asked)))
+      .when(Boolean(asked && visible(asked, closed, "actions")), (e) => e.child(this.actionBox(t, a, asked)))
+      .when(Boolean(asked && visible(asked, closed, "questions")), (e) => e.child(this.questionBox(t, a, asked)))
       .children(this.replyRow(t, a, true))
       .children(subs.map((s) => this.subRow(t, a, s)));
   }
@@ -877,7 +895,7 @@ export default class AgentWall extends View {
         .child(div().text_size(13).font_medium().text_color(t.foreground).child("Agent Wall"))
         .child(h_flex().text_size(11).text_color(d.need ? t.blocked : t.dim)
           .child(d.need ? `${plural(d.total, "agent")} · ${d.need} need${d.need === 1 ? "s" : ""} you` : plural(d.total, "agent"))
-          .when(asked > 0, (e) => e.child(div().id("aw-asked").pl(4).text_color(t.accent).tooltip("Finished agents that asked something in their last answer").child(`· ${asked} asked`)))))
+          .when(asked > 0, (e) => e.child(div().id("aw-asked").pl(4).text_color(t.accent).tooltip("Finished agents with questions or actions for you").child(`· ${asked} to review`)))))
       .child(h_flex().id("aw-tools").flex_1().min_w(0).gap(10).items_center().overflow_x_scrollbar()
         .child(searchBox(t, "aw-search", this.query, () => { this.query.set_value(""); setShared(KEY_QUERY, ""); }))
         .child(segmented(t, LINES.map((n) => ({ id: `aw-lines-${n}`, label: `${n} lines`, active: n === lines, tooltip: `Show the last ${n} lines on each card`, onClick: () => setShared(KEY_LINES, String(n)) }))))

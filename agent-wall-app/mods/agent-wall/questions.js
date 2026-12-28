@@ -24,22 +24,32 @@ export function answerText(questions, labels) {
   }).join("\n\n");
 }
 
+/** A string closes the entire answer. A partial dismissal hides just one section. */
+export function visible(entry, closed, section) {
+  return Boolean(entry[section]?.length && closed !== entry.key && !(closed?.key === entry.key && closed?.section === section));
+}
+
+export function dismiss(entry, closed, section) {
+  const other = section === "actions" ? "questions" : "actions";
+  return visible(entry, closed, other) ? { key: entry.key, section } : entry.key;
+}
+
 /**
- * Keeps the questions of each agent. `find({ agent, id, machine })` resolves with { key, questions }. An agent is looked at once
+ * Keeps the questions of each agent. `find({ agent, id, machine })` resolves with { key, questions, actions }. An agent is looked at once
  * for each turn; the engine keeps its own list, so an answer that it knows costs nothing.
  */
 export class QuestionTracker {
   constructor(find, now = Date.now) {
     this.find = find;
     this.now = now;
-    this.entries = new Map(); // address -> { sig, agent, id, machine, state, tries, at, key, questions, picks, sending, error }
+    this.entries = new Map(); // address -> { sig, agent, id, machine, state, tries, at, key, questions, actions, picks, sending, error }
     this.running = 0;
   }
 
-  /** The entry of an agent with questions, or null. `closed`: { address: key } of the answers that are done with. */
+  /** Return the original entry so picks survive dismissing just the actions. */
   get(address, closed = {}) {
     const e = this.entries.get(address);
-    return e?.state === "ready" && e.questions.length && closed[address] !== e.key ? e : null;
+    return e?.state === "ready" && (visible(e, closed[address], "questions") || visible(e, closed[address], "actions")) ? e : null;
   }
 
   /** `list`: the finished agents, [{ address, agent, id, machine, turn }]. Forgets all others. Calls `changed()` after
@@ -52,7 +62,7 @@ export class QuestionTracker {
       if (old?.sig === sig) {
         if (old.state === "failed" && old.tries < TRIES && this.now() - old.at >= RETRY_MS) old.state = "queued";
       } else if (!old?.sending) {
-        this.entries.set(c.address, { sig, agent: c.agent, id: c.id, machine: c.machine ?? null, state: "queued", tries: 0, at: 0, key: null, questions: [], picks: {}, sending: false, error: null });
+        this.entries.set(c.address, { sig, agent: c.agent, id: c.id, machine: c.machine ?? null, state: "queued", tries: 0, at: 0, key: null, questions: [], actions: [], picks: {}, sending: false, error: null });
       }
     }
     return this.next(changed);
@@ -69,8 +79,8 @@ export class QuestionTracker {
     e.tries++;
     this.running++;
     try {
-      const { key, questions } = await this.find({ agent: e.agent, id: e.id, machine: e.machine });
-      Object.assign(e, { state: "ready", key: key ?? null, questions: Array.isArray(questions) ? questions : [] });
+      const { key, questions, actions } = await this.find({ agent: e.agent, id: e.id, machine: e.machine });
+      Object.assign(e, { state: "ready", key: key ?? null, questions: Array.isArray(questions) ? questions : [], actions: Array.isArray(actions) ? actions : [] });
     } catch (error) {
       Object.assign(e, { state: "failed", at: this.now() });
       console.log(`agent-wall: no look at the last answer: ${error?.message ?? error}`);

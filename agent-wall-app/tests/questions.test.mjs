@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { QuestionTracker, answerText, sendAnswers, sessionOf } from "../mods/agent-wall/questions.js";
+import { QuestionTracker, answerText, sendAnswers, sessionOf, dismiss, visible } from "../mods/agent-wall/questions.js";
 import { lastAnswer } from "../mods/agent-wall/engine/last.mjs";
-import { findQuestions, readReply } from "../mods/agent-wall/engine/find.mjs";
+import { findQuestions, readReply, askJev } from "../mods/agent-wall/engine/find.mjs";
 import { sections, wallCards } from "../mods/agent-wall/wall.js";
 
 const ID = "0b9f7a52-1111-4222-8333-444455556666";
@@ -53,11 +53,11 @@ test("reply of the model: only questions that the answer holds, without half cho
   const answer = "All good. **Do you want me to push `main`?**";
   const reply = (q) => readReply(`Here:\n\`\`\`json\n${JSON.stringify({ questions: [q] })}\n\`\`\``, answer);
   const q = { quote: "Do you want me to push main?", question: "Push  main\nnow?", options: ["Yes", "No"] };
-  assert.deepEqual(reply(q), [{ question: "Push main now?", options: ["Yes", "No"] }]);
-  assert.deepEqual(reply({ ...q, quote: "Delete the repository?" }), []);
-  assert.deepEqual(reply({ ...q, several: true })[0].options, []);
-  assert.deepEqual(reply({ ...q, options: ["Yes"] })[0].options, []);
-  assert.deepEqual(reply({ ...q, options: ["Yes", "x".repeat(300)] })[0].options, []);
+  assert.deepEqual(reply(q).questions, [{ question: "Push main now?", options: ["Yes", "No"] }]);
+  assert.deepEqual(reply({ ...q, quote: "Delete the repository?" }).questions, []);
+  assert.deepEqual(reply({ ...q, several: true }).questions[0].options, []);
+  assert.deepEqual(reply({ ...q, options: ["Yes"] }).questions[0].options, []);
+  assert.deepEqual(reply({ ...q, options: ["Yes", "x".repeat(300)] }).questions[0].options, []);
   assert.throws(() => readReply("Sorry, no.", answer));
 });
 
@@ -70,6 +70,48 @@ test("Jev filters, and the model decides when Jev is not sure or fails", async (
   await findQuestions("x", { jev: async () => { throw new Error("busy"); }, model });
   await findQuestions("x", { jev: null, model });
   assert.equal(runs, 3);
+});
+
+test("Jev checks both signals in one request and falls back when one is missing", async () => {
+  const score = (answers) => askJev({}, "Please restart.", { fetcher: async (_, request) => {
+    assert.deepEqual(Object.keys(JSON.parse(request.body).questions).sort(), ["actions", "asks"]);
+    return { ok: true, text: async () => JSON.stringify({ answers }) };
+  } });
+  assert.equal(await score({ asks: { noul: 0 }, actions: { noul: 0.9 } }), 0.9);
+  assert.equal(await score({ asks: { noul: 1 }, actions: { noul: 0 } }), 1);
+  await assert.rejects(score({ asks: { noul: 0 } }));
+});
+
+test("a low score cannot suppress explicit requests, and only original actions survive", async () => {
+  for (const action of ["Please restart the app.", "Falta validar o login.", "Check this?"]) {
+    const model = async () => JSON.stringify({ questions: [], actions: [action, action, "Delete it.", null] });
+    assert.deepEqual(await findQuestions(action, { jev: async () => 0, model }), { questions: [], actions: [action] });
+  }
+  assert.deepEqual(readReply('{"actions":["Run tool --force"]}', "Run tool force").actions, []);
+});
+
+test("OK hides actions for one turn without changing picks or sending them in a reply", async () => {
+  const question = { question: "Push?", quote: "Push?", options: ["Yes", "No"] };
+  const actions = ["Restart the app.", "Check the login."];
+  const result = readReply(JSON.stringify({ questions: [question], actions }), "Push? " + actions.join(" "));
+  const tracker = new QuestionTracker(async ({ id }) => ({ key: id, ...result, questions: id === "only" ? [] : result.questions }));
+  const sync = (id) => tracker.sync([{ address: "t", id, agent: "codex", turn: 1 }], () => {});
+  await sync("only");
+  const only = tracker.get("t");
+  assert.deepEqual(only.actions, actions);
+  const closed = { t: dismiss(only, null, "actions") };
+  assert.equal(tracker.get("t", closed), null);
+  await sync("both");
+  const entry = tracker.get("t", closed);
+  entry.picks[0] = 1;
+  closed.t = dismiss(entry, closed.t, "actions");
+  assert.equal(visible(entry, closed.t, "actions"), false);
+  assert.equal(visible(entry, closed.t, "questions"), true);
+  assert.equal(tracker.get("t", closed).picks[0], 1);
+  assert.equal(answerText(entry.questions, ["No"]), "Push?\n→ No");
+  assert.equal(visible(entry, dismiss(entry, null, "questions"), "actions"), true);
+  closed.t = dismiss(entry, closed.t, "questions");
+  assert.equal(tracker.get("t", closed), null);
 });
 
 test("session: only a known agent with its own label, and its machine", () => {

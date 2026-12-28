@@ -1,5 +1,5 @@
 // The command that the mod starts with Node on this computer: node run.mjs <action> <request as JSON>
-//   find: { agent, id, machine?, dir, writer, settings } -> { key, questions }   the questions in the last answer of a session
+//   find: { agent, id, machine?, dir, writer, settings } -> { key, questions, actions }   the questions in the last answer of a session
 //   last: { agent, id, machine? } -> { key }                           names the last answer: did the session go on?
 //   test: { "handoff.jev": …, "agent-wall.questionsWriter": … } -> { text }   looks at a made-up answer
 // settings: the shared keys of the Jev provider (providers.js, a copy of the file of handoff).
@@ -105,20 +105,23 @@ function dropOld(dir) {
 
 async function find(request) {
   const last = await answerOf(request, 4);
-  if (!last) return { key: null, questions: [] };
+  if (!last) return { key: null, questions: [], actions: [] };
   // 1 file for each answer, so an answer goes to the models only once, also after a restart.
   const name = createHash("sha256").update(`${VERSION}\n${request.agent}\n${request.machine ? `${request.machine}/` : ""}${request.id}\n${last.key}\n${last.text}`).digest("hex").slice(0, 32);
   const file = join(request.dir, `${name}.json`);
-  try { return { key: last.key, questions: JSON.parse(readFileSync(file, "utf8")).questions }; } catch { /* a new answer */ }
-  const questions = await findQuestions(last.text, tools(request));
+  try {
+    const { questions, actions } = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(questions) && Array.isArray(actions)) return { key: last.key, questions, actions };
+  } catch { /* a new answer */ }
+  const result = await findQuestions(last.text, tools(request));
   mkdirSync(request.dir, { recursive: true, mode: 0o700 });
   dropOld(request.dir);
-  writeFileSync(`${file}.${process.pid}`, JSON.stringify({ questions }), { mode: 0o600 });
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(result), { mode: 0o600 });
   renameSync(`${file}.${process.pid}`, file);
-  return { key: last.key, questions };
+  return { key: last.key, ...result };
 }
 
-const SAMPLE = "I added the search box and its tests. All 12 tests pass.\n\nDo you want me to commit this to main?";
+const SAMPLE = "I added the search box and its tests. All 12 tests pass. Please verify the layout on your phone.\n\nDo you want me to commit this to main?";
 
 async function test(values) {
   const t = tools({ writer: values["agent-wall.questionsWriter"], settings: values }), start = Date.now();
@@ -126,8 +129,8 @@ async function test(values) {
   let note = "Jev is not set up, so the model looks at every answer.";
   if (t.jev) { await t.jev(SAMPLE); note = `${t.provider.name} (Jev) answered in ${seconds()} s.`; }
   const found = await findQuestions(SAMPLE, { jev: null, model: t.model });
-  if (found.length !== 1 || !found[0].options.length) throw new Error(`${note} ${WRITERS[t.writer].name} did not find the question of the test.`);
-  return { text: `${note} ${WRITERS[t.writer].name} (${WRITERS[t.writer].model}) found the question. ${seconds()} s in all.` };
+  if (found.questions.length !== 1 || !found.questions[0].options.length || !found.actions.length) throw new Error(`${note} ${WRITERS[t.writer].name} missed the sample question or action.`);
+  return { text: `${note} ${WRITERS[t.writer].name} (${WRITERS[t.writer].model}) found the question and the action. ${seconds()} s in all.` };
 }
 
 const ACTIONS = { find, test, last: async (request) => ({ key: (await answerOf(request, 1))?.key ?? null }) };
