@@ -1,0 +1,252 @@
+{
+  "app": "sprint-pilot-app",
+  "description": "Cross-repository Jira sprint cockpit with Slack Web API inbox, ad-hoc Work Items, status bar chip, status drift detection with one-click Jira transitions, deterministic and AI-assisted (Fast/Deep) Waves/Tracks/Steps planning with manual pins, an Orchestrator Agent using the PowerMods Core Worktree Bridge, multi-machine OS-aware balancing, and multi-machine handover.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/sprint-pilot-app",
+  "settings": [
+    {
+      "id": "key",
+      "group": "General",
+      "type": "key",
+      "action": "mod.open:sprint-pilot",
+      "label": "Shortcut",
+      "hint": "Opens the Sprint Pilot dialog. Saved in keys.json."
+    },
+    {
+      "id": "defaultMode",
+      "group": "General",
+      "type": "enum",
+      "key": "sprint-pilot.defaultMode",
+      "default": "sdd-flow",
+      "label": "Default step mode",
+      "hint": "Execution template pre-selected for Jira steps.",
+      "options": [
+        { "value": "sdd-flow", "label": "SDD flow" },
+        { "value": "sdd-hotfix", "label": "SDD hotfix" },
+        { "value": "work", "label": "Work on it" },
+        { "value": "plan", "label": "Plan first" },
+        { "value": "investigate", "label": "Investigate" }
+      ]
+    },
+    {
+      "id": "waveGateDefault",
+      "group": "General",
+      "type": "bool",
+      "key": "sprint-pilot.waveGateDefault",
+      "default": false,
+      "label": "Pause between waves by default",
+      "hint": "Marks new waves with a Wave Gate pause point."
+    },
+    {
+      "id": "strategyAgent",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "sprint-pilot.strategyAgent",
+      "default": "claude",
+      "label": "Plan generation provider",
+      "hint": "Headless agent used when clicking AI Strategy (Fast or Deep).",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" }
+      ]
+    },
+    {
+      "id": "strategyModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "sprint-pilot.strategyModel",
+      "placeholder": "sonnet",
+      "label": "Plan generation model",
+      "hint": "Optional model passed via --model when running AI Strategy. Empty uses the provider default."
+    },
+    {
+      "id": "orchestratorAgent",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "sprint-pilot.orchestratorAgent",
+      "default": "claude",
+      "label": "Orchestrator provider",
+      "hint": "Interactive agent launched in a dedicated space when clicking Orchestrator.",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" }
+      ]
+    },
+    {
+      "id": "orchestratorModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "sprint-pilot.orchestratorModel",
+      "placeholder": "opus",
+      "label": "Orchestrator model",
+      "hint": "Optional model passed via --model when launching the Orchestrator Agent. Empty uses the provider default."
+    },
+    {
+      "id": "defaultAgent",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "sprint-pilot.defaultAgent",
+      "default": "claude",
+      "label": "Execution agent provider",
+      "hint": "Default coding agent launched when starting a Step or Wave.",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" },
+        { "value": "copilot", "label": "Copilot" }
+      ]
+    },
+    {
+      "id": "executionModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "sprint-pilot.executionModel",
+      "placeholder": "sonnet",
+      "label": "Execution agent model",
+      "hint": "Optional model passed via --model when launching Step or Wave worker agents. Empty uses the provider default."
+    },
+    {
+      "id": "executionAgents",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "sprint-pilot.executionAgents",
+      "placeholder": "claude, codex",
+      "label": "Allowed execution providers",
+      "hint": "Comma-separated execution providers the Orchestrator may assign to Steps (defaults to Execution agent provider)."
+    },
+    {
+      "id": "validateModels",
+      "group": "AI & Agents",
+      "type": "test",
+      "script": "mods/sprint-pilot/validate-models.mjs",
+      "action": "test",
+      "button": "Validate models",
+      "keys": [
+        "sprint-pilot.strategyAgent",
+        "sprint-pilot.strategyModel",
+        "sprint-pilot.orchestratorAgent",
+        "sprint-pilot.orchestratorModel",
+        "sprint-pilot.defaultAgent",
+        "sprint-pilot.executionModel"
+      ],
+      "label": "Validate providers & models",
+      "hint": "Checks each configured CLI provider and model with a minimal probe before running AI Strategy, Orchestrator, or Steps. Identical pairs run only once."
+    },
+    {
+      "id": "excludedMachines",
+      "group": "Machines & OS",
+      "type": "text",
+      "key": "sprint-pilot.excludedMachines",
+      "placeholder": "prod-box, raspi",
+      "label": "Excluded machines",
+      "hint": "Comma-separated machine names (from hc machine ls, or 'local') excluded from Sprint Pilot orchestration and machine suggestions."
+    },
+    {
+      "id": "repoOsRules",
+      "group": "Machines & OS",
+      "type": "text",
+      "key": "sprint-pilot.repoOsRules",
+      "placeholder": "{\"pos\":\"windows\",\"pis\":\"any\"}",
+      "label": "Per-repo OS requirements (JSON)",
+      "hint": "Optional JSON mapping repo name or remote to 'windows', 'linux', 'macos', or 'any' (overrides auto-detection)."
+    },
+    {
+      "id": "machineLimits",
+      "group": "Machines & OS",
+      "type": "text",
+      "key": "sprint-pilot.machineLimits",
+      "placeholder": "{\"local\":4,\"linux-dev\":3}",
+      "label": "Max parallel agents per machine (JSON)",
+      "hint": "Optional JSON mapping machine name ('local' or remote name) to max concurrent agents (default 3)."
+    },
+    {
+      "id": "startedStatus",
+      "group": "Jira & Status Drift",
+      "type": "text",
+      "key": "sprint-pilot.startedStatus",
+      "label": "Started status",
+      "placeholder": "In Progress",
+      "hint": "Suggested Jira status when local branch, worktree, commits or agent activity is detected on a To Do issue."
+    },
+    {
+      "id": "readyStatus",
+      "group": "Jira & Status Drift",
+      "type": "text",
+      "key": "sprint-pilot.readyStatus",
+      "label": "Ready status",
+      "placeholder": "Ready to Test",
+      "hint": "Suggested Jira status when work finishes with commits or an open PR on an In Progress issue."
+    },
+    {
+      "id": "statusMappings",
+      "group": "Jira & Status Drift",
+      "type": "text",
+      "key": "sprint-pilot.statusMappings",
+      "label": "Per-project status mappings (JSON)",
+      "placeholder": "{\"PROJ\":{\"started\":\"In Progress\",\"readyForTest\":\"Ready to Test\"}}",
+      "hint": "Optional JSON map overriding started and readyForTest status names per Jira project key."
+    },
+    {
+      "id": "slackWorkspace",
+      "group": "Slack",
+      "type": "text",
+      "key": "sprint-pilot.slackWorkspace",
+      "placeholder": "my-workspace",
+      "label": "Slack workspace slug",
+      "hint": "Workspace slug whose token is stored in your OS Credential Manager under herdr-slack:<workspace>. Set up and test from the Slack button inside Sprint Pilot."
+    },
+    {
+      "id": "slackPollSec",
+      "group": "Slack",
+      "type": "number",
+      "key": "sprint-pilot.slackPollSec",
+      "default": 120,
+      "min": 30,
+      "max": 900,
+      "step": 30,
+      "unit": "s",
+      "label": "Slack poll interval",
+      "hint": "How often the status bar chip polls the Slack Web API in the background."
+    },
+    {
+      "id": "slackReplyEnabled",
+      "group": "Slack",
+      "type": "bool",
+      "key": "sprint-pilot.slackReplyEnabled",
+      "default": true,
+      "label": "Allow confirmed inline Slack replies",
+      "hint": "Enables two-step confirmed replies inside Sprint Pilot when your Slack token includes chat:write."
+    },
+    {
+      "id": "plansDir",
+      "group": "Plans & Handover",
+      "type": "text",
+      "key": "sprint-pilot.plansDir",
+      "label": "Plans folder",
+      "placeholder": "~/.config/herdr-app/data/sprint-pilot/plans",
+      "hint": "Where portable plan checkpoints are saved. Point to a synced folder (OneDrive, Dropbox, Syncthing) or a private Git repo."
+    },
+    {
+      "id": "gitSync",
+      "group": "Plans & Handover",
+      "type": "bool",
+      "key": "sprint-pilot.gitSync",
+      "default": false,
+      "label": "Git sync for Plans folder",
+      "hint": "Shows explicit Pull Plans and Push Plans buttons in Handover when your Plans folder is inside a Git repository."
+    },
+    {
+      "id": "machineName",
+      "group": "Plans & Handover",
+      "type": "text",
+      "key": "sprint-pilot.machineName",
+      "placeholder": "desktop-work",
+      "label": "Machine name (handover)",
+      "hint": "Optional friendly name recorded in plan checkpoints to detect when a plan was paused or updated on another computer."
+    }
+  ]
+}

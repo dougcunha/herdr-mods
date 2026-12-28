@@ -534,7 +534,7 @@ export default class ModsUpdate extends View {
     return list.map((s) => ({
       ...s,
       found: s.fields.map((f, i) => ({ f, i })).filter(({ f }) => {
-        const text = [s.label, s.id, f.label, f.hint, f.button, f.placeholder, ...(f.options ?? []).map((o) => o.label ?? o.value)]
+        const text = [s.label, s.id, f.group, f.label, f.hint, f.button, f.placeholder, ...(f.options ?? []).map((o) => o.label ?? o.value)]
           .filter((x) => x != null).join(" ").toLowerCase();
         return words.every((w) => text.includes(w));
       }),

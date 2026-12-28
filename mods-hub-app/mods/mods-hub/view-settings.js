@@ -45,7 +45,7 @@ export function renderSettings(t, view, width) {
     fields.child(h_flex().w_full().flex_none().gap(8).items_center()
       .child(svg(s.icon).size(14).flex_none().text_color(t.accent))
       .child(div().text_size(13).font_medium().child(s.label)));
-    fields.child(grid(s.found.map(({ f, i }) => fieldCard(t, view, s.id, f, i)), columns));
+    fields.child(groupedCards(t, view, s.id, s.found, columns));
     // The credit of kit.json: the work that the mod is based on, with a link to it.
     if (!found && s.credit) {
       fields.child(h_flex().w_full().flex_none().gap(8).items_center().text_size(11.5).text_color(t.dim)
@@ -58,6 +58,33 @@ export function renderSettings(t, view, width) {
     .child(searchBox(t, "mh-filter", view.search, { active: Boolean(view.query), count: found ? `${hits}/${total}` : `${total} settings`,
       onClear: (cx) => view.clearFilter(cx) }).w_full().flex_none())
     .child(h_flex().w_full().flex_1().min_h(0).gap(14).items_start().child(nav).child(fields));
+}
+
+/** Render fields flat when ungrouped, or grouped by optional `f.group` in first-seen order. */
+function groupedCards(t, view, sectionId, items, columns) {
+  const hasGroups = items.some(({ f }) => typeof f.group === "string" && f.group.trim());
+  if (!hasGroups) {
+    return grid(items.map(({ f, i }) => fieldCard(t, view, sectionId, f, i)), columns);
+  }
+  const order = [];
+  const buckets = new Map();
+  for (const entry of items) {
+    const label = (typeof entry.f.group === "string" && entry.f.group.trim()) ? entry.f.group.trim() : "General";
+    if (!buckets.has(label)) {
+      buckets.set(label, []);
+      order.push(label);
+    }
+    buckets.get(label).push(entry);
+  }
+  return v_flex().w_full().flex_none().gap(14).children(order.map((label, gi) => {
+    const list = buckets.get(label);
+    return v_flex().w_full().flex_none().gap(8)
+      .when(gi > 0, (el) => el.pt(10).border_t_1().border_color(t.border))
+      .child(h_flex().w_full().gap(7).items_center()
+        .child(div().text_size(10.5).font_medium().text_color(t.muted).child(label.toUpperCase()))
+        .child(div().h(17).px(6).flex().items_center().rounded(8).bg(t.raised).text_size(10).text_color(t.dim).child(String(list.length))))
+      .child(grid(list.map(({ f, i }) => fieldCard(t, view, sectionId, f, i)), columns));
+  }));
 }
 
 /** The cards in `columns` columns. Each column has its own height, so a tall card leaves no hole beside it. */

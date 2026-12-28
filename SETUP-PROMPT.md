@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 300 -->
+<!-- herdr-mods-setup-version: 301 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`
@@ -82,6 +82,7 @@ The items marked **Required** in "The items" are always installed: do not ask ab
 - `issues-app`: Issues & PRs, the issues of a space from Jira Cloud or GitHub and its pull requests, in 2 Dock panels, with buttons that start an agent (runs `git`, `gh`, `curl` and PowerShell on Windows; uses the network of Jira and GitHub; stores the Jira token in the credential store of the system).
 - `visual-review-app`: Visual Review, interactive change graph for Git commits with instant static analysis (C#/.NET, TypeScript/JavaScript, SQL/Prisma), optional AI enrichment with disk cache, orthogonal ELK layout, semantic zoom, relationship filters and inline diffs (runs `git`, `node` for ELK layout, and `claude` or `codex` read-only only when you click Enrich with AI).
 - `daily-log-app`: Daily Log, my day for the team's Daily: the agent sessions of Claude Code and Codex, my commits and the uncommitted changes, grouped by repository, day by day, and Daily notes written by an agent when I click **Summarize** (runs `pwsh` or `python3` and `git` on this computer and on each Herdr machine, reads the session files of the agents, and `claude -p` or `codex exec` only on that click). Offer it only on Windows.
+- `sprint-pilot-app`: Sprint Pilot, a cross-repository Jira sprint cockpit with Slack Web API inbox, ad-hoc Work Items, status bar chip, status drift detection with one-click Jira transitions, deterministic Waves/Tracks/Steps planning with manual pins, and direct worktree launches through PowerMods Core (runs `git`, read-only `gh pr list`, OS credential store for `herdr-jira:<site>` and `herdr-slack:<workspace>`, calls your Jira Cloud site and `slack.com/api/*`).
 - `keybinds-app`: Keybinds, a modern visual editor for `keys.json` (`Ctrl+Shift+?` / `Cmd+Shift+?`) with press-to-record capture, conflict detection (Replace / Swap / cross-section warnings), custom bindings, Quick Actions shortcuts and session undo. It replaces Herdr's default `app.help` shortcut when installed.
 - `power-dock-app` (Windows) opens Files, Specs, Git and the other Dock panels and views (CI, Cleanup Dash, Pull requests, Issues, Quota, Skills, Automations, Daily, Insights, Visual Review) in a second Herdr window that follows the active project. Requires Node.js 22+ and PowerShell 7.4+. See item 26 for local process and storage permissions.
 - `light-themes-app`: 5 light themes.
@@ -135,7 +136,8 @@ For each item, read the `README.md` and the `RECIPE.md` of its folder before you
 28. `handoff-app`: the `handoff` mod, a dialog that continues an agent session in a new session. Its Node.js program (`mods/handoff/engine/`, Node.js 22.5 or later) reads the session stores of Claude Code, Codex, Antigravity and OpenCode and never writes to them. For a session of another machine, it copies 4 files to `~/.herdr/handoff/` there. When I click **Start** or **Save as handoff**, it sends the conversation to the Jev provider that I chose in its settings, or runs `claude -p` or `codex exec` without a terminal. It writes the documents to `data/handoff/`. It has no bar entry and no default key: the `agent-cards` mod shows its button on each card, and the command palette has an entry. Do not set `handoff.*` keys for me. Copy `mod.json` first and the folder `engine/` before `main.js`. Update `mods-hub` and `agent-cards` from this same revision.
 29. `session-hub-app`: the `session-hub` mod, a dialog with the agent sessions of every machine. Its Node.js program (`mods/session-hub/engine/`, Node.js 22.5 or later) reads the session stores of the agents and never writes to them. For another machine, it copies 2 files to `~/.herdr/session-hub/` there with `hc file write` and runs them with `hc exec`. It keeps the text of the prompts and replies in `data/session-hub/index.db` and the favorites, names and tags in `data/session-hub/marks.json`. No network, except between my machines. Copy `mod.json` first and the folder `engine/` before `main.js`. Its bar entry is the `session-hub` entry of `panels.json`. It has no default key. Its **Handoff** button needs `handoff-app` (item 28): tell me so if I chose only this one. Update `mods-hub` from this same revision.
 30. `agent-wall-app`: the `agent-wall` layout and the `agent-wall` mod. Copy `layouts/agent-wall.json` and `layouts/agent-wall.svg` to `~/.config/herdr-app/layouts/`. It reads the screen of each agent with `hc read`, and for the **Waiting** status it reads the Claude Code session files, as `kanban` does. When I click an option on a card, it answers the menu of that agent with `hc keys`, and when I send a reply, it runs `hc send`; it never answers by itself. Copy its `engine/` folder too. Do not turn on **Questions in the last answer** (`agent-wall.questions`) unless I ask: it sends text of my sessions to other services. Its rename button needs `tab-namer` and its duplicate button needs `kanban`. Its layout switch entry is the `agent-wall` entry of `panels.json`. It has no default key. Update `mods-hub` from this same revision.
-31. **Anything new.** List the folders ending in `-app` in the clone. If one is not in this list, it is new since this prompt was written: read its `README.md` and `RECIPE.md`, tell me what it is and what it runs, and add it to the question of "Choose the optional items". Do the same for a mod or a layout that is new inside one of the folders above.
+31. `sprint-pilot-app`: the `sprint-pilot` mod (Phases 1 & 2), a cross-repository Jira sprint cockpit with Slack Web API inbox, ad-hoc Work Items, and status bar chip. Reuses `issues-app`'s existing Jira credential (`herdr-jira:<site>`) and stores an optional Slack token (`herdr-slack:<workspace>`) in the OS credential store (never in `shared.json` or plan files). Runs read-only `git` commands in local repositories (from `repo-launcher` and open panes), optional read-only `gh pr list`, calls Jira Cloud (transitions only when I click **Move**), and calls `https://slack.com/api/*` (inline replies only after two-step confirmation). Creates worktrees and spaces exclusively through `powermods-core` (item 20) when I click **Start** or **Start Wave**. Writes portable plan JSON under `data/sprint-pilot/plans/` (or the configured `sprint-pilot.plansDir`) and local bindings, `local-state.json`, and `slack-cache.json` under `data/sprint-pilot/`. Its places are the `sprint-pilot` entry of `panels.json` and the `sprint-pilot-status` block in `status-row`. Update `mods-hub` from this same revision.
+32. **Anything new.** List the folders ending in `-app` in the clone. If one is not in this list, it is new since this prompt was written: read its `README.md` and `RECIPE.md`, tell me what it is and what it runs, and add it to the question of "Choose the optional items". Do the same for a mod or a layout that is new inside one of the folders above.
 
 Third-party mods (optional). Read the recipe of each one that I chose and tell me what it runs before you copy it:
 
@@ -224,7 +226,8 @@ Create the `dock` folder if it does not exist. The base folder of my repositorie
     { "id": "quick-actions", "label": "Actions", "icon": "mods/quick-actions/actions.svg", "opens": "command", "run": "mod.open", "args": { "name": "quick-actions" } },
     { "id": "daily-log", "label": "Daily", "icon": "mods/daily-log/calendar.svg", "mod": "daily-log" },
     { "id": "database", "label": "Database", "icon": "mods/db-client/icons/database.svg", "mod": "db-client", "opens": "tab", "place": "mod", "name": "Database" },
-    { "id": "session-hub", "label": "Sessions", "icon": "mods/session-hub/sessions.svg", "opens": "command", "run": "mod.open", "args": { "name": "session-hub" } }
+    { "id": "session-hub", "label": "Sessions", "icon": "mods/session-hub/sessions.svg", "opens": "command", "run": "mod.open", "args": { "name": "session-hub" } },
+    { "id": "sprint-pilot", "label": "Sprint Pilot", "icon": "mods/sprint-pilot/pilot.svg", "mod": "sprint-pilot" }
   ]
 }
 ```
@@ -274,6 +277,14 @@ Do this AFTER "Activate the panels", for the same reason as `tokenhound`. In `la
 
 ```json
 { "id": "powermods-core-status", "type": "block", "content": { "mod": "powermods-core", "props": { "part": "status" } }, "size": { "px": 100 } }
+```
+
+### The status bar item of `sprint-pilot`
+
+Do this only when the `sprint-pilot` mod is installed, and AFTER "Activate the panels", for the same reason as `tokenhound`. In `layouts/main-dock.json` and `layouts/kanban.json` (and `layouts/agent-wall.json` if installed), add this block to the `children` of `status-row`, right before the `automations-status` block (else before `repo-launcher-status`, else before `mods-hub`, else at the end), if no block with this id is there. Tell me that the status bar chip shows live Jira/Slack counts and runs background Slack polling only while a layout with this block is shown.
+
+```json
+{ "id": "sprint-pilot-status", "type": "block", "content": { "mod": "sprint-pilot", "props": { "part": "status" } }, "size": { "px": 168 } }
 ```
 
 ### The `spaces` block
@@ -366,7 +377,7 @@ The `tabs-dock` mod and the `kanban` mod add the CI and Pending panels to their 
 1. Run `herdr-app do layout.switch --name main-dock`. Wait 5 seconds.
 2. Run `herdr-app do layout.switch --name kanban`. Wait 5 seconds.
 3. Open `layouts/main-dock.json` and `layouts/kanban.json`. Check that the `panel-body` of each one has the blocks of the panels that I have (`ci`, `repos`, `quota`, and `insights` if it is a panel).
-4. Now add the places of `tokenhound` (see "The places of `tokenhound`" in "Configure"), if that mod is installed, the status bar item of `skill-bundles`, if that mod is installed, the status bar item of `automations`, if that mod is installed, the status bar item of `quick-actions`, if that mod is installed, and the status bar item of `powermods-core`.
+4. Now add the places of `tokenhound` (see "The places of `tokenhound`" in "Configure"), if that mod is installed, the status bar item of `skill-bundles`, if that mod is installed, the status bar item of `automations`, if that mod is installed, the status bar item of `quick-actions`, if that mod is installed, the status bar item of `sprint-pilot`, if that mod is installed, and the status bar item of `powermods-core`.
 5. On a new machine, leave the `main-dock` layout active at the end. On an update, go back to the layout that was shown when you started.
 
 ## Verify
@@ -394,6 +405,7 @@ The `tabs-dock` mod and the `kanban` mod add the CI and Pending panels to their 
 21. If `db-client` is installed, the dock bar shows a **Database** button, and `herdr-app do mod.open --name db-client` opens one dialog with `Database` in its header; within 10 s it shows the tree, not an error of Node.js. Close it with `herdr-app do overlay.close`.
 22. If `handoff` is installed, `node ~/.config/herdr-app/mods/handoff/engine/run.mjs check '{}'` prints 1 line of JSON with the version of Node.js, 22.5 or later. Do not click **Start** in the dialog: it starts an agent.
 23. If `session-hub` is installed, the dock bar shows a **Sessions** button, and `herdr-app do mod.open --name session-hub` opens one dialog with `Session Hub` in its header; within 30 s it shows sessions, not an error of Node.js. Close it with `herdr-app do overlay.close`.
+24. If `sprint-pilot` is installed, the status bar of `main-dock` and `kanban` shows `Pilot`, the dock bar shows a **Sprint Pilot** button, and `herdr-app do mod.open --name sprint-pilot` opens one dialog with `Sprint Pilot` in its header. Close it with `herdr-app do overlay.close`.
 
 ## Record the run
 
