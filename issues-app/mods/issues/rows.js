@@ -1,6 +1,7 @@
-// Grouping, nesting and search over listed issues. Pure: no herdr or network.
+// Grouping, nesting, sorting and search over listed issues. Pure: no herdr or network.
 
 const GROUPS = [["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "No priority"]];
+const STATUS_CATEGORY_ORDER = { indeterminate: 0, new: 1, done: 2 };
 
 function priority(issue) {
   const name = issue.fields.priority?.name?.toLowerCase() ?? "";
@@ -8,6 +9,46 @@ function priority(issue) {
   if (name === "medium" || name === "major") return "medium";
   if (name === "low" || name === "lowest" || name === "minor" || name === "trivial") return "low";
   return "none";
+}
+
+function parseKey(key) {
+  const s = String(key ?? "");
+  const jira = /^([A-Za-z][A-Za-z0-9_]*)-(\d+)$/.exec(s);
+  if (jira) return [jira[1], Number(jira[2])];
+  const gh = /^#(\d+)$/.exec(s);
+  if (gh) return ["#", Number(gh[1])];
+  return [s, NaN];
+}
+
+function compareKey(a, b) {
+  const [ap, an] = parseKey(a.key);
+  const [bp, bn] = parseKey(b.key);
+  const prefixCmp = ap.localeCompare(bp);
+  if (prefixCmp !== 0) return prefixCmp;
+  if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return an - bn;
+  return String(a.key ?? "").localeCompare(String(b.key ?? ""));
+}
+
+const rankOf = (i) => (typeof i.rank === "string" && i.rank ? i.rank : null);
+const updatedOf = (i) => { const t = Date.parse(i.fields?.updated); return Number.isFinite(t) ? t : null; };
+
+// An issue without the value goes last in both directions.
+function compareValue(a, b, sign) {
+  if (a === null || b === null) return (a === null) - (b === null);
+  return a < b ? -sign : a > b ? sign : 0;
+}
+
+function makeComparator(sortBy, sortDir, indexOf) {
+  if (!sortBy) return null;
+  const dir = sortDir ?? (sortBy === "updated" ? "desc" : "asc");
+  const sign = dir === "desc" ? -1 : 1;
+  return (a, b) => {
+    let cmp = 0;
+    if (sortBy === "key") cmp = compareKey(a, b) * sign;
+    else if (sortBy === "rank") cmp = compareValue(rankOf(a), rankOf(b), sign);
+    else if (sortBy === "updated") cmp = compareValue(updatedOf(a), updatedOf(b), sign);
+    return cmp || (indexOf.get(a.key) ?? 0) - (indexOf.get(b.key) ?? 0);
+  };
 }
 
 // The text search looks in, built once per load: { raw, lower }.
@@ -21,12 +62,58 @@ export function haystack(issue) {
 export const words = (query) => query.split(/\s+/).filter(Boolean);
 export const matches = (hay, ws) => ws.every((w) => (/[A-Z]/.test(w) ? hay.raw : hay.lower).includes(w));
 
-// Groups by priority, or one "Backlog" group in the given order (`order` "backlog"); a child
-// sits under its parent when the parent is listed in the same group.
-// A match's parent stays in view so the child keeps its place.
+// Groups by priority (with parent/child nesting, `groupBy: "epic"`), by status (`"status"`),
+// or as a flat list (`"none"`), optionally sorted inside each group (`sortBy`, `sortDir`).
 // `isCollapsed(issue)` (optional): when true for a parent, its descendants are omitted
 // and the parent row reports `hidden` (the number of hidden descendants).
-export function rows(issues, keep, order, isCollapsed = () => false) {
+export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) {
+  const { groupBy = "epic", sortBy = null, sortDir = null } = opts ?? {};
+  const indexOf = new Map(issues.map((i, idx) => [i.key, idx]));
+  const cmp = makeComparator(sortBy, sortDir, indexOf);
+
+  if (groupBy === "none") {
+    const list = issues.filter((i) => !i.parentOnly && keep(i));
+    if (cmp) list.sort(cmp);
+    if (!list.length) return [];
+    return [{
+      id: "all",
+      label: null,
+      hideHeader: true,
+      total: list.length,
+      rows: list.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
+    }];
+  }
+
+  if (groupBy === "status") {
+    const list = issues.filter((i) => !i.parentOnly && keep(i));
+    const buckets = new Map();
+    for (const i of list) {
+      const name = i.fields.status?.name || "No status";
+      const category = i.fields.status?.statusCategory?.key ?? "";
+      let bucket = buckets.get(name);
+      if (!bucket) {
+        bucket = { name, category, list: [] };
+        buckets.set(name, bucket);
+      }
+      bucket.list.push(i);
+    }
+    const ordered = [...buckets.values()].sort((a, b) => {
+      const ac = STATUS_CATEGORY_ORDER[a.category] ?? 3;
+      const bc = STATUS_CATEGORY_ORDER[b.category] ?? 3;
+      if (ac !== bc) return ac - bc;
+      return a.name.localeCompare(b.name);
+    });
+    return ordered.map((b) => {
+      if (cmp) b.list.sort(cmp);
+      return {
+        id: `status-${b.name}`,
+        label: b.name,
+        total: b.list.length,
+        rows: b.list.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
+      };
+    });
+  }
+
   const byKey = new Map(issues.map((i) => [i.key, i]));
   const shown = new Set(issues.filter(keep).map((i) => i.key));
   const queue = [...shown];
@@ -41,6 +128,9 @@ export function rows(issues, keep, order, isCollapsed = () => false) {
     for (const i of list) {
       const parent = i.fields.parent?.key;
       if (parent && inGroup.has(parent)) children.set(parent, [...(children.get(parent) ?? []), i]);
+    }
+    if (cmp) {
+      for (const kids of children.values()) kids.sort(cmp);
     }
     const countKids = (key, seen = new Set()) => {
       if (seen.has(key)) return 0;
@@ -61,7 +151,9 @@ export function rows(issues, keep, order, isCollapsed = () => false) {
       out.push({ issue: i, depth, hasKids, collapsed, hidden, parent });
       if (!collapsed) for (const c of kids) walk(c, depth + 1, i.key);
     };
-    for (const i of list) if (!(i.fields.parent?.key && inGroup.has(i.fields.parent.key))) walk(i, 0, null);
+    const roots = list.filter((i) => !(i.fields.parent?.key && inGroup.has(i.fields.parent.key)));
+    if (cmp) roots.sort(cmp);
+    for (const i of roots) walk(i, 0, null);
     return { id, label, total: list.length, rows: out };
   }).filter((g) => g.rows.length);
 }
