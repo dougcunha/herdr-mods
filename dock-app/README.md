@@ -35,20 +35,21 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 
 `files-md` is Herdr's Files panel with these changes:
 
-- **Two panes** in a wide space (720 px or more: a dialog, a tab or PowerDock). The tree and the filter are at the left. The right pane shows the preview of the chosen file, or the files of the chosen folder. A click on a closed folder opens it in the tree and lists it. A click on an open folder lists it, and the next click closes it. The arrow of a row opens or closes the folder and does not change the right pane. The path at the top of the right pane shows where you are; click a folder in it to list that folder. The button with 2 columns, or the setting **Two panes in a wide space** of PowerMods, switches to 1 pane. In the narrow side panel, the preview replaces the tree. A Markdown file that you open from a terminal link shows alone.
+- **Two panes** in a wide space (720 px or more: a dialog, a tab or PowerDock). The tree and the filter are at the left. The right pane shows the preview of the chosen file, or the files of the chosen folder. Before you choose one, it shows a hint. A click on a closed folder opens it in the tree and lists it. A click on an open folder lists it, and the next click closes it. The arrow of a row opens or closes the folder and does not change the right pane. The path at the top of the right pane shows where you are; click a folder in it to list that folder. The button with 2 columns, or the setting **Two panes in a wide space** of PowerMods, switches to 1 pane. In the narrow side panel, the preview replaces the tree. A Markdown file that you open from a terminal link shows alone.
 - **Keyboard**, close to the [yazi](https://yazi-rs.github.io) file manager. The tree has the keyboard when the panel opens. With 2 panes, the right pane follows each move.
 
 | Key | What it does |
 | --- | ------------ |
 | ↑ ↓ or `k` `j` | Move 1 row. Ctrl+U, Ctrl+D, PageUp and PageDown move 10 rows. |
 | → or `l` or Enter | Forward: open the folder and go to the row that you left there. On a file, show the preview; with 2 panes, the next → goes into the code, and Esc comes back. |
-| ← or `h` or Backspace | Back: go to the folder above and close the one that you left. In a preview with 1 pane, go back to the tree. |
+| ← or `h` or Backspace | Back: go to the folder above and close the one that you left. On a row of the root folder, go up 1 folder. In a preview with 1 pane, go back to the tree. |
 | `g` `g` or Home, `G` or End | Go to the first or the last row. |
 | `K` `J` or Shift+↑ ↓ | Scroll the preview. With 1 pane, all move keys scroll it. In code, the keys go on from their last position, not from where the mouse wheel stopped. |
 | `/` or `f` | Go to the filter. ↓ in an empty filter, or Esc, goes back to the tree. |
 | `m` | Open the right-click menu of the row. |
 | `q` | Close the dialog. Esc goes back 1 step each time, and then closes it. |
 
+- **Go up 1 folder**: the bar below the filter shows the root folder. Its first button (or ← on a row of the root folder) goes to the folder above, up to the drive or `/`, also on another machine. The folder that you left is the chosen row. The house button goes back to the project folder. Above the project folder, the list refreshes every 10 seconds and not at once (in PowerDock, use the refresh button). A panel that you open again starts in the project folder.
 - **It keeps your place**: ← or Esc in a preview goes back to the same open folders, the same scroll position and the marked file. A dialog that you open again comes back to the same place, with the last file open when it has 2 panes. The place is kept for each project folder, for the last 20 (`shared("files-md.places")`).
 - **Markdown** opens in the panel as rendered text (headings, tables, code blocks, links you can select and copy). The `</>` button in the header shows the same file as highlighted text, and the eye goes back.
 - **Code and other text files** open in the panel with syntax highlighting, line numbers and folding. The editor colors Python, C#, Rust, Go, Java, C, C++, Ruby, PHP, Lua, SQL, JavaScript, JSON, HTML, CSS, YAML and shell files. Kotlin, Scala, TypeScript, TOML, PowerShell, XML and Dockerfile-like files borrow the colors of a close language (Java, JavaScript, YAML, shell or HTML), so they are approximate. Other types, such as Swift, Markdown source and diffs, show as plain text. A file with a null byte shows "Binary file". A text file over 400,000 characters is cut there.

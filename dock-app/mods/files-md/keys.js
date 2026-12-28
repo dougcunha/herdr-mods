@@ -1,6 +1,6 @@
 // The keys of the Files panel, close to the yazi file manager. No imports: the tests load this file in Node.
 //   ↑ ↓ or k j         move 1 row          Ctrl+u Ctrl+d, PageUp PageDown   move 10 rows
-//   → or l or Enter    forward: enter      ← or h or Backspace              back: 1 folder up
+//   → or l or Enter    forward: enter      ← or h or Backspace              back: 1 folder up, also above the root
 //   g g, Home          the first row       G, End                           the last row
 //   K J                scroll the preview  / or f                           the filter
 //   m                  the menu of the row q                                close the dialog

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lineStart } from "../mods/files-md/doc.js";
-import { ancestorsOf, crumbsOf, inside, parentOf, placeOf, treeRows, withPlace } from "../mods/files-md/tree.js";
+import { aboveRoot, ancestorsOf, crumbsOf, inside, joinRoot, parentOf, placeOf, treeRows, withPlace } from "../mods/files-md/tree.js";
 
 const dir = (name) => ({ name, dir: true }), file = (name) => ({ name, dir: false });
 
@@ -43,6 +43,24 @@ test("only the newest places stay", () => {
   assert.equal(placeOf(all, "r4", null), null);
   assert.equal(placeOf(all, "r24", null).folders.length, 60);
   assert.ok(placeOf(all, "r5", null));
+});
+
+test("the root goes 1 folder up until the top of the drive, the share or the disk", () => {
+  const up = (path) => { const r = aboveRoot(path); return r && [r.root, r.name]; };
+  assert.deepEqual(up("D:\\MyProjects\\repo\\"), ["D:/MyProjects", "repo"]);
+  assert.deepEqual(up("D:/MyProjects"), ["D:/", "MyProjects"]);
+  assert.deepEqual(up("/home/me"), ["/home", "me"]);
+  assert.deepEqual(up("/home"), ["/", "home"]);
+  assert.deepEqual(up("/home/a\\b"), ["/home", "a\\b"]); // a Unix name with a backslash
+  assert.deepEqual(up("\\\\wsl.localhost\\Ubuntu\\home"), ["//wsl.localhost/Ubuntu", "home"]);
+  for (const top of ["D:/", "D:", "/", "//server/share", "", null, "relative/path"]) assert.equal(up(top), null, String(top));
+});
+
+test("a path in the root of a drive has 1 separator", () => {
+  assert.equal(joinRoot("D:/", "a/b"), "D:/a/b");
+  assert.equal(joinRoot("/", "a"), "/a");
+  assert.equal(joinRoot("D:/repo", "a"), "D:/repo/a");
+  assert.equal(joinRoot("D:/repo", ""), "D:/repo");
 });
 
 test("the start of a line stays inside the text", () => {

@@ -5,6 +5,22 @@ export const parentOf = (path) => (path.includes("/") ? path.slice(0, path.lastI
 export const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const inside = (path, folder) => path === folder || path.startsWith(folder + "/");
 
+// The absolute path of a relative one. The root of a drive ("D:/") or of a disk ("/") already ends with "/".
+export const joinRoot = (root, path) => (path ? `${/[\\/]$/.test(root) ? root : `${root}/`}${path}` : root);
+
+// The folder above an absolute folder: { root, name }, where `name` is the folder that it leaves. null at the top (a
+// drive, a network share, "/"). "\" separates folders only in a Windows path: on Unix a name can have it.
+export function aboveRoot(folder) {
+  let path = String(folder ?? "").trim();
+  const drive = /^[A-Za-z]:([\\/]|$)/.test(path), share = /^[\\/]{2}[^\\/]/.test(path);
+  if (drive || share) path = path.replaceAll("\\", "/");
+  path = path.replace(/\/+$/, "");
+  if (!drive && !path.startsWith("/")) return null;
+  const at = path.lastIndexOf("/"), name = path.slice(at + 1);
+  if (at < 0 || !name || share && path.split("/").length <= 4) return null;
+  return { root: at === 0 ? "/" : drive && at === 2 ? path.slice(0, 3) : path.slice(0, at), name };
+}
+
 // The folders above `path`, from the top: "a/b/c" gives ["a", "a/b"].
 export function ancestorsOf(path) {
   const parts = path.split("/");

@@ -6,6 +6,7 @@
 // The field at the top filters every file and folder of the root with a fuzzy match (fuzzy.js).
 // In a wide space (a dialog, a tab, PowerDock) it shows 2 panes: the tree at the left, and at the right the preview
 // of the chosen file or the list of the chosen folder. In a narrow space (the side panel) the preview replaces the tree.
+// The bar below the filter shows the root folder: a button goes 1 folder up, and another goes back to the project folder.
 // The keyboard works as in the yazi file manager (keys.js): the arrows or h j k l move, and the second pane follows.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle } from "gpui-base";
@@ -19,7 +20,7 @@ import { quote, directory, directories, fileIndex, INDEX_MAX, RESULTS_MAX } from
 import { FS } from "./actions.js";
 import { IMAGE_DIR, IMAGE_MAX, ZOOM_STEPS, kb, hash, stageImage, removeFile, sweepImages } from "./images.js";
 import { REMOTE_EDITOR_TTL, REMOTE_EDITOR_RETRY, remoteEditorsCache, remoteEditorsPending, probeRemoteEditors } from "./editors.js";
-import { parentOf, nameOf, inside, ancestorsOf, treeRows, crumbsOf, placeOf, withPlace, stepRow } from "./tree.js";
+import { parentOf, nameOf, inside, ancestorsOf, treeRows, crumbsOf, placeOf, withPlace, stepRow, joinRoot, aboveRoot } from "./tree.js";
 import { actionOf } from "./keys.js";
 import { icon, iconButton, machineChip } from "./ui.js";
 
@@ -71,6 +72,9 @@ export default class Files extends View {
     this.loadedKey = null;
     this.watches = new WatchTracker();
     this.saved = new Map();
+    // The folder that the person went up to, for each project folder. Only this copy of the panel keeps it.
+    // this.landing: the row to choose in the next root (the folder that the person left).
+    this.roots = new Map(); this.landing = null;
     // this.sel: the chosen row, { path, dir }, or null for the root. this.file: the file in the preview, or null.
     this.sel = null; this.width = 0; this.revealing = null; this.toOpen = null;
     this.treeScroll = ScrollHandle.new(); this.listScroll = ScrollHandle.new(); this.docScroll = ScrollHandle.new();
@@ -137,7 +141,32 @@ export default class Files extends View {
     try { readTextFile(`${appHome()}/mods/markdown-reader/mod.json`).then(text => { this.reader = text !== null; }).catch(() => {}); } catch {}
   }
 
+  // The folder that the panel shows: the project folder, or the one above it that the person went up to.
   source() {
+    const project = this.project(), root = this.roots.get(JSON.stringify(project));
+    return root ? { ...project, cwd: root } : project;
+  }
+
+  outside() { return this.roots.has(JSON.stringify(this.project())); }
+
+  // 1 folder up: the root changes, and the folder that the person left is the chosen row.
+  goUp(cx) {
+    const up = !this.direct && !this.paused() && aboveRoot(this.root);
+    if (!up) return;
+    this.roots.set(JSON.stringify(this.project()), up.root);
+    this.landing = up.name;
+    this.refresh(cx, false);
+    cx.notify();
+  }
+
+  goProject(cx) {
+    this.roots.delete(JSON.stringify(this.project()));
+    this.refresh(cx, false);
+    cx.notify();
+  }
+
+  // The folder of the focused pane, or in PowerDock the project of the main window.
+  project() {
     if (!this.companion) return location();
     const context = companionContext(this.props, shared);
     return { cwd: context?.supported ? context.cwd : null, on: context?.machine ?? null, projectRev: context?.projectRev };
@@ -182,7 +211,8 @@ export default class Files extends View {
   }
 
   watch(root, cx) {
-    if (this.on || this.watched === root) return;
+    // Windows and macOS watch all subfolders: above the project that can be a whole drive. There, the timer refreshes.
+    if (this.on || this.watched === root || this.outside()) return;
     this.watched = root;
     const context = this.context;
     cx.spawn(async cx => {
@@ -225,7 +255,7 @@ export default class Files extends View {
 
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
-    const entries = await directory(path ? `${root}/${path}` : root, on);
+    const entries = await directory(joinRoot(root, path), on);
     if (!this.current(context)) return;
     this.keepEntries(path, entries);
   }
@@ -257,7 +287,11 @@ export default class Files extends View {
       this.indexing = false;
       this.results = this.lastSearch = this.forwardFile = null;
       if (this.context && !this.companion) this.saved.set(this.context.key, { folders: this.folders, sel: this.sel, file: this.file });
-      const saved = this.saved.get(next), place = saved ?? placeOf(shared(PLACES), cwd, on);
+      let saved = this.saved.get(next);
+      const landing = this.landing;
+      this.landing = null;
+      if (landing) saved = { folders: (saved ?? placeOf(shared(PLACES), cwd, on))?.folders, sel: { path: landing, dir: true }, file: null };
+      const place = saved ?? placeOf(shared(PLACES), cwd, on);
       this.context = { key: next, cwd, on, projectRev }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(place?.folders);
       this.pending = new Set(); this.show(null); this.watched = null; this.error = null; this.limited = false;
       this.loading = false;
@@ -285,7 +319,7 @@ export default class Files extends View {
     cx.spawn(async cx => {
       try {
         const paths = this.loadedFolders();
-        const lists = await directories(paths.map(p => p ? `${cwd}/${p}` : cwd), on);
+        const lists = await directories(paths.map(p => joinRoot(cwd, p)), on);
         if (!this.current(context)) return;
         if (lists[0]?.error) throw new Error(lists[0].error);
         // A folder that is not on the screen can be old now: read it again when it shows.
@@ -466,11 +500,13 @@ export default class Files extends View {
   }
 
   // Back: to the folder that holds the chosen row. The folder closes, so 1 key goes 1 folder up each time.
+  // From a row of the root folder (not an open folder), the root itself goes 1 folder up.
   leave(cx) {
     if (this.results !== null) return this.clearFilter(cx);
     this.entering = null;
-    if (!this.sel) return;
+    if (!this.sel) return this.goUp(cx);
     const { path, dir } = this.sel, up = parentOf(path);
+    if (!up && !(dir && this.folders.has(path))) return this.goUp(cx);
     this.lastIn.set(up, path);
     if (up) this.moveTo({ path: up, entry: { dir: true } }, cx);
     const close = up || (dir ? path : "");
@@ -579,7 +615,7 @@ export default class Files extends View {
     const folder = this.folder(), list = this.entries.get(folder);
     if (!list) this.load(folder, cx);
     // The second pane lists the folder of the file: show the row of the file (the first row goes up, except in the root).
-    else if (this.sel) this.listScroll.scroll_to_item(Math.max(0, list.findIndex(e => e.name === nameOf(this.sel.path))) + (folder ? 1 : 0));
+    else if (this.sel) this.listScroll.scroll_to_item(Math.max(0, list.findIndex(e => e.name === nameOf(this.sel.path))) + (parentOf(folder) ? 1 : 0));
     this.remember();
     cx.notify();
     this.keepPreviewKeys(cx);
@@ -645,7 +681,7 @@ export default class Files extends View {
   editItems(entry, path, native) {
     const win = !this.on && window()?.platform === "windows", fs = win ? FS.windows : FS.posix, on = this.on;
     const nativeOf = p => win ? p.replaceAll("/", "\\") : p;
-    const folder = entry ? (entry.dir ? native : nativeOf(`${this.root}/${path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}`.replace(/\/$/, ""))) : nativeOf(this.root);
+    const folder = entry ? (entry.dir ? native : nativeOf(joinRoot(this.root, parentOf(path)))) : nativeOf(this.root);
     const items = [];
     if (!entry || entry.dir) {
       items.push({ label: "New file…", icon: "file-plus", on, ask: { title: "New file", value: "" }, exec: fs.newFile(folder), sep: true });
@@ -674,7 +710,7 @@ export default class Files extends View {
 
   menuItems(entry, path) {
     const platform = window()?.platform, win = platform === "windows", mac = platform === "macos";
-    const abs = `${this.root}/${path}`, native = !this.on && win ? abs.replaceAll("/", "\\") : abs;
+    const abs = joinRoot(this.root, path), native = !this.on && win ? abs.replaceAll("/", "\\") : abs;
     if (!entry) return this.editItems(null, "", native).map((it, i) => i === 0 ? { ...it, sep: false } : it);
     const items = [];
     if (!this.on) {
@@ -740,7 +776,7 @@ export default class Files extends View {
     if (isImage(path)) { this.showImage(path, context, cx); return; }
     cx.spawn(async cx => {
       try {
-        const text = await readTextFile(`${root}/${path}`, { on });
+        const text = await readTextFile(joinRoot(root, path), { on });
         if (this.file !== path || !this.current(context)) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
@@ -805,7 +841,7 @@ export default class Files extends View {
 
   openInRemoteEditor(editor) {
     if (!editor || !this.on) return;
-    const fullPath = this.direct ? this.direct.path : (this.root && this.file ? `${this.root}/${this.file}` : null);
+    const fullPath = this.direct ? this.direct.path : (this.root && this.file ? joinRoot(this.root, this.file) : null);
     if (!fullPath) return;
     const plan = this.editPlan(editor, fullPath);
     const dlg = this.dialog();
@@ -845,7 +881,7 @@ export default class Files extends View {
     this.zoom = "fit";
     cx.spawn(async cx => {
       try {
-        const out = await stageImage(`${context.cwd}/${path}`, `${appHome()}/${rel}`);
+        const out = await stageImage(joinRoot(context.cwd, path), `${appHome()}/${rel}`);
         // Another file opened while the copy ran: drop this copy.
         if (this.file !== path || !this.current(context)) { if (!out.big) removeFile(`${appHome()}/${rel}`); return; }
         if (out.big) { this.fileError = `This image is larger than ${kb(IMAGE_MAX)}.`; return; }
@@ -1040,10 +1076,19 @@ export default class Files extends View {
     });
   }
 
-  // The filter field, then its results or the tree.
+  // The root folder of the tree, with the buttons that go 1 folder up and back to the project folder.
+  rootBar(t) {
+    const up = aboveRoot(this.root);
+    return h_flex().id("files-root").h(30).flex_none().mx(6).mt(4).gap(4).items_center()
+      .child(iconButton(t, "files-up", "folder-up", up ? "Go up 1 folder (←)" : "This is the top folder", cx => { this.keepKeys(); this.goUp(cx); }, { disabled: !up }))
+      .child(div().id("files-root-name").flex_1().min_w(0).tooltip(this.root).child(div().truncate().text_size(12).text_color(t.muted).child(this.rootName())))
+      .when(this.outside(), el => el.child(iconButton(t, "files-project", "home", "Back to the project folder", cx => { this.keepKeys(); this.goProject(cx); })));
+  }
+
+  // The filter field, the root folder, then the results or the tree.
   browser(t) {
     return v_flex().id("files-browser").size_full().min_h(0)
-      .when(Boolean(this.root), el => el.child(this.filterBar(t)))
+      .when(Boolean(this.root), el => el.child(this.filterBar(t)).child(this.rootBar(t)))
       .when(this.results !== null, el => el.child(v_flex().id("files-found").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.resultsScroll).p(6)
         .children(this.resultRows(t))
         .when(!this.results.length || this.total > this.results.length || Boolean(this.indexError), el => el.child(div().p(8).text_size(12).text_color(t.dim)
@@ -1059,7 +1104,7 @@ export default class Files extends View {
         .child(div().truncate().child("↑↓ move   ← back   → open   / filter   m menu"))));
   }
 
-  rootName() { return this.root?.split(/[\\/]/).filter(Boolean).pop() ?? ""; }
+  rootName() { return this.root?.split(/[\\/]/).filter(Boolean).pop() ?? this.root ?? ""; }
 
   // The path of the second pane: the root, the folders and the file. A click on a folder lists it.
   breadcrumb(t) {
@@ -1128,16 +1173,20 @@ export default class Files extends View {
       .child(this.fileButtons(t)).child(this.panelButtons(t));
   }
 
-  // The second pane without a preview: the files of the chosen folder.
+  // The second pane without a preview: the files of the chosen folder. The tree already shows the files of the root
+  // folder, so for the root there is only a hint.
   folderList(t) {
     const folder = this.folder(), list = this.entries.get(folder);
+    if (!folder) return v_flex().id("files-hint").flex_1().min_h(0).p(20).items_center().justify_center().text_color(t.dim)
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.root && this.contextMenu(null, "", e); })
+      .child(this.error || (!this.root ? "No folder" : !list ? "Loading files…" : list.length ? "Select a folder or a file in the list on the left" : "This folder is empty"));
     const row = (id, on) => h_flex().id(id).h(30).flex_none().px(10).gap(9).items_center().rounded(7).cursor_pointer().when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover));
     return v_flex().id("files-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll).p(8)
-      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.root && this.contextMenu(folder ? { name: nameOf(folder), dir: true } : null, folder, e); })
-      .when(Boolean(folder), el => el.child(row("list-up", false).on_click((_e, cx) => { this.keepKeys(); this.openFolder(parentOf(folder), cx); })
-        .child(icon(t, "up", 15, "dim")).child(div().text_color(t.muted).child(parentOf(folder) ? nameOf(parentOf(folder)) : this.rootName()))))
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.root && this.contextMenu({ name: nameOf(folder), dir: true }, folder, e); })
+      .when(Boolean(parentOf(folder)), el => el.child(row("list-up", false).on_click((_e, cx) => { this.keepKeys(); this.openFolder(parentOf(folder), cx); })
+        .child(icon(t, "up", 15, "dim")).child(div().text_color(t.muted).child(nameOf(parentOf(folder))))))
       .children((list ?? []).map(entry => {
-        const path = folder ? `${folder}/${entry.name}` : entry.name, kind = kindOf(entry.name, entry.dir, false);
+        const path = `${folder}/${entry.name}`, kind = kindOf(entry.name, entry.dir, false);
         return row(`list-${path}`, this.sel?.path === path)
           .on_click((_e, cx) => {
             this.keepKeys();
