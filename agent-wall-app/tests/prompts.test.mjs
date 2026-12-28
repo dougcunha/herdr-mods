@@ -25,6 +25,17 @@ test("agy: show only the active question, join wraps and leave write-in to the t
   }
 });
 
+test("agy: keep buttons when Back appears after the first question", () => {
+  const first = screen("agy-question");
+  const middle = first.replace("1/6", "2/6").replace("→ Next", "← Back · → Next");
+  const last = middle.replace("2/6", "6/6").replace("→ Next · ", "");
+  for (const [text, title] of [[middle, "Question 2/6"], [last, "Question 6/6"]]) {
+    const prompt = readPrompt("antigravity", text);
+    assert.equal(prompt.title, title);
+    assert.equal(keys(prompt), "123");
+  }
+});
+
 test("agy: navigate from the latest cursor and never answer a different step or write-in", async () => {
   const app = "antigravity", status = { state: "blocked", kind: "question", app };
   const text = screen("agy-question"), prompt = readPrompt(app, text);

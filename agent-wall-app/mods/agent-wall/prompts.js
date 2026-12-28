@@ -150,7 +150,7 @@ function codex(lines) {
 /** Antigravity prints a summary in the transcript and a separate live question at the bottom. */
 function antigravity(lines) {
   const end = /^\s*esc to cancel(?:\s+.*)?$/i.test(lines.at(-1)) ? -2 : -1;
-  if (!/^\s*↑\/↓ Navigate(?:\s+·\s+[←→] (?:Prev(?:ious)?|Next))*\s+·\s+enter Select\s+·\s+esc Skip$/i.test(lines.at(end))) return null;
+  if (!/^\s*↑\/↓ Navigate(?:\s+·\s+← (?:Back|Prev(?:ious)?))?(?:\s+·\s+→ Next)?\s+·\s+enter Select\s+·\s+esc Skip$/i.test(lines.at(end))) return null;
   const top = lines.lastIndexOf("Question");
   if (top < 0 || !/^─{10,}$/.test(lines[top + 1])) return null;
   const menu = trimBlank(lines.slice(top + 2, end));
