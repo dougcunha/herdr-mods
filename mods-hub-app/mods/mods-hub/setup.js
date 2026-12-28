@@ -3,17 +3,22 @@
 // copy of this mod shares.
 
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
+import {
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, buildUpdateTask,
+} from "./channel.js";
+
+export {
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, buildUpdateTask,
+};
 
 export const MOD = "mods-hub";
 /** The name of this mod before version 5 of the setup. Its shared state is read once. */
 const OLD_MOD = "mods-update";
-export const REPO = "https://github.com/dougcunha/herdr-mods";
-const RAW = "https://raw.githubusercontent.com/dougcunha/herdr-mods/main";
-export const SOURCE = `${RAW}/SETUP-PROMPT.md`;
-/** The release notes of version `n`: `whats-new/<n>.md`. */
-export const notesUrl = (n) => `${RAW}/whats-new/${n}.md`;
-/** The README of an app folder of the repository (`git-dash-app`). */
-export const readmeUrl = (app) => `${RAW}/${app}/README.md`;
+export const CHANNEL_KEY = "herdr-mods.channel";
+export const channel = () => normalizeChannel(shared(CHANNEL_KEY));
+export const SOURCE = sourceUrl(DEFAULT_CHANNEL);
 
 /** The most versions that the "What's new" tab shows. */
 export const MAX_NOTES = 10;
@@ -57,9 +62,11 @@ export function parseSetup(text) {
   return { version, prompt: prompt ? prompt + "\n" : null };
 }
 
-/** Downloads SETUP-PROMPT.md and reads it. Rejects on a network error or a bad file. */
-export async function download() {
-  const res = await fetch(SOURCE);
+/** Downloads SETUP-PROMPT.md for the given channel and reads it. Rejects on a network error or a bad file. */
+export async function download(ch = channel()) {
+  const branch = normalizeChannel(ch);
+  const res = await fetch(sourceUrl(branch));
+  if (res.status === 404) throw new Error(`Branch "${branch}" was not found on GitHub (404)`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const setup = parseSetup(await res.text());
   if (setup.version == null) throw new Error("SETUP-PROMPT.md has no version line");
@@ -71,8 +78,8 @@ export async function download() {
  * Resolves with the markdown text, or null when the file does not exist (404).
  * Rejects on a network error or another HTTP status.
  */
-export async function downloadNotes(n) {
-  const res = await fetch(notesUrl(n));
+export async function downloadNotes(n, ch = channel()) {
+  const res = await fetch(notesUrl(n, ch));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const text = String(await res.text()).replace(/\r\n/g, "\n").trim();
@@ -120,8 +127,8 @@ export async function readRecord() {
  * Downloads the README of an app folder. Resolves with the markdown text, or
  * null on 404. Rejects on a network error or another HTTP status.
  */
-export async function downloadReadme(app) {
-  const res = await fetch(readmeUrl(app));
+export async function downloadReadme(app, ch = channel()) {
+  const res = await fetch(readmeUrl(app, ch));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   return String(await res.text()).replace(/\r\n/g, "\n");
@@ -137,7 +144,8 @@ export async function writePrompt(prompt) {
 
 /**
  * The state that every copy shares:
- * `remote` (the version on GitHub), `checkedAt` (ms), `error`,
+ * `channel` (the branch that `remote` came from; missing means "main"),
+ * `remote` (the version on GitHub), `checkedAt` (ms), `startedAt` (ms), `error`,
  * `skipped` (a version that the person chose to skip), `notified`
  * (the last version that got a toast), `tab` (the last tab that the person
  * clicked) and `newsSeen` (the last version whose notes the dialog showed).
@@ -147,7 +155,6 @@ export const state = () => shared(MOD) ?? shared(OLD_MOD) ?? {};
 export const setState = (patch) => setShared(MOD, { ...state(), ...patch });
 
 /** True when GitHub has a version newer than the last run here and the person did not skip it. */
-export function updateAvailable(local) {
-  const { remote, skipped } = state();
-  return remote != null && remote > local && remote !== skipped;
+export function updateAvailable(local, ch = channel()) {
+  return isUpdateAvailable(state(), local, ch);
 }

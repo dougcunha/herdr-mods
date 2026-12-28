@@ -21,7 +21,8 @@ import { tint } from "./ui.js";
 import { actionOf, chordOf, bindKey } from "./keys.js";
 import { readField, writeField, sameFolder, normFolder } from "./fields.js";
 import {
-  MOD, REPO, CHECK_EVERY, icon, download, downloadNotes, downloadReadme, noteVersions, installedVersion, readRecord,
+  MOD, REPO, CHECK_EVERY, icon, channel, stateMatchesChannel, buildUpdateTask,
+  download, downloadNotes, downloadReadme, noteVersions, installedVersion, readRecord,
   writePrompt, state, setState, updateAvailable,
 } from "./setup.js";
 import { scanMods, checkChanges, checkThird, thirdStatus, installedThird } from "./mods.js";
@@ -58,6 +59,8 @@ export default class ModsUpdate extends View {
     this.dialog = !!props()?.overlay;
     this.local = null; // the version of the last run here; null until read
     this.checking = false;
+    this.checkingChannel = null;
+    this.seenChannel = channel();
     if (this.dialog) return this.initDialog(cx);
 
     cx.timer.every(READ_EVERY, (cx) => {
@@ -127,21 +130,43 @@ export default class ModsUpdate extends View {
   /** Downloads SETUP-PROMPT.md when the last check is old (or `force`). */
   check(cx, force) {
     this.checkThirdParty(cx, force);
-    if (this.checking) return;
-    if (!force && Date.now() - (state().checkedAt ?? 0) < CHECK_EVERY) return;
-    // In the dialog, a forced check also downloads the release notes again.
-    if (this.dialog && force) this.notes.clear();
+    const ch = channel();
+    const s = state();
+    const staleChannel = !stateMatchesChannel(s, ch);
+    if (this.checking && this.checkingChannel === ch) return;
+    if (!force && !staleChannel) {
+      if (Date.now() - (s.checkedAt ?? 0) < CHECK_EVERY) return;
+      if (Date.now() - (s.startedAt ?? 0) < 5000) return;
+    }
+    if (staleChannel) {
+      // Clear channel-scoped state immediately so numbers from the previous branch never flash.
+      setState({ channel: ch, remote: null, checkedAt: 0, startedAt: Date.now(), error: null, skipped: null, notified: null, newsSeen: null });
+      if (this.dialog) this.notes.clear();
+    } else {
+      setState({ channel: ch, startedAt: Date.now() });
+      // In the dialog, a forced check also downloads the release notes again.
+      if (this.dialog && force) this.notes.clear();
+    }
     this.checking = true;
+    this.checkingChannel = ch;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const { version } = await download();
-        setState({ remote: version, checkedAt: Date.now(), error: null });
+        const { version } = await download(ch);
+        if (channel() !== ch) {
+          if (this.checkingChannel === ch) { this.checking = false; this.checkingChannel = null; cx.notify(); }
+          return;
+        }
+        setState({ channel: ch, remote: version, checkedAt: Date.now(), startedAt: 0, error: null });
       } catch (e) {
-        // Keep the last version that we know.
-        setState({ checkedAt: Date.now(), error: errorText(e) });
+        if (channel() !== ch) {
+          if (this.checkingChannel === ch) { this.checking = false; this.checkingChannel = null; cx.notify(); }
+          return;
+        }
+        // Keep the last version that we know for this channel.
+        setState({ channel: ch, checkedAt: Date.now(), startedAt: 0, error: errorText(e) });
       }
-      this.checking = false;
+      if (this.checkingChannel === ch) { this.checking = false; this.checkingChannel = null; }
       this.announce();
       if (this.dialog) this.loadNotes(cx);
       cx.notify();
@@ -150,17 +175,20 @@ export default class ModsUpdate extends View {
 
   /** Downloads the release notes that the "What's new" tab shows and that are not loaded yet. */
   loadNotes(cx) {
-    if (this.local == null) return;
-    const wanted = noteVersions(this.local, state().remote).filter((n) => !this.notes.has(n));
+    const ch = channel();
+    const s = state();
+    if (this.local == null || !stateMatchesChannel(s, ch)) return;
+    const wanted = noteVersions(this.local, s.remote).filter((n) => !this.notes.has(n));
     if (!wanted.length) return;
     for (const n of wanted) this.notes.set(n, { loading: true });
     cx.notify();
     cx.spawn(async (cx) => {
       await Promise.all(wanted.map(async (n) => {
         try {
-          this.notes.set(n, { text: await downloadNotes(n) });
+          const text = await downloadNotes(n, ch);
+          if (channel() === ch) this.notes.set(n, { text });
         } catch (e) {
-          this.notes.set(n, { error: errorText(e) });
+          if (channel() === ch) this.notes.set(n, { error: errorText(e) });
         }
       }));
       cx.notify();
@@ -169,13 +197,16 @@ export default class ModsUpdate extends View {
 
   /** Posts 1 toast for each new version. Only the status copies do it. */
   announce() {
-    if (this.dialog || this.local == null || !updateAvailable(this.local)) return;
+    const ch = channel();
+    if (this.dialog || this.local == null || !updateAvailable(this.local, ch)) return;
     const { remote, notified } = state();
     if (notified === remote) return;
     setState({ notified: remote });
     notify({
-      title: "Herdr mods update",
-      body: `Version ${remote} is available. Click to update.`,
+      title: ch === "main" ? "Herdr mods update" : `Herdr mods update (${ch})`,
+      body: ch === "main"
+        ? `Version ${remote} is available. Click to update.`
+        : `Beta version ${remote} is available. Click to update.`,
       level: "info",
       icon: icon("update"),
       timeout: 15000,
@@ -255,11 +286,12 @@ export default class ModsUpdate extends View {
     cx.spawn(async (cx) => {
       let path;
       let version;
+      const ch = channel();
       try {
-        const setup = await download();
+        const setup = await download(ch);
         if (!setup.prompt) throw new Error("SETUP-PROMPT.md has no prompt-start and prompt-end markers");
         version = setup.version;
-        setState({ remote: version, checkedAt: Date.now(), error: null });
+        setState({ channel: ch, remote: version, checkedAt: Date.now(), startedAt: 0, error: null });
         path = await writePrompt(setup.prompt);
       } catch (e) {
         this.busy = null;
@@ -271,13 +303,12 @@ export default class ModsUpdate extends View {
       // which a shell or a terminal can change. The agent reads the file.
       // A third-party mod: the agent does only the section of the prompt for 1 mod.
       const third = this.thirdUpdate;
-      const task = third
-        ? `Read the file ${path}. It is the prompt of SETUP-PROMPT.md, version ${version}, from ${REPO}. Do only its section "Update a third-party mod", for the mod "${third}".`
-        : `Read the file ${path} and follow the instructions in it. It is the prompt of SETUP-PROMPT.md, version ${version}, from ${REPO}.`;
+      const task = buildUpdateTask({ path, version, repo: REPO, channel: ch, third });
+      const spaceName = third ? `Update ${third}` : ch === "main" ? "Mods update" : `Mods update (${ch})`;
       const before = new Set(panes().map((p) => p.terminal).filter(Boolean));
       try {
         // It starts in ~/.config/herdr-app: the AGENTS.md of the Herdr app is there.
-        run("space.new", { name: third ? `Update ${third}` : "Mods update", folder: appHome(), machine: "", ...agentStart(agent.run, task) });
+        run("space.new", { name: spaceName, folder: appHome(), machine: "", ...agentStart(agent.run, task) });
       } catch (e) {
         this.busy = null;
         this.launchError = errorText(e);
@@ -437,14 +468,15 @@ export default class ModsUpdate extends View {
   /** Shows the README of an app folder, downloaded from GitHub. */
   showReadme(mod, cx) {
     const app = mod.app;
+    const ch = channel();
     this.readme = { app, name: mod.name, loading: true };
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const text = await downloadReadme(app);
-        if (this.readme?.app === app) this.readme = { app, name: mod.name, text: text ?? "*This folder has no README.md on GitHub.*" };
+        const text = await downloadReadme(app, ch);
+        if (channel() === ch && this.readme?.app === app) this.readme = { app, name: mod.name, text: text ?? "*This folder has no README.md on GitHub.*" };
       } catch (e) {
-        if (this.readme?.app === app) this.readme = { app, name: mod.name, error: errorText(e) };
+        if (channel() === ch && this.readme?.app === app) this.readme = { app, name: mod.name, error: errorText(e) };
       }
       cx.notify();
     });
@@ -614,6 +646,19 @@ export default class ModsUpdate extends View {
   // Drawing
 
   render(cx) {
+    const ch = channel();
+    if (ch !== this.seenChannel) {
+      this.seenChannel = ch;
+      if (this.dialog) {
+        this.notes.clear();
+        this.readme = null;
+        cx.spawn(async (cx) => this.check(cx, true));
+      } else if (window()?.visible !== false) {
+        cx.spawn(async (cx) => this.check(cx, false));
+      } else {
+        this.checkDue = true;
+      }
+    }
     if (!this.dialog && window()?.visible !== false) {
       if (this.readDue) { this.readDue = false; this.readLocal(cx); }
       if (this.checkDue) { this.checkDue = false; this.check(cx, false); }
@@ -631,8 +676,11 @@ export default class ModsUpdate extends View {
   /** The status row item: same bar look as workspace-status (chrome fill, top border, 11.8 px text). */
   renderStatus(t) {
     const s = state();
+    const ch = channel();
+    const isBeta = ch !== "main";
+    const matched = stateMatchesChannel(s, ch);
     const local = this.local ?? 0;
-    const update = this.local != null && updateAvailable(local);
+    const update = this.local != null && updateAvailable(local, ch);
     const button = h_flex().id("mu-open").h(20).px(6).gap(6).items_center().rounded(5).cursor_pointer()
       .on_click(() => run("mod.open", { name: MOD }));
     const bar = h_flex().id("mods-hub").size_full().pr(14).items_center().justify_end()
@@ -640,37 +688,41 @@ export default class ModsUpdate extends View {
     if (update) {
       return bar.child(button.px(8).bg(tint(t.accent)).text_color(t.accent).font_medium()
         .hover((st) => st.bg(t.accent).text_color(t.accent_foreground))
-        .tooltip(`Version ${s.remote} of the Herdr mods is available (your last setup run: ${local || "none recorded"}). Click to choose an agent.`)
+        .tooltip(`Version ${s.remote} (${ch} channel) of the Herdr mods is available (your last setup run: ${local || "none recorded"}). Click to choose an agent.`)
         .child(svg(icon("update")).size(12))
-        .child("Update mods"));
+        .child(isBeta ? `Update ${ch}` : "Update mods"));
     }
     const third = this.thirdUpdates();
     const thirdTip = third.length ? ` Third-party updates: ${third.join(", ")} (Mods page).` : "";
-    const tip = (s.error ? `Could not check GitHub: ${s.error}` : `Herdr mods: setup version ${local || "none recorded"}. Click to open PowerMods.`) + thirdTip;
+    const err = matched ? s.error : null;
+    const tip = (err ? `Could not check GitHub (${ch}): ${err}` : `Herdr mods: setup version ${local || "none recorded"}. Channel: ${ch}. Click to open PowerMods.`) + thirdTip;
+    const label = local ? (isBeta ? `${ch} v${local}` : `mods v${local}`) : (isBeta ? `mods (${ch})` : "mods");
     return bar.child(button.text_color(t.dim)
       .hover((st) => st.bg(t.hover).text_color(t.foreground))
       .tooltip(tip)
       .child(svg(icon(this.checking ? "refresh" : "check")).size(12))
-      .child(local ? `mods v${local}` : "mods")
+      .child(label)
       // Third-party updates: a small count in the accent color; the kit's "Update mods" button stays for the kit.
       .when(third.length > 0, (el) => el.child(div().text_color(t.accent).font_medium().child(`↑${third.length}`))));
   }
 
   /** The dialog: the pages at the left, the shown page at the right (see shell.js). */
   renderDialog(t) {
-    const s = state(), local = this.local ?? 0, tab = this.shownTab(), { width } = frame(this.size);
-    const update = this.local != null && updateAvailable(local), thirds = this.thirdUpdates().length;
+    const s = state(), ch = channel(), isBeta = ch !== "main", matched = stateMatchesChannel(s, ch);
+    const remote = matched ? s.remote : null, err = matched ? s.error : null;
+    const local = this.local ?? 0, tab = this.shownTab(), { width } = frame(this.size);
+    const update = this.local != null && updateAvailable(local, ch), thirds = this.thirdUpdates().length;
     const yours = local ? `You have version ${local}` : "No setup run recorded";
-    const status = this.checking && s.remote == null ? { icon: "clock", color: t.muted, title: "Checking GitHub…", text: yours }
-      : s.remote == null ? { icon: "alert", color: t.blocked, title: "Could not check GitHub", text: s.error ?? yours }
-      : update ? { icon: "download", color: t.accent, title: `Version ${s.remote} is available`, text: yours }
-      : s.remote > local ? { icon: "info", color: t.muted, title: `Version ${s.remote} skipped`, text: yours }
-      : { icon: "shield", color: t.ansi2, title: "Up to date", text: `Version ${s.remote}` };
+    const status = (this.checking || !matched) && remote == null ? { icon: "clock", color: t.muted, title: isBeta ? `Checking ${ch}…` : "Checking GitHub…", text: yours }
+      : remote == null ? { icon: "alert", color: t.blocked, title: isBeta ? `Could not check ${ch}` : "Could not check GitHub", text: err ?? yours }
+      : update ? { icon: "download", color: t.accent, title: isBeta ? `Beta v${remote} is available` : `Version ${remote} is available`, text: yours }
+      : remote > local ? { icon: "info", color: t.muted, title: isBeta ? `Beta v${remote} skipped` : `Version ${remote} skipped`, text: yours }
+      : { icon: "shield", color: t.ansi2, title: isBeta ? `Up to date · ${ch}` : "Up to date", text: local > remote ? `${ch} is v${remote} · installed v${local}` : `Version ${remote}` };
 
     const badges = {
       mods: thirds ? { text: `↑${thirds}`, color: t.accent } : null,
-      news: update && s.newsSeen !== s.remote ? { text: "New", color: t.accent } : null,
-      update: update ? { text: `v${s.remote}`, color: t.accent } : null,
+      news: update && s.newsSeen !== remote ? { text: "New", color: t.accent } : null,
+      update: update ? { text: `v${remote}`, color: t.accent } : null,
     };
     const pages = shownTabs().map(([key, label, icon]) => ({
       key, label, icon, on: tab === key, badge: badges[key],
@@ -680,8 +732,8 @@ export default class ModsUpdate extends View {
       mods: () => modsSubtitle(this),
       settings: () => "The settings of the kit mods. A change is saved at once.",
       worktrees: () => "The last worktrees that PowerMods Core made or removed.",
-      news: () => (update ? `The changes after version ${local || "0"}, newest first.` : "The changes of the version that you have."),
-      update: () => (this.thirdUpdate ? `An agent updates ${this.thirdUpdate}.` : "An agent installs the new mods and updates the ones that you did not change."),
+      news: () => (update ? `The changes after version ${local || "0"}, newest first.` : "The changes of the version that you have.") + (isBeta ? ` (${ch} channel)` : ""),
+      update: () => (this.thirdUpdate ? `An agent updates ${this.thirdUpdate}.` : isBeta ? "An agent installs and updates mods from the beta branch." : "An agent installs the new mods and updates the ones that you did not change."),
     }[tab]();
     const readme = tab === "mods" ? this.readme : null;
     const head = readme ? { title: "README", subtitle: `${readme.app}/README.md`, onBack: (cx) => { this.readme = null; cx.notify(); } }
@@ -708,7 +760,7 @@ export default class ModsUpdate extends View {
       })
       .child(shell(t, {
         size: this.size,
-        version: local ? `Version ${local}` : "Mods for Herdr",
+        version: local ? `Version ${local}${isBeta ? ` · ${ch}` : ""}` : (isBeta ? `Channel: ${ch}` : "Mods for Herdr"),
         pages, head, body,
         status: {
           ...status, update, checking: this.checking,

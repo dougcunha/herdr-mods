@@ -31,9 +31,20 @@ the mod sends only the text between them to the agent.
 
 After every mod change, update the installed version by editing
 `~/.config/herdr-app/data/herdr-mods-setup.json`: set `version` to the new `N`,
-`commit` to the pushed commit and `date` to now. Set `files.<mod>` of each
-changed mod to the output of `node tools/record-hashes.mjs`. Copy the changed
-mod files to `~/.config/herdr-app/mods/` first.
+`branch` to the active branch (`"main"` or `"beta"`), `commit` to the pushed
+commit and `date` to now. Set `files.<mod>` of each changed mod to the output of
+`node tools/record-hashes.mjs`. Copy the changed mod files to
+`~/.config/herdr-app/mods/` first.
+
+### Branches: `main` and `beta`
+
+- New features go to `beta` first; `main` stays stable.
+- Users opt in to `beta` through **Update channel** (`herdr-mods.channel`) in
+  **PowerMods → Settings → Kit** (default: `"main"`).
+- Keep `N` in `SETUP-PROMPT.md` and `whats-new/<N>.md` globally unique across
+  `main` and `beta`. Never reuse a version number that already exists on the
+  other branch: if a hotfix lands directly on `main`, use `max(main, beta) + 1`
+  or merge `main` back into `beta`.
 
 ## Release notes: `whats-new/<N>.md`
 
