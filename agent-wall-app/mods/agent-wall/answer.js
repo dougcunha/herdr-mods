@@ -22,7 +22,13 @@ export async function sendAnswer(hc, { address, app, prompt, key }) {
     if (r?.code !== 0) return "Cannot reach this terminal.";
     const now = readPrompt(app, r.stdout);
     if (now?.sig !== prompt.sig || now.long || !now.options.some((o) => o.key === key)) return CHANGED;
-    const sent = await hc(["keys", address, key]);
+    // Antigravity selects with Enter. The cursor may have moved since the card was drawn.
+    let keys = [key];
+    if (now.cursor) {
+      const delta = Number(key) - Number(now.cursor);
+      keys = [...Array(Math.abs(delta)).fill(delta < 0 ? "up" : "down"), "enter"];
+    }
+    const sent = await hc(["keys", address, ...keys]);
     return sent?.code === 0 ? null : "The key was not sent. Open the terminal.";
   } catch { return "Cannot reach this terminal."; }
 }

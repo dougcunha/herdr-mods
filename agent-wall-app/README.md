@@ -19,7 +19,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 | ---- | ------------- |
 | Bar | The number of agents, how many need you and how many asked something in their last answer, a search box, the lines for each card, the **Idle** and **Hidden** buttons, **New agent**, the selected space, the pinned buttons of your other mods, the **Apps** menu, the settings, the layout switch and the window buttons. |
 | Cards | The name of the tab (or the title of the agent), the space and the Git branch, the status and its age, then the last lines of the terminal. |
-| Questions | An agent of Claude Code or Codex that asks something shows the question and one button for each option, in place of the last lines. |
+| Questions | A Claude Code, Codex or Antigravity CLI agent that asks something shows the question and one button for each option, in place of the last lines. |
 | Questions in the last answer | A finished agent that asked something in its text shows the question with buttons below the last lines. Off until you turn it on. |
 | Sub-agents | One line for each agent that this agent started with `hc run`. A sub-agent that needs you also gets a card of its own. |
 | Idle | Small cards at the end, without the terminal. The arrow shows the last lines. |
@@ -31,6 +31,7 @@ Switch to the layout with `ctrl-shift-l`. Your own layout stays as it was.
 - **Answer from the card:** click an option. Before it sends the answer, the card reads the terminal again. When the question changed, it sends nothing and tells you.
   - A permission request shows the whole command or change. An option with a number in the "needs you" color also changes what the agent may do later ("always allow", "don't ask again", "auto mode").
   - Codex single-choice menus such as the Git worktree picker in `/new` also appear between turns. Each button shows the option and its description.
+  - Antigravity CLI (agy) shows the current question and numbered choices. Use the terminal for **Write-in...**.
   - In a series of questions, the card shows them one by one, then the step that submits the answers.
   - Some menus have no buttons, only **Open terminal**: multiple choice, an answer in your own words, the approval of a plan, a file edit of Codex, a command that is too long for the card, a menu that does not fit in its terminal, and all menus of other agents.
 - **Questions in the last answer:** turn it on in the settings. While Agent Wall shows, it looks once at the last answer of each finished Claude Code and Codex agent, on this computer and on your other machines. When the answer asks something, the card gets a mark and an accent border, moves up, and shows each question with its options.

@@ -1,5 +1,5 @@
 // Run with node --test agent-wall-app/tests/*.test.mjs
-// The files in screens/ are real screens of Claude Code 2.1.358 and Codex 0.180.0 (submit, multi and trust: typed from one).
+// Screens from Claude Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.4 (agy, submit, multi and trust adapted by hand).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,34 @@ import { sendAnswer } from "../mods/agent-wall/answer.js";
 const screen = (name) => readFileSync(new URL(`./screens/${name}.txt`, import.meta.url), "utf8");
 const claude = (name) => readPrompt("claude-code", screen(name));
 const keys = (p) => p.options.map((o) => o.key).join("");
+
+test("agy: show only the active question, join wraps and leave write-in to the terminal", () => {
+  const text = screen("agy-question").replace(/\r/g, ""), p = readPrompt("antigravity", text);
+  assert.equal(p.title, "Question 1/6");
+  assert.equal(p.text, "1. Where should the planner live if the sprint spans several repositories?");
+  assert.equal(keys(p), "123");
+  assert.equal(p.options[0].label, "(Recommended) Add a dedicated Dock panel for the whole sprint");
+  const single = text.replace("Question 1/6: ", "").replace("→ Next · ", "");
+  assert.equal(readPrompt("agy", single).title, "Question");
+  for (const bad of [text.replace("> ", "  "), text.replace("  2.", "> 2."), text.replace("  3.", "  5."),
+    text.replace("Question\n", ""), text.replace("enter Select", "space Toggle"), text + "\nmore output",
+    text.replace("Add a tab", "[ ] Add a tab"), text.replace("sprint\n  2.", "sprint…\n  2.")]) {
+    assert.equal(readPrompt("antigravity", bad), null);
+  }
+});
+
+test("agy: navigate from the latest cursor and never answer a different step or write-in", async () => {
+  const app = "antigravity", status = { state: "blocked", kind: "question", app };
+  const text = screen("agy-question"), prompt = readPrompt(app, text);
+  const moved = text.replace("> 1.", "  1.").replace("  4.", "> 4.");
+  for (const [current, key, expected] of [[text, "3", "down down enter"], [moved, "2", "up up enter"],
+    [text, "1", "enter"], [text, "4", null], [text.replace("1/6", "2/6"), "1", null]]) {
+    const f = fake({ status, text: current });
+    const error = await sendAnswer(f.hc, { address: "t1", app, prompt, key });
+    assert.equal(!error, Boolean(expected));
+    assert.deepEqual(f.pressed(), expected ? ["keys t1 " + expected] : []);
+  }
+});
 
 test("claude: a question that wraps, with descriptions and without the free text option", () => {
   const p = claude("claude-question");

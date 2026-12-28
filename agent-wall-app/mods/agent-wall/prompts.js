@@ -52,7 +52,7 @@ function readOptions(lines, cursor) {
     const more = lines.slice(o.at + 1, found[i + 1]?.at ?? lines.length).map((l) => l.trim()).filter(Boolean).join(" ");
     return { key: o.key, label: o.label, more };
   });
-  return { at: found[0].at, options };
+  return { at: found[0].at, options, cursor: found.find((o) => o.here).key };
 }
 
 function finish({ kind, title, text, body, options }) {
@@ -147,10 +147,44 @@ function codex(lines) {
   return finish({ kind: "permission", title: "Command", text: TITLE.trim(), body: dedent(inner).join("\n"), options: found.options });
 }
 
+/** Antigravity prints a summary in the transcript and a separate live question at the bottom. */
+function antigravity(lines) {
+  const end = /^\s*esc to cancel(?:\s+.*)?$/i.test(lines.at(-1)) ? -2 : -1;
+  if (!/^\s*↑\/↓ Navigate(?:\s+·\s+[←→] (?:Prev(?:ious)?|Next))*\s+·\s+enter Select\s+·\s+esc Skip$/i.test(lines.at(end))) return null;
+  const top = lines.lastIndexOf("Question");
+  if (top < 0 || !/^─{10,}$/.test(lines[top + 1])) return null;
+  const menu = trimBlank(lines.slice(top + 2, end));
+  const found = readOptions(menu, ">");
+  if (!found || !found.at || menu[found.at - 1] !== "" || menu.some((l) => CUT.test(l))) return null;
+  const head = trimBlank(menu.slice(0, found.at));
+  if (head.some((l) => !l || /^(?:> |  )\d+\. /.test(l))) return null;
+  const rows = menu.slice(found.at);
+  const numbered = rows.filter((l) => /^\s*>?\s*\d+\./.test(l));
+  if (rows.includes("") || numbered.length !== found.options.length ||
+      numbered.some((l) => !/^(?:> |  )\d\. \S/.test(l))) return null;
+  let text = head.map((l) => l.trim()).join(" "), title = "Question";
+  const step = /^Question (\d+)\/(\d+):\s*/.exec(text);
+  if (step) {
+    if (+step[1] < 1 || +step[1] > +step[2]) return null;
+    title += " " + step[1] + "/" + step[2];
+    text = text.slice(step[0].length);
+  }
+  // Wrapped rows continue at column zero. Write-in opens an editor and needs the terminal.
+  const options = found.options;
+  if (/^Write-in\.{3}$/i.test(options.at(-1).label) && !options.at(-1).more) options.pop();
+  for (const o of options) {
+    if (o.more) o.label += " " + o.more;
+    o.more = "";
+    if (/^Write-in\b/i.test(o.label)) return null;
+  }
+  const prompt = finish({ kind: "question", title, text, body: "", options });
+  return prompt && { ...prompt, cursor: found.cursor };
+}
+
 // Codex can open a picker between turns without changing its reported status.
 export const betweenTurns = (app, state) => app === "codex" && (state === "idle" || state === "done");
 
-const READERS = { "claude-code": claude, codex };
+const READERS = { "claude-code": claude, codex, antigravity, agy: antigravity };
 
 /**
  * The Prompt on `screen` of the agent `app`, or null when the card must not offer buttons:

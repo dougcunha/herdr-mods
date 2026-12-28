@@ -1,0 +1,17 @@
+? 1. Where should the planner live?
+? 2. Which tasks should it show?
+
+Question
+───────────────────────────────────────────────────────────────────
+
+Question 1/6: 1. Where should the planner live if the sprint spans
+several repositories?
+
+> 1. (Recommended) Add a dedicated Dock panel for the whole
+sprint
+  2. Add a tab to Issues
+  3. Use separate panels
+  4. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                        auto · Orchestrator · Gemini Neon
