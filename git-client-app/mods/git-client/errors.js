@@ -71,6 +71,8 @@ export function failTitle(action, values = {}) {
     case "renameRemote":
     case "setRemoteUrl":
     case "removeRemote": return "Couldn't update remote";
+    case "aiPr": return "Couldn't write the pull request";
+    case "prCreate": return "Couldn't create the pull request";
     case "prCheckout": return `Couldn't check out PR #${action.number ?? ""}`.trim();
     case "prMerge": return `Couldn't accept PR #${action.number ?? ""}`.trim();
     case "prClose": return `Couldn't close PR #${action.number ?? ""}`.trim();

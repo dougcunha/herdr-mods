@@ -2,11 +2,11 @@
 // for both the wide sidebar and the compact Branches tab.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, openOverlay, readTextFile, shared, spaces, window as appWindow } from "herdr";
-import { atEvent } from "./act.js";
-import { menuFor, menuHeight } from "./git.js";
+import { appHome, exec, notify, openOverlay, readTextFile, shared, spaces, window as appWindow } from "herdr";
+import { atEvent, openDialog } from "./act.js";
+import { READ, menuFor, menuHeight } from "./git.js";
 import { ago, samePath } from "./refs.js";
-import { PROVIDERS, filterPrs, prQuickCounts, prStatusInfo, resolvePrTarget } from "./pr-providers.js";
+import { PROVIDERS, filterPrs, prQuickCounts, prBetween, prFromBranch, prStatusInfo, resolvePrTarget } from "./pr-providers.js";
 
 const ROW_H = 40;
 const REFRESH_MS = 60000;
@@ -172,19 +172,36 @@ export class PullRequests {
     if (/^https?:\/\/[^\s]+$/i.test(pr.url ?? "")) cx.open_url(pr.url);
   }
 
+  /** The pull request for a branch label dropped on another one, or null. */
+  between(from, to) {
+    const h = this.host.history;
+    return prBetween(from, to, { target: this.syncTarget(), remotes: h.parsedRemotes, tracking: h.tracking });
+  }
+
+  // The + button: the dialog for the checked-out branch, into the default branch of the remote.
   createPr(cx) {
-    const target = this.target, h = this.host.history;
-    if (!target || !h.root) return;
-    const provider = PROVIDERS[target.provider];
-    if (!provider) return;
-    const branch = h.current ?? null;
-    const root = h.root, on = h.on ?? null;
-    cx.spawn(async (cx) => {
+    const target = this.syncTarget(), h = this.host.history, ctx = this.host.ctx();
+    if (!target || !ctx || this.opening) return;
+    const warn = (body) => notify({ title: "No pull request to create", body, level: "warning" });
+    if (!ctx.current) { warn("HEAD is detached. Check out the branch for the pull request."); return; }
+    const opts = { target, remotes: h.parsedRemotes, tracking: h.tracking }, prefix = `refs/remotes/${target.remote}/`;
+    this.opening = true;
+    cx.spawn(async () => {
       try {
-        await provider.createWeb(target, branch, exec, { cwd: root, on });
-      } catch {
-        const url = provider.compareUrl(target.repo, branch);
-        if (/^https?:\/\/[^\s]+$/i.test(url)) cx.open_url(url);
+        const git = (args) => exec("git", [...READ, ...args], { cwd: ctx.root, on: ctx.on });
+        const [list, head] = await Promise.all([
+          git(["for-each-ref", "--sort=-committerdate", "--format=%(refname)", prefix]),
+          git(["symbolic-ref", "-q", `${prefix}HEAD`]),
+        ]);
+        const short = (ref) => ref.slice("refs/remotes/".length);
+        const refs = list.stdout.split(/\r?\n/).filter((r) => r && r !== `${prefix}HEAD`).map(short);
+        const action = prFromBranch(ctx.current, refs, head.code === 0 ? short(head.stdout.trim()) : null, opts);
+        if (action) openDialog({ type: "createPr", ...action }, ctx);
+        else warn(refs.length ? `${ctx.current} has no other branch to go into. Check out the branch for the pull request.` : `No branches of ${target.remote} are known. Fetch first.`);
+      } catch (e) {
+        warn(String(e?.message ?? e));
+      } finally {
+        this.opening = false;
       }
     });
   }

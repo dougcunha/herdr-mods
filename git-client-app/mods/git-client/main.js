@@ -12,6 +12,7 @@ import { WorktreeDialog } from "./worktree-dialog.js";
 import { DiffView, VIEW_KEY, currentView } from "./diffview.js";
 import { ImageDiffView } from "./imageview.js";
 import { AgentDialog } from "./agent.js";
+import { PrDialog } from "./pr-dialog.js";
 import { SubmoduleBranchDialog } from "./submodule-dialog.js";
 import { RefsPopover } from "./refs-popover.js";
 import { ColumnsMenu } from "./columns-menu.js";
@@ -92,7 +93,7 @@ export default class GitClient extends View {
   init(given, cx) {
     const role = props()?.role;
     this.part = role === "menu" ? new Menu() : role === "refs" ? new RefsPopover() : role === "columns" ? new ColumnsMenu() : role === "dialog" ? new Dialog() : role === "error" ? new ErrorDialog() : role === "worktree" ? new WorktreeDialog() : role === "submoduleBranch" ? new SubmoduleBranchDialog() : role === "diff" ? new DiffDialog()
-      : role === "agent" ? new AgentDialog() : new Client();
+      : role === "agent" ? new AgentDialog() : role === "pr" ? new PrDialog() : new Client();
     if (this.part instanceof Client) this.part.init(given, cx);
     else this.part.init(cx);
   }

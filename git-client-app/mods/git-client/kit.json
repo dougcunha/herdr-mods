@@ -1,6 +1,6 @@
 {
   "app": "git-client-app",
-  "description": "Stage files and hunks, commit with an optional AI message, fetch, pull, push, review file history and blame, and manage branches, pull requests, tags, remotes, worktrees, stashes and submodules. Filter the changed files, search the commit graph or drag branches to merge, fast-forward, rebase or ask an agent to merge and resolve conflicts.",
+  "description": "Stage files and hunks, commit with an optional AI message, fetch, pull, push, review file history and blame, and manage branches, pull requests, tags, remotes, worktrees, stashes and submodules. Filter the changed files, search the commit graph or drag branches to merge, fast-forward, rebase, open a pull request or ask an agent to merge and resolve conflicts.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-client-app",
   "credit": { "text": "Based on Git Graph for Herdr by rabeeh-ta (MIT license).", "url": "https://github.com/rabeeh-ta/herdr-git-graph" },
   "settings": [
@@ -131,6 +131,47 @@
       "placeholder": "Write in English. Mention the ticket key.",
       "label": "Extra instructions",
       "hint": "Text added to the request to the model, for every message."
+    },
+    {
+      "id": "prAuto",
+      "type": "bool",
+      "key": "git-client.prAi",
+      "path": "auto",
+      "default": true,
+      "label": "Pull request: write with AI at once",
+      "hint": "When you drag a branch onto another one and choose Open PR, the AI writes the title and the description as the dialog opens. Off: the Generate button of the dialog starts it."
+    },
+    {
+      "id": "prProvider",
+      "type": "enum",
+      "key": "git-client.prAi",
+      "path": "provider",
+      "default": "auto",
+      "label": "Pull request: AI program",
+      "hint": "The program that writes the title and the description. Auto: Claude Code when it is installed, else Codex. The dialog can change it too.",
+      "options": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" }
+      ]
+    },
+    {
+      "id": "prModel",
+      "type": "text",
+      "key": "git-client.prAi",
+      "path": "model",
+      "placeholder": "haiku / gpt-6-luna",
+      "label": "Pull request: AI model",
+      "hint": "Empty: haiku for Claude Code, gpt-6-luna for Codex. The dialog can change it too."
+    },
+    {
+      "id": "prInstructions",
+      "type": "text",
+      "key": "git-client.prAi",
+      "path": "instructions",
+      "placeholder": "Write in English. Add a section on how to test.",
+      "label": "Pull request: extra instructions",
+      "hint": "Text added to the request to the model, for every pull request. The model also follows the pull request template of the repository."
     }
   ]
 }

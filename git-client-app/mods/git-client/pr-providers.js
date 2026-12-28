@@ -1,5 +1,6 @@
 // Provider-extensible Pull Requests data, filtering, and command builders.
 // Pure module (no herdr or gpui-kit imports) so Node unit tests can import it directly.
+import { splitUpstream } from "./git.js";
 
 const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TRANSIENT = /HTTP 50[234]|Gateway Time-?out|Bad Gateway|Service Unavailable/i;
@@ -62,6 +63,68 @@ export function resolvePrTarget({ remotes = [], spaceLink = null } = {}) {
     if (slug) return { provider: "github", repo: slug, remote: r.name };
   }
   return null;
+}
+
+/**
+ * The pull request that merges `from` into `to` (refs of the graph: { kind, name }), or null when they cannot make one.
+ * Returns { url, repo, base, head, headOwner, range, push }: `headOwner` is set when the branch is in a fork, `range`
+ * holds the full refs { base, head } for the diff, and `push` is { name, remote, upstream } when the local branch has commits that its remote lacks.
+ * A local target means that branch in the repository of the PR section; a remote one means the repository of its remote.
+ */
+export function prBetween(from, to, { target, remotes = [], tracking = null } = {}) {
+  const provider = PROVIDERS[target?.provider];
+  if (!provider || !from || !to) return null;
+  const names = remotes.map((r) => r.name);
+  const slugOf = (name) => {
+    const r = remotes.find((x) => x.name === name);
+    return parseGitHubSlug(r?.url || r?.pushUrl);
+  };
+
+  let base;
+  if (to.kind === "branch") {
+    // GitHub compares with its own copy of the target, which the local one can be behind.
+    const track = tracking?.get(to.name);
+    const copy = track && !track.gone && splitUpstream(track.upstream, names)?.branch === to.name;
+    base = { repo: target.repo, branch: to.name, ref: copy ? `refs/remotes/${track.upstream}` : `refs/heads/${to.name}` };
+  } else if (to.kind === "remote") {
+    const up = splitUpstream(to.name, names);
+    base = up && { repo: slugOf(up.remote), branch: up.branch, ref: `refs/remotes/${to.name}` };
+  }
+
+  let head, push = null;
+  if (from.kind === "branch") {
+    const track = tracking?.get(from.name);
+    const up = track && !track.gone ? splitUpstream(track.upstream, names) : null;
+    // A new branch often tracks its base (origin/main): only an upstream of the same name is its pushed copy.
+    const own = up?.branch === from.name;
+    const remote = own ? up.remote : target.remote;
+    head = { repo: slugOf(remote), branch: from.name, ref: `refs/heads/${from.name}` };
+    if (!own || track.ahead > 0) push = { name: from.name, remote, upstream: !up };
+  } else if (from.kind === "remote") {
+    const up = splitUpstream(from.name, names);
+    head = up && { repo: slugOf(up.remote), branch: up.branch, ref: `refs/remotes/${from.name}` };
+  }
+
+  if (!base?.repo || !head?.repo) return null;
+  const sameRepo = base.repo.toLowerCase() === head.repo.toLowerCase();
+  if (sameRepo && base.branch === head.branch) return null;
+  return {
+    url: provider.compareUrl(base.repo, head.branch, { base: base.branch, headRepo: sameRepo ? null : head.repo }),
+    repo: base.repo, base: base.branch, head: head.branch, headOwner: sameRepo ? null : head.repo.split("/")[0],
+    range: { base: base.ref, head: head.ref }, push,
+  };
+}
+
+/**
+ * The pull request of the checked-out branch for the + button: prBetween's answer for the default branch of the
+ * remote, with `bases`, the answers for every branch that can be the target. refs: the branches of target.remote
+ * ("origin/main"); def: its default branch ("origin/main") or null. Returns null when there is no target to propose.
+ */
+export function prFromBranch(current, refs, def, opts) {
+  const bases = refs.map((name) => ({ name, pr: prBetween({ kind: "branch", name: current }, { kind: "remote", name }, opts) })).filter((b) => b.pr);
+  const remote = opts.target?.remote;
+  const first = [def, `${remote}/main`, `${remote}/master`].map((name) => bases.find((b) => b.name === name)).find(Boolean);
+  return first ? { ...first.pr, bases: bases.map(({ pr }) => ({ base: pr.base, url: pr.url, range: pr.range })) } : null;
 }
 
 /** Aggregates GraphQL statusCheckRollup counts into { pass, fail, pending }. */
@@ -183,6 +246,18 @@ export function prCommandsFor(action, values = {}) {
   }
 }
 
+/** The `gh` arguments that create a pull request. action: prBetween's answer. */
+export function prCreateArgs(action, { title, body = "", draft = false } = {}) {
+  if (!SLUG_RE.test(action?.repo ?? "")) throw new Error("Invalid repository slug");
+  if (!action.head || !action.base) throw new Error("Invalid branch");
+  if (!String(title ?? "").trim()) throw new Error("The pull request needs a title");
+  return ["pr", "create", "-R", action.repo, "--head", `${action.headOwner ? `${action.headOwner}:` : ""}${action.head}`,
+    "--base", action.base, `--title=${title}`, `--body=${body}`, ...(draft ? ["--draft"] : [])];
+}
+
+/** The address of the pull request in the output of `gh pr create`, or null. */
+export const prUrlIn = (output) => /https:\/\/\S+\/pull\/\d+/.exec(String(output ?? ""))?.[0] ?? null;
+
 export function formatGhError(raw) {
   const text = String(raw ?? "").trim();
   if (!text) return "GitHub CLI command failed.";
@@ -236,13 +311,12 @@ export const PROVIDERS = {
       const nodes = (parsed?.data?.repository?.pullRequests?.nodes ?? []).filter(Boolean);
       return { login, prs: nodes.map((n) => normalizeGitHubPr(n, login)) };
     },
-    async createWeb(target, branch, exec, opts = {}) {
-      const args = ["pr", "create", "--web", "-R", target.repo, ...(branch ? ["--head", branch] : [])];
-      await runGh(args, exec, opts);
-    },
-    compareUrl(repo, branch) {
+    // headRepo: "owner/repo" of the branch when it is in a fork.
+    compareUrl(repo, branch, { base = null, headRepo = null } = {}) {
+      const from = base ? `${encodeURIComponent(base)}...` : "";
+      const fork = headRepo ? `${headRepo.replace("/", ":")}:` : "";
       return branch
-        ? `https://github.com/${repo}/compare/${encodeURIComponent(branch)}?expand=1`
+        ? `https://github.com/${repo}/compare/${from}${fork}${encodeURIComponent(branch)}?expand=1`
         : `https://github.com/${repo}/pulls`;
     },
   },
