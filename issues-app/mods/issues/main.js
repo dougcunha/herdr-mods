@@ -95,7 +95,8 @@ const split = () => asSplit("issues");
 const order = () => (pref("issues", "order") === "backlog" ? "backlog" : "priority");
 const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return v === "status" || v === "none" ? v : "epic"; };
 const sortBy = () => { const v = pref("issues", "sortBy", null); return v === "rank" || v === "key" || v === "updated" ? v : (order() === "backlog" ? "rank" : "updated"); };
-const sortDir = (by = sortBy()) => { const v = pref("issues", "sortDir", null); return v === "asc" || v === "desc" ? v : (by === "updated" ? "desc" : "asc"); };
+// Saved as "field:direction": a direction does not move to an other field.
+const sortDir = (by = sortBy()) => { const [f, v] = String(pref("issues", "sortDir", null) ?? "").split(":"); return f === by && (v === "asc" || v === "desc") ? v : (by === "updated" ? "desc" : "asc"); };
 // The list's space and every link: either changing means another project.
 const REPO_ON = "issues.repoOn";
 const repoFilter = () => shared(REPO_ON) === true;
@@ -104,7 +105,7 @@ const reopenedOpts = () => ({
   extra: splitCsv(shared("issues.reopenedStatuses")),
   from: splitCsv(shared("issues.reopenedFromStatuses")),
 });
-const contextKey = (space) => `${space?.id}|${order()}|${repoFilter()}|${shared("issues.reopenedStatuses") ?? ""}|${shared("issues.reopenedFromStatuses") ?? ""}|${JSON.stringify(shared("space-links") ?? {})}|${JSON.stringify(defaultJira())}`;
+const contextKey = (space) => `${space?.id}|${order()}|${sortBy()}:${sortDir()}|${repoFilter()}|${shared("issues.reopenedStatuses") ?? ""}|${shared("issues.reopenedFromStatuses") ?? ""}|${JSON.stringify(shared("space-links") ?? {})}|${JSON.stringify(defaultJira())}`;
 // The last list per space and order, so a switch or a restart shows it at once while it refreshes.
 const remembered = (key) => { try { return JSON.parse(localStorage.getItem(`issues:${key}`) ?? "null"); } catch { return null; } };
 const remember = (key, v) => { try { localStorage.setItem(`issues:${key}`, JSON.stringify(v)); } catch { /* best effort */ } };
@@ -420,7 +421,7 @@ export default class SpaceIssues extends View {
             if (!components.length) { missed.push(...wanted); return { issues: [], capped: false }; }
             for (const n of components) used.add(n);
           }
-          return search(p, order(), sprint, components, reopenedOpts(), sortBy());
+          return search(p, order(), sprint, components, reopenedOpts(), sortBy(), sortDir());
         }));
         if (!current()) return;
         // Every project missed: the list says which names it looked for.
@@ -725,7 +726,7 @@ export default class SpaceIssues extends View {
     const k = `${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
-      const reopenedCount = this.issues.reduce((n, i) => (!i.parentOnly && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
+      const reopenedCount = this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
       const groups = rows(this.issues, (i) => matches(this.hay.get(i.key), ws) && this.keep(i), order(), (i) => collapsed.has(i), { groupBy: curGroup, sortBy: curSort, sortDir: curDir });
       const items = [];
       // The issue the shown branch names, pinned on top (it stays in its own group too).
@@ -1658,7 +1659,7 @@ export default class SpaceIssues extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.keys = false; this.listScroll.scroll_to_item(0); this.scheduleScrollCheck(cx); cx.notify(); })
           .child("↑ Top")))
       .when(total > SHOWN, (e) => e.child(div().px(10).py(4).text_size(fs.meta).text_color(t.dim).child(`Showing ${SHOWN} of ${total}: search to narrow`)))
-      .when(this.capped && items.length > 0, (e) => e.child(div().px(10).py(4).text_size(fs.meta).text_color(t.dim).child(order() === "backlog" ? "Showing the first 500 issues of the backlog" : "Showing the 500 most recently updated issues")))
+      .when(this.capped && items.length > 0, (e) => e.child(div().px(10).py(4).text_size(fs.meta).text_color(t.dim).child(`Showing the first 500 issues by ${sortBy()}, ${sortDir() === "asc" ? "ascending" : "descending"}`)))
       .when(!items.length, (e) => e.child(v_flex().p(12).gap(8).items_start()
         .child(div().text_color(this.error ? t.ansi1 : t.dim).child(empty))
         .when(unlinked, (e) => e.child(toggle("link-empty", "Link this space", false, () => openLinkDialog("issues"))))
@@ -1697,8 +1698,8 @@ export default class SpaceIssues extends View {
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Sort"))
         .child(segmented("sort", [["rank", sortLabel("rank", "Rank")], ["key", sortLabel("key", "Key")], ["updated", sortLabel("updated", "Updated")]], curSort, (v) => {
-          if (v === curSort) setPref("issues", "sortDir", curDir === "asc" ? "desc" : "asc");
-          else { setPref("issues", "sortBy", v); setPref("issues", "sortDir", v === "updated" ? "desc" : "asc"); }
+          if (v === curSort) setPref("issues", "sortDir", `${v}:${curDir === "asc" ? "desc" : "asc"}`);
+          else { setPref("issues", "sortBy", v); setPref("issues", "sortDir", `${v}:${v === "updated" ? "desc" : "asc"}`); }
         }, t, false)))
       .when(tree, (e) => e.child(iconButton(t, "tree-fold", allCollapsed ? "chevrons-up-down" : "chevrons-down-up",
         (cx) => this.foldAll(!allCollapsed, cx), { tooltip: allCollapsed ? "Expand all" : "Collapse all" })));

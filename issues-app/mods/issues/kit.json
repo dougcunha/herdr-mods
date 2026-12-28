@@ -33,10 +33,11 @@
       "id": "sortBy",
       "type": "enum",
       "key": "issues.sortBy",
-      "default": "updated",
+      "default": "auto",
       "label": "Sort by",
       "hint": "How issues are ordered (within each group when grouped).",
       "options": [
+        { "value": "auto", "label": "Automatic (Rank in backlog order, else Updated)" },
         { "value": "updated", "label": "Updated" },
         { "value": "rank", "label": "Rank" },
         { "value": "key", "label": "Key" }

@@ -93,3 +93,9 @@ test("none grouping produces a flat list without header, excludes parentOnly, an
   });
   assert.deepEqual(byKey[0].rows.map((r) => r.issue.key), ["#2", "#10", "WIN-2", "WIN-9", "WIN-100"]);
 });
+
+test("issues without a rank stay last when descending", () => {
+  const list = [mk("A-1"), mk("A-2", { rank: "0|1:" }), mk("A-3", { rank: "0|2:" })];
+  const [group] = rows(list, () => true, "priority", () => false, { groupBy: "none", sortBy: "rank", sortDir: "desc" });
+  assert.deepEqual(group.rows.map((r) => r.issue.key), ["A-3", "A-2", "A-1"]);
+});

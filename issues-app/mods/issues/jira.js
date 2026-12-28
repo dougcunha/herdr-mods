@@ -439,7 +439,7 @@ function slim(i, site, sprintField, pointsFields = [], rankField = null) {
 // The JQL of the Sprint and Next sprint chips. It takes the place of a project filter that names
 // a sprint ("sprint in openSprints()" finds nothing between 2 sprints); an other filter stays.
 const SPRINT_JQL = { current: "sprint in openSprints()", next: "sprint in futureSprints()" };
-const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+(openSprints|futureSprints)\(\)\s*$/i;
+const BARE_SPRINT_FILTER = /^\s*sprint\s+in\s+openSprints\(\)\s*$/i;
 const projectFilter = (p) => (p.filter && !BARE_SPRINT_FILTER.test(p.filter) ? p.filter : "");
 const narrowed = (p, sprint) => {
   const own = SPRINT_JQL[sprint];
@@ -583,7 +583,7 @@ async function reopenedKeys(p, baseJql, { extra = [], from = [] } = {}) {
 // `sprint` ("current" | "next", optional): only the issues of the open sprints or of the future sprints.
 // `components` (optional): exact Jira component names (components.js resolveComponents); only the issues that have one of them.
 // `reopened` (optional): `{ extra, from }` extra status lists for reopened history detection.
-export async function search(p, order, sprint = null, components = null, reopened = {}, sort = null) {
+export async function search(p, order, sprint = null, components = null, reopened = {}, sort = null, dir = null) {
   // The list must load on a site without a Sprint or Story Points field too.
   const mf = await metaFields(p.site).catch(() => null);
   const sprintField = mf?.sprint ?? null;
@@ -591,7 +591,10 @@ export async function search(p, order, sprint = null, components = null, reopene
   const rankField = mf?.rank ?? null;
   const fields = [...new Set([...FIELDS, ...(sprintField ? [sprintField] : []), ...pointsFields, ...(rankField ? [rankField] : [])])];
   const baseJql = `project = "${p.key}" AND statusCategory != Done${narrowed(p, sprint)}${components?.length ? ` AND ${componentJql(components)}` : ""}`;
-  const jql = `${baseJql} ORDER BY ${order === "backlog" || sort === "rank" ? "Rank ASC" : "updated DESC"}`;
+  // A site without a Rank field can't order by it (a failed field list keeps the backlog order).
+  const by = sort === "rank" && mf && !rankField ? "updated" : sort ?? (order === "backlog" ? "rank" : "updated");
+  const direction = (dir ?? (by === "updated" ? "desc" : "asc")).toUpperCase();
+  const jql = `${baseJql} ORDER BY ${{ rank: "Rank", key: "key", updated: "updated" }[by]} ${direction}`;
   const reopenedPromise = reopenedKeys(p, baseJql, reopened).catch(() => new Set());
   const issues = [];
   const fallbacks = new Map();

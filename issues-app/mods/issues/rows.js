@@ -29,24 +29,13 @@ function compareKey(a, b) {
   return String(a.key ?? "").localeCompare(String(b.key ?? ""));
 }
 
-function compareRank(a, b) {
-  const ar = typeof a.rank === "string" && a.rank ? a.rank : null;
-  const br = typeof b.rank === "string" && b.rank ? b.rank : null;
-  if (ar && br) return ar < br ? -1 : ar > br ? 1 : 0;
-  if (ar) return -1;
-  if (br) return 1;
-  return 0;
-}
+const rankOf = (i) => (typeof i.rank === "string" && i.rank ? i.rank : null);
+const updatedOf = (i) => { const t = Date.parse(i.fields?.updated); return Number.isFinite(t) ? t : null; };
 
-function compareUpdated(a, b) {
-  const at = Date.parse(a.fields?.updated);
-  const bt = Date.parse(b.fields?.updated);
-  const aOk = Number.isFinite(at);
-  const bOk = Number.isFinite(bt);
-  if (aOk && bOk) return at - bt;
-  if (aOk) return -1;
-  if (bOk) return 1;
-  return 0;
+// An issue without the value goes last in both directions.
+function compareValue(a, b, sign) {
+  if (a === null || b === null) return (a === null) - (b === null);
+  return a < b ? -sign : a > b ? sign : 0;
 }
 
 function makeComparator(sortBy, sortDir, indexOf) {
@@ -55,11 +44,10 @@ function makeComparator(sortBy, sortDir, indexOf) {
   const sign = dir === "desc" ? -1 : 1;
   return (a, b) => {
     let cmp = 0;
-    if (sortBy === "key") cmp = compareKey(a, b);
-    else if (sortBy === "rank") cmp = compareRank(a, b);
-    else if (sortBy === "updated") cmp = compareUpdated(a, b);
-    if (cmp !== 0) return cmp * sign;
-    return (indexOf.get(a.key) ?? 0) - (indexOf.get(b.key) ?? 0);
+    if (sortBy === "key") cmp = compareKey(a, b) * sign;
+    else if (sortBy === "rank") cmp = compareValue(rankOf(a), rankOf(b), sign);
+    else if (sortBy === "updated") cmp = compareValue(updatedOf(a), updatedOf(b), sign);
+    return cmp || (indexOf.get(a.key) ?? 0) - (indexOf.get(b.key) ?? 0);
   };
 }
 
@@ -127,7 +115,7 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
   }
 
   const byKey = new Map(issues.map((i) => [i.key, i]));
-  const shown = new Set(issues.filter((i) => !i.parentOnly && keep(i)).map((i) => i.key));
+  const shown = new Set(issues.filter(keep).map((i) => i.key));
   const queue = [...shown];
   while (queue.length) {
     const parent = byKey.get(queue.pop())?.fields.parent?.key;
