@@ -92,8 +92,21 @@ function lastOfCodex(rows) {
   return null;
 }
 
+// Agy also writes interim planner messages with tool calls. Never look past a newer step.
+function lastOfAgy(home, id, chunk) {
+  const logs = join(home, ".gemini", "antigravity-cli", "brain", id, ".system_generated", "logs");
+  const file = ["transcript_full.jsonl", "transcript.jsonl"].map((name) => join(logs, name)).find(existsSync);
+  if (!file) return null;
+  const [row] = newestFirst(file, chunk);
+  if (row?.type !== "PLANNER_RESPONSE" || row.status !== "DONE" || row.tool_calls?.length) return null;
+  const text = typeof row.content === "string" ? row.content.trim() : "";
+  const key = row.response_id || row.created_at;
+  return key && text ? { key: `agy:${id}:${row.step_index}:${key}`, text } : null;
+}
+
 export function lastAnswer({ agent, id, home = homedir(), chunk = TAIL_BYTES }) {
   if (!SAFE_ID.test(String(id ?? ""))) throw new Error("The session id is not valid.");
+  if (agent === "agy") return lastOfAgy(home, id, chunk);
   const file = agent === "claude" ? claudeFile(home, id) : agent === "codex" ? codexFile(join(home, ".codex", "sessions"), id) : null;
   if (!file) return null;
   return (agent === "claude" ? lastOfClaude : lastOfCodex)(newestFirst(file, chunk));

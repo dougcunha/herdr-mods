@@ -3,7 +3,7 @@
 import { machineOf } from "./wall.js";
 
 /** The agents whose sessions the engine reads: the app that Herdr reports -> the agent of the engine. */
-export const SOURCES = { "claude-code": "claude", codex: "codex" };
+export const SOURCES = { "claude-code": "claude", codex: "codex", antigravity: "agy", agy: "agy" };
 
 const AT_ONCE = 2, TRIES = 2, RETRY_MS = 60000;
 

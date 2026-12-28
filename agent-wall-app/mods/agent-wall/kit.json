@@ -84,7 +84,7 @@
       "key": "agent-wall.questions",
       "default": false,
       "label": "Questions and actions in the last answer",
-      "hint": "While Agent Wall shows, looks for questions and actions for you in the last answer of each finished Claude Code and Codex agent, also on other machines, and shows them with buttons. OK dismisses actions without sending a reply. The answer goes to the Jev provider of Handoff, when you set one up, and to the model below. It needs Node.js and the hook of Agent Resume, on each machine."
+      "hint": "While Agent Wall shows, looks for questions and actions for you in the last answer of each finished Claude Code, Codex or Antigravity CLI agent, also on other machines, and shows them with buttons. OK dismisses actions without sending a reply. The answer goes to the Jev provider of Handoff, when you set one up, and to the model below. It needs Node.js and the hook of Agent Resume, on each machine."
     },
     {
       "id": "questions-writer",

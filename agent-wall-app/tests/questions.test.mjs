@@ -49,6 +49,20 @@ test("last answer of Codex: the message of the finished turn", () => {
   assert.equal(codex([...rows, event("turn_aborted")]), null);
 });
 
+test("agy: read only the completed final response, including a confirmation before a list", () => {
+  const labels = { "resume.agent": "agy", "resume.session": ID };
+  assert.deepEqual(sessionOf("antigravity", { address: "t1", labels }), { agent: "agy", id: ID, machine: null });
+  const content = "Does this design match what you want? If confirmed, I will write:\n- glossary.md\n- design.md";
+  const row = { type: "PLANNER_RESPONSE", status: "DONE", response_id: "r1", step_index: 33, content, thinking: "Private" };
+  const read = (rows, name = "transcript_full") => lastAnswer({ agent: "agy", id: ID, chunk: 42,
+    home: store(`.gemini/antigravity-cli/brain/${ID}/.system_generated/logs/${name}.jsonl`, rows) });
+  const expected = { key: `agy:${ID}:33:r1`, text: content };
+  assert.deepEqual(read([row]), expected);
+  assert.deepEqual(read([row], "transcript"), expected);
+  for (const next of [{ type: "USER_INPUT" }, { type: "GENERIC" }, { ...row, status: "RUNNING" },
+    { ...row, tool_calls: [{}] }, { ...row, content: "" }]) assert.equal(read([row, next]), null);
+});
+
 test("reply of the model: only questions that the answer holds, without half choices", () => {
   const answer = "All good. **Do you want me to push `main`?**";
   const reply = (q) => readReply(`Here:\n\`\`\`json\n${JSON.stringify({ questions: [q] })}\n\`\`\``, answer);
