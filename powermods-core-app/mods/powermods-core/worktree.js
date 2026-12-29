@@ -11,6 +11,7 @@ import { KEY, norm, samePath, inside, slug, repoName, rootSetting, rootFor, home
 import { repoConfig, trusted, trustValue, copyFilesFolder, copyIgnored, commandsOf, writeRunner, readStatus, removeRunner } from "./setup.js";
 import { planBranch, addBranch } from "./bases.js";
 import { agentStart } from "./core.js";
+import { isSubmoduleRemoveRefusal } from "./bridge-helpers.js";
 
 export const STATE = (globalThis.__powermodsCore ??= { queue: [], jobs: new Map(), beat: 0, seq: 0 });
 
@@ -360,8 +361,17 @@ async function runRemove(cx, j) {
     for (const id of ids) run("space.close", { id, confirmed: true });
     if (ids.length) { await cx.sleep(1500); j.beat = Date.now(); }
   }
-  const res = w.prunable ? await git(main, ["worktree", "prune"], on)
+  let res = w.prunable ? await git(main, ["worktree", "prune"], on)
     : await git(main, ["worktree", "remove", ...(r.force ? ["--force"] : []), path], on, 300000);
+  if (!res.ok && !w.prunable && !r.force && isSubmoduleRemoveRefusal(res.err)) {
+    const subSt = await git(path, ["status", "--porcelain", "--ignore-submodules=none"], on);
+    if (subSt.ok && subSt.out) {
+      throw new Error("A submodule inside this worktree has uncommitted changes. Commit or stash them first, or remove it with force.");
+    }
+    if (subSt.ok && !subSt.out) {
+      res = await git(main, ["worktree", "remove", "--force", path], on, 300000);
+    }
+  }
   if (!res.ok) {
     const busy = /permission denied|device or resource busy|being used by another process/i.test(res.err);
     throw new Error(busy ? `A program still uses the folder (a terminal in it?). Close it and try again. Git: ${res.err}` : res.err || "git worktree remove failed.");

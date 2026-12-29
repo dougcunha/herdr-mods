@@ -11,7 +11,7 @@ const KIT = {
   "files-md": "files", "files-md-menu": "list", "git-client": "git", "git-dash": "repos", "github-clone": "github", handoff: "handoff",
   "image-viewer": "image", issues: "issue", kanban: "board", keybinds: "keyboard", "mods-hub": "grid", "power-dock": "dock",
   "powermods-core": "core", prs: "pr", "quick-actions": "actions", "repo-launcher": "repo", "repo-launcher-status": "repo", "session-hub": "sessions",
-  "skill-bundles": "bundles", "space-deck": "layers", "spec-board": "specs", "sprint-pilot": "pilot", "tab-namer": "pencil", "tabs-dock": "panel",
+  "skill-bundles": "bundles", "space-deck": "layers", "spec-board": "specs", "pilot": "pilot", "tab-namer": "pencil", "tabs-dock": "panel",
   tokenhound: "gauge", "visual-review": "eye",
 };
 

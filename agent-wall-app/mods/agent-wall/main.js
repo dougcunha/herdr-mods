@@ -476,6 +476,18 @@ export default class AgentWall extends View {
     return [...d.main, ...(showIdle() ? d.idle.filter((c) => c.a.app === "codex" || this.open.has(c.a.address)) : [])];
   }
 
+  tailData(entry, { text, rows, app, status, count }) {
+    const lines = remember(entry, [text, app, status, count], (t, a, s, c) => (t == null ? [] : tailOf(t, { app: a, status: s, count: c })), "tailLines");
+    const words = remember(entry, [lines, rows], (ls, rs) => lineColors(ls, rs).map((runs) => (runs?.some(([, c]) => c != null) ? wordsOf(runs) : null)), "tailWords");
+    return { lines, words };
+  }
+
+  warmTail(entry, app, status) {
+    if (!entry) return;
+    const preview = previewOf(entry, status);
+    this.tailData(entry, { text: preview?.text ?? null, rows: preview?.colors, app, status, count: lineCount() });
+  }
+
   async readColors(changed, cx) {
     for (let i = 0; i < changed.length; i += 6) {
       const batch = changed.slice(i, i + 6);
@@ -485,7 +497,10 @@ export default class AgentWall extends View {
         const result = await exec("node", args, { timeout: 3000 });
         rows = JSON.parse(result.stdout);
       } catch {} // Publish the text even when the observer is unavailable.
-      batch.forEach((request, j) => finishColors(request, rows?.[j]));
+      batch.forEach((request, j) => {
+        finishColors(request, rows?.[j]);
+        this.warmTail(request.entry, request.app, request.status);
+      });
       cx.notify();
     }
   }
@@ -495,22 +510,23 @@ export default class AgentWall extends View {
     this.pruneReplies();
     this.syncQuestions(cx);
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
-    const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
-      address: a.address, status: a.status, watchPicker: betweenTurns(a.app, a.status), sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
+    const cards = this.tailCards(this.data());
+    const list = cards.filter((c) => !c.a.offline).map(({ a }) => ({
+      address: a.address, app: a.app, status: a.status, watchPicker: betweenTurns(a.app, a.status), sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
     }));
     // An offline agent keeps its last text: the reader forgets only the cards that left the wall.
-    const offline = this.tailCards(this.data()).filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
+    const offline = cards.filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
     cx.spawn(async (cx) => {
       const changed = [];
-      const done = this.reader.tick(list, () => cx.notify());
+      const done = this.reader.tick(list, (a, e) => { this.warmTail(e, a.app, a.status); cx.notify(); });
       for (const [address, entry] of offline) if (entry) this.reader.entries.set(address, entry);
       await done;
       const pickers = agents().filter((a) => betweenTurns(a.app, a.status) && this.promptOf(a)?.kind === "question").map((a) => a.address);
       if (JSON.stringify(pickers) !== JSON.stringify(shared(KEY_PICKERS) ?? [])) setShared(KEY_PICKERS, pickers);
-      for (const { address, status } of list) {
+      for (const { address, app, status } of list) {
         if (status === "idle" && !this.open.has(address)) continue;
         const request = requestColors(this.reader.get(address));
-        if (request) changed.push({ address, ...request });
+        if (request) changed.push({ address, app, status, ...request });
       }
       await this.readColors(changed, cx);
     });
@@ -622,12 +638,18 @@ export default class AgentWall extends View {
 
   /** The last lines, at the bottom of a box of a fixed height: a long line wraps and pushes the first lines out. */
   tail(t, a) {
-    const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
+    const count = lineCount();
+    let entry;
+    if (a.demo) {
+      const cache = (this.demoEntries ??= new Map());
+      entry = cache.get(a.address);
+      if (!entry) { entry = { text: a.screen }; cache.set(a.address, entry); }
+      else entry.text = a.screen;
+    } else {
+      entry = this.reader.get(a.address);
+    }
     const preview = previewOf(entry, a.status);
-    const { lines, words } = remember(entry, [preview?.text ?? null, a.demo ? a.colors : preview?.colors, a.app, a.status, count], (text, rows, app, status, count) => {
-      const lines = text == null ? [] : tailOf(text, { app, status, count });
-      return { lines, words: lineColors(lines, rows).map((runs) => (runs?.some(([, c]) => c != null) ? wordsOf(runs) : null)) };
-    });
+    const { lines, words } = this.tailData(entry, { text: preview?.text ?? null, rows: a.demo ? a.colors : preview?.colors, app: a.app, status: a.status, count });
     const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
     const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole

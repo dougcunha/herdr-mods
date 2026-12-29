@@ -1,0 +1,260 @@
+{
+  "app": "pilot-app",
+  "description": "Multi-batch AI task orchestrator fed silently from Issues multi-select. Configures Waves, Tasks, worktrees, agent profiles, and editable commands inline with AI Strategy pre-fill, a zero-token deterministic supervisor with rate-limit fallback, optional Orchestrator mode, AI completion reports, and safe merged worktree/local-branch cleanup.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/pilot-app",
+  "settings": [
+    {
+      "id": "key",
+      "group": "General",
+      "type": "key",
+      "action": "mod.open:pilot",
+      "label": "Shortcut",
+      "hint": "Opens the Pilot dialog. Saved in keys.json."
+    },
+    {
+      "id": "defaultPreset",
+      "group": "General",
+      "type": "enum",
+      "key": "pilot.defaultPreset",
+      "default": "sdd",
+      "label": "Default command preset",
+      "hint": "Command preset pre-selected for staged Jira issues.",
+      "options": [
+        { "value": "sdd", "label": "SDD flow" },
+        { "value": "hotfix", "label": "SDD hotfix" },
+        { "value": "qa", "label": "QA test" },
+        { "value": "work", "label": "Work" },
+        { "value": "plan", "label": "Plan" },
+        { "value": "investigate", "label": "Investigate" },
+        { "value": "custom", "label": "Custom" }
+      ]
+    },
+    {
+      "id": "qaCommand",
+      "group": "General",
+      "type": "text",
+      "key": "pilot.qaCommand",
+      "placeholder": "/colibri-testar-tarefa {key}",
+      "label": "QA test command template",
+      "hint": "Command template used for Ready to test / QA tasks. Supports {key}, {title}, and {url}. Leave empty to auto-detect colibri-testar-tarefa when installed."
+    },
+    {
+      "id": "maxConcurrent",
+      "group": "Execution",
+      "type": "number",
+      "key": "pilot.maxConcurrent",
+      "default": 4,
+      "min": 1,
+      "max": 12,
+      "step": 1,
+      "label": "Max parallel agents per machine",
+      "hint": "Global concurrency limit for the deterministic supervisor. Excess ready tasks stay Queued until a slot opens."
+    },
+    {
+      "id": "machineLimits",
+      "group": "Execution",
+      "type": "text",
+      "key": "pilot.machineLimits",
+      "placeholder": "{\"local\":4,\"linux-dev\":2}",
+      "label": "Per-machine concurrency overrides (JSON)",
+      "hint": "Optional JSON mapping machine name ('local' or remote name) to max concurrent agents."
+    },
+    {
+      "id": "excludedMachines",
+      "group": "Execution",
+      "type": "text",
+      "key": "pilot.excludedMachines",
+      "placeholder": "prod-box, raspi",
+      "label": "Excluded machines",
+      "hint": "Comma-separated machine names excluded from Pilot task assignment."
+    },
+    {
+      "id": "repoOsRules",
+      "group": "Execution",
+      "type": "text",
+      "key": "pilot.repoOsRules",
+      "placeholder": "{\"app\":\"windows\",\"api\":\"any\"}",
+      "label": "Per-repo OS requirements (JSON)",
+      "hint": "Optional JSON mapping repo name or remote to 'windows', 'linux', 'macos', or 'any'."
+    },
+    {
+      "id": "autoApprovePermissions",
+      "group": "Execution",
+      "type": "bool",
+      "key": "pilot.autoApprovePermissions",
+      "default": true,
+      "label": "Auto-approve agent permissions",
+      "hint": "Automatically pass non-interactive permission flags (e.g. --dangerously-skip-permissions for Claude, --yolo for Codex) when no permission flag is already configured in PowerMods global agent arguments."
+    },
+    {
+      "id": "autoMergePr",
+      "group": "Execution",
+      "type": "bool",
+      "key": "pilot.autoMergePr",
+      "default": false,
+      "label": "Auto-merge PRs by default",
+      "hint": "Default for new batches. Allows agents to enable GitHub PR auto-merge when their worktree is dedicated or they are the last task sharing it."
+    },
+    {
+      "id": "defaultProvider",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "pilot.defaultProvider",
+      "default": "claude",
+      "label": "Default task provider",
+      "hint": "Default coding agent for newly staged or manual tasks.",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" },
+        { "value": "copilot", "label": "Copilot" }
+      ]
+    },
+    {
+      "id": "defaultModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.defaultModel",
+      "placeholder": "sonnet",
+      "label": "Default task model",
+      "hint": "Optional model passed when launching task worker agents. Empty uses the provider default."
+    },
+    {
+      "id": "defaultEffort",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "pilot.defaultEffort",
+      "default": "",
+      "label": "Default task effort",
+      "hint": "Optional reasoning effort level for supported providers.",
+      "options": [
+        { "value": "", "label": "Default" },
+        { "value": "low", "label": "Low" },
+        { "value": "medium", "label": "Medium" },
+        { "value": "high", "label": "High" },
+        { "value": "xhigh", "label": "XHigh" },
+        { "value": "max", "label": "Max" }
+      ]
+    },
+    {
+      "id": "allowedProviders",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.allowedProviders",
+      "placeholder": "claude, codex",
+      "label": "Allowed execution providers",
+      "hint": "Comma-separated providers that AI Strategy and Orchestrator may assign."
+    },
+    {
+      "id": "fallbackChain",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.fallbackChain",
+      "placeholder": "[{\"provider\":\"codex\",\"model\":\"gpt-5-codex\",\"effort\":\"high\"}]",
+      "label": "Rate-limit fallback chain (JSON)",
+      "hint": "Ordered JSON array of fallback profiles ({ provider, model, effort, account }) used automatically when a worker hits token/quota limits."
+    },
+    {
+      "id": "strategyProvider",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "pilot.strategyProvider",
+      "default": "claude",
+      "label": "AI Strategy provider",
+      "hint": "Headless agent used when clicking AI Strategy (Fast or Deep).",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" }
+      ]
+    },
+    {
+      "id": "strategyModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.strategyModel",
+      "placeholder": "sonnet",
+      "label": "AI Strategy model",
+      "hint": "Optional model passed when running AI Strategy."
+    },
+    {
+      "id": "orchestratorProvider",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "pilot.orchestratorProvider",
+      "default": "claude",
+      "label": "Orchestrator provider",
+      "hint": "Interactive agent launched when starting a batch with Orchestrator mode.",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" }
+      ]
+    },
+    {
+      "id": "orchestratorModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.orchestratorModel",
+      "placeholder": "opus",
+      "label": "Orchestrator model",
+      "hint": "Optional model passed when launching the Orchestrator Agent."
+    },
+    {
+      "id": "reportProvider",
+      "group": "AI & Agents",
+      "type": "enum",
+      "key": "pilot.reportProvider",
+      "default": "claude",
+      "label": "Final report AI provider",
+      "hint": "Headless agent used to generate the executive summary when a batch completes.",
+      "options": [
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "agy", "label": "Antigravity (agy)" },
+        { "value": "opencode", "label": "OpenCode" }
+      ]
+    },
+    {
+      "id": "reportModel",
+      "group": "AI & Agents",
+      "type": "text",
+      "key": "pilot.reportModel",
+      "placeholder": "sonnet",
+      "label": "Final report AI model",
+      "hint": "Optional model passed when generating the final executive summary."
+    },
+    {
+      "id": "validateModels",
+      "group": "AI & Agents",
+      "type": "test",
+      "script": "mods/pilot/validate-models.mjs",
+      "action": "test",
+      "button": "Validate models",
+      "keys": [
+        "pilot.defaultProvider",
+        "pilot.defaultModel",
+        "pilot.strategyProvider",
+        "pilot.strategyModel",
+        "pilot.orchestratorProvider",
+        "pilot.orchestratorModel",
+        "pilot.reportProvider",
+        "pilot.reportModel"
+      ],
+      "label": "Validate providers & models",
+      "hint": "Checks each configured CLI provider and model with a minimal probe. Identical pairs run only once."
+    },
+    {
+      "id": "autoCleanup",
+      "group": "Cleanup",
+      "type": "bool",
+      "key": "pilot.autoCleanup",
+      "default": true,
+      "label": "Auto-clean merged worktrees on completion",
+      "hint": "Safely removes clean, merged Pilot-created worktrees (via PowerMods Core) and local branches when a batch completes. Never touches main checkouts, reused spaces, dirty worktrees, or remote branches."
+    }
+  ]
+}

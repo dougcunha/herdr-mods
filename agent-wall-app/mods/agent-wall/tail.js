@@ -51,23 +51,53 @@ function codexBox(lines) {
 const MIN_PANE_ROWS = 8, MIN_PANE_COL = 20;
 const WIDE = /\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/u;
 const NO_WIDTH = /[\p{M}\u200d]/u;
+const WIDTH_CACHE = new Map();
+const MAX_WIDTH_CACHE = 4096;
 
-/** The columns of 1 character. The regular expressions are slow in Herdr, so the common characters do not use them. */
-function widthOf(ch) {
-  const code = ch.codePointAt(0);
-  if (code < 0x300 || (code >= 0x2500 && code < 0x25a0)) return 1; // Latin text, lines and blocks
-  return NO_WIDTH.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1;
+/** Code points guaranteed to have display width 1 (matches NO_WIDTH/WIDE across 0..0x10ffff). */
+function isFastSingleWidth(code) {
+  return code < 0x300
+    || (code >= 0x2000 && code <= 0x200c)
+    || (code >= 0x200e && code <= 0x20cf)
+    || (code >= 0x2100 && code <= 0x2319)
+    || (code >= 0x2500 && code <= 0x25fc)
+    || (code >= 0x27c0 && code <= 0x2933);
+}
+
+/** The columns of 1 code point. Regular expressions are slow in Herdr, so common characters skip them and others are cached. */
+function widthOfCode(code) {
+  if (isFastSingleWidth(code)) return 1;
+  const cached = WIDTH_CACHE.get(code);
+  if (cached !== undefined) return cached;
+  const ch = String.fromCodePoint(code);
+  const w = NO_WIDTH.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1;
+  if (WIDTH_CACHE.size >= MAX_WIDTH_CACHE) WIDTH_CACHE.clear();
+  WIDTH_CACHE.set(code, w);
+  return w;
 }
 
 /** The "│" characters of a line: the index in the text and the column on the screen. */
-function barsOf(line) {
+function barsOf(line, maxCol = Infinity) {
   const bars = [];
-  if (!line.includes("│")) return bars;
-  let at = 0, col = 0;
-  for (const ch of line) {
-    if (ch === "│" && col >= MIN_PANE_COL) bars.push({ at, col });
-    at += ch.length;
-    col += widthOf(ch);
+  const last = line.lastIndexOf("│");
+  if (last < 0) return bars;
+  let col = 0;
+  for (let i = 0; i <= last && col <= maxCol; ) {
+    const unit = line.charCodeAt(i);
+    if (unit === 0x2502) {
+      if (col >= MIN_PANE_COL) bars.push({ at: i, col });
+      col++;
+      i++;
+      continue;
+    }
+    if (isFastSingleWidth(unit)) {
+      col++;
+      i++;
+      continue;
+    }
+    const code = unit >= 0xd800 && unit <= 0xdbff ? line.codePointAt(i) : unit;
+    col += widthOfCode(code);
+    i += code > 0xffff ? 2 : 1;
   }
   return bars;
 }
@@ -81,16 +111,35 @@ const barAt = (bars, col, exact) => bars.find((b) => b.col === col) ?? (exact ? 
  * `exact`: cuts a row only at exactly that column, so no text of a menu can go away with the pane.
  */
 export function withoutSidePane(lines, exact = false) {
-  if (!barsOf(lines.at(-1) ?? "").length) return lines;
-  const bars = lines.map(barsOf);
+  if (lines.length < MIN_PANE_ROWS) return lines;
+  const lastIndex = lines.length - 1;
+  const lastBars = barsOf(lines[lastIndex]);
+  if (!lastBars.length) return lines;
+  const tol = exact ? 0 : 2;
+  const maxCandCol = lastBars[lastBars.length - 1].col + tol;
+  const bars = new Array(lines.length);
+  bars[lastIndex] = lastBars;
+  const candidates = lastBars.map((b) => ({ col: b.col, rows: 1, alive: true }));
+  let aliveCount = candidates.length;
+  for (let i = lastIndex - 1; i >= 0 && aliveCount > 0; i--) {
+    const rowBars = barsOf(lines[i], maxCandCol);
+    bars[i] = rowBars;
+    for (const c of candidates) {
+      if (!c.alive) continue;
+      if (barAt(rowBars, c.col, exact)) c.rows++;
+      else { c.alive = false; aliveCount--; }
+    }
+  }
   let col = -1, best = MIN_PANE_ROWS - 1;
-  for (const b of bars.at(-1) ?? []) {
-    let rows = 0;
-    while (rows < bars.length && barAt(bars[bars.length - 1 - rows], b.col, exact)) rows++;
-    if (rows > best) { best = rows; col = b.col; }
+  for (const c of candidates) {
+    if (c.rows > best) { best = c.rows; col = c.col; }
   }
   if (col < 0) return lines;
-  return lines.map((l, i) => { const b = barAt(bars[i], col, exact); return b ? l.slice(0, b.at).trimEnd() : l; });
+  return lines.map((l, i) => {
+    const rowBars = bars[i] ?? barsOf(l, col + tol);
+    const b = barAt(rowBars, col, exact);
+    return b ? l.slice(0, b.at).trimEnd() : l;
+  });
 }
 
 const BOXES = { "claude-code": claudeBox, codex: codexBox };

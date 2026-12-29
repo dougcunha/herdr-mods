@@ -1,0 +1,186 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createBatch, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
+  renderPresetCommand, suggestBranch, pickBaseBranch, collectActiveDedupeKeys,
+  isTaskEditable, isTaskEligibleForAutoMerge, batchCounts, sortBatchesForSidebar, lockField, unlockField,
+  isQaStatus, isHotfixIssueType, inferTaskKind,
+  normalizeBatchCode, batchCode, nextBatchCode, formatBatchTabName,
+} from "../mods/pilot/model.js";
+
+test("batch creation, wave/task management, and share cleanup on task removal", () => {
+  const b = createBatch({ title: "Staging", isStaging: true });
+  assert.equal(b.waves.length, 1);
+  assert.equal(b.isStaging, true);
+  assert.equal(b.status, "draft");
+
+  const t1 = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-101",
+    site: "acme.atlassian.net",
+    title: "Fix login timeout",
+    repoRemote: "github.com/acme/web",
+  }, { provider: "codex", model: "gpt-5-codex" });
+  assert.equal(t1.command.preset, "sdd");
+  assert.equal(t1.command.text, "/sdd-triar --jira WIN-101 --modo auto");
+  assert.equal(t1.agent.provider, "codex");
+  assert.equal(t1.dedupeKey, "jira:acme.atlassian.net:WIN-101");
+
+  const t2 = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-102",
+    site: "acme.atlassian.net",
+    title: "Hotfix prod crash",
+    suggestedPreset: "hotfix",
+    worktreeMode: "share",
+    shareWithTaskId: t1.id,
+  });
+  assert.equal(t2.command.text, "/sdd-hotfix WIN-102");
+  assert.equal(t2.worktree.branch.startsWith("hotfix/WIN-102"), true);
+
+  removeTaskFromBatch(b, t1.id);
+  assert.equal(b.tasks.length, 1);
+  assert.equal(b.tasks[0].worktree.mode, "new");
+  assert.equal(b.tasks[0].worktree.shareWithTaskId, "");
+
+  const w2 = addWaveToBatch(b);
+  assert.equal(w2.index, 2);
+});
+
+test("preset commands, branch suggestions, active dedupe keys, locks, and sidebar sort", () => {
+  assert.equal(renderPresetCommand("sdd", { source: "jira", key: "ABC-1", title: "X" }), "/sdd-triar --jira ABC-1 --modo auto");
+  assert.equal(renderPresetCommand("hotfix", { source: "jira", key: "ABC-2", title: "Y" }), "/sdd-hotfix ABC-2");
+  assert.match(renderPresetCommand("plan", { source: "github", key: "#42", title: "Refactor" }), /Plan the work on GitHub #42/);
+  assert.match(suggestBranch("github", "#42", "Add cache", "work"), /^agent\/issue-42-add-cache/);
+
+  const draft = createBatch({ title: "D", isStaging: true });
+  draft.updatedAt = "2026-12-29T10:00:00Z";
+  addTaskToBatch(draft, { source: "jira", key: "P-1", site: "s", title: "A" });
+  const running = createBatch({ title: "R" });
+  running.status = "running";
+  running.updatedAt = "2026-12-29T09:00:00Z";
+  const tRun = addTaskToBatch(running, { source: "github", key: "#9", repoRemote: "o/r", title: "B" });
+  tRun.status = "running";
+  const done = createBatch({ title: "Done" });
+  done.status = "done";
+  done.updatedAt = "2026-12-29T11:00:00Z";
+  addTaskToBatch(done, { source: "jira", key: "P-9", site: "s", title: "Old" });
+
+  const activeKeys = collectActiveDedupeKeys([draft, running, done]);
+  assert.deepEqual(activeKeys.sort(), ["gh:o/r:#9", "jira:s:P-1"]);
+
+  assert.equal(isTaskEditable(tRun), false);
+  assert.equal(isTaskEditable({ status: "pending" }), true);
+  assert.equal(isTaskEditable({ status: "queued" }), true);
+  assert.deepEqual(sortBatchesForSidebar([done, draft, running]).map((x) => x.title), ["R", "D", "Done"]);
+
+  const counts = batchCounts(running);
+  assert.equal(counts.running, 1);
+  assert.equal(counts.total, 1);
+
+  lockField(tRun, "command");
+  lockField(tRun, "command");
+  assert.deepEqual(tRun.lockedFields, ["command"]);
+  unlockField(tRun, "command");
+  assert.deepEqual(tRun.lockedFields, []);
+});
+
+test("Jira status and issueType route QA and hotfix defaults cleanly", () => {
+  assert.equal(isQaStatus("Ready to test"), true);
+  assert.equal(isQaStatus("Ok p/ teste"), true);
+  assert.equal(isQaStatus("In test"), true);
+  assert.equal(isQaStatus("In Progress"), false);
+  assert.equal(isHotfixIssueType("Emergency"), true);
+  assert.equal(isHotfixIssueType("Hotfix"), true);
+  assert.equal(isHotfixIssueType("Improvement"), false);
+  assert.equal(inferTaskKind({ status: "Ready to test" }), "qa");
+  assert.equal(inferTaskKind({ status: "Ready to start" }), "impl");
+
+  const b = createBatch({ title: "Smart Defaults" });
+  const tQa = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-3730",
+    site: "colibri.atlassian.net",
+    title: "Dashboard permissions",
+    status: "Ready to test",
+    components: ["DConnect"],
+  }, { qaCommandTemplate: "/colibri-testar-tarefa {key}" });
+  assert.equal(tQa.kind, "qa");
+  assert.equal(tQa.command.preset, "qa");
+  assert.equal(tQa.command.text, "/colibri-testar-tarefa WIN-3730");
+  assert.match(tQa.worktree.branch, /^agent\/qa-WIN-3730/);
+  assert.deepEqual(tQa.issueMeta.components, ["DConnect"]);
+
+  const tHf = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-3731",
+    site: "colibri.atlassian.net",
+    title: "Crash on invoice close",
+    issueType: "Emergency",
+    status: "Ready to start",
+  });
+  assert.equal(tHf.kind, "impl");
+  assert.equal(tHf.command.preset, "hotfix");
+  assert.equal(tHf.command.text, "/sdd-hotfix WIN-3731");
+});
+
+test("pickBaseBranch uses main/master for features and production only for hotfixes", () => {
+  const branches = [
+    { ref: "refs/heads/master", name: "master", oid: "111" },
+    { ref: "refs/remotes/origin/master", name: "master", remote: "origin", oid: "222" },
+    { ref: "refs/remotes/origin/production", name: "production", remote: "origin", oid: "333", highlight: true },
+  ];
+
+  assert.equal(pickBaseBranch(branches, { preset: "sdd" })?.ref, "refs/remotes/origin/master");
+  assert.equal(pickBaseBranch(branches, { preset: "work" })?.ref, "refs/remotes/origin/master");
+  assert.equal(pickBaseBranch(branches, { preset: "hotfix" })?.ref, "refs/remotes/origin/production");
+  assert.equal(pickBaseBranch(branches, { baseHint: "origin/production", preset: "sdd" })?.ref, "refs/remotes/origin/production");
+
+  const withMain = [
+    { ref: "refs/remotes/origin/main", name: "main", remote: "origin", oid: "444" },
+    ...branches,
+  ];
+  assert.equal(pickBaseBranch(withMain, { preset: "sdd" })?.ref, "refs/remotes/origin/main");
+  assert.equal(pickBaseBranch(withMain, { preset: "hotfix" })?.ref, "refs/remotes/origin/production");
+});
+
+test("isTaskEligibleForAutoMerge allows only dedicated worktrees or the final task in a shared group", () => {
+  const b = createBatch({ title: "Merge Test" });
+  const t1 = addTaskToBatch(b, { source: "jira", key: "WIN-1", site: "s", title: "Parent" });
+  const t2 = addTaskToBatch(b, { source: "jira", key: "WIN-2", site: "s", title: "Child", worktreeMode: "share", shareWithTaskId: t1.id });
+  const tSolo = addTaskToBatch(b, { source: "jira", key: "WIN-3", site: "s", title: "Solo" });
+  const tQa = addTaskToBatch(b, { source: "jira", key: "WIN-4", site: "s", title: "Verify", status: "Ready to test" });
+
+  assert.equal(isTaskEligibleForAutoMerge(b, tSolo).eligible, false);
+
+  b.autoMergePr = true;
+  assert.deepEqual(isTaskEligibleForAutoMerge(b, tSolo), { eligible: true, reason: "dedicated worktree", blockingKeys: [] });
+  assert.equal(isTaskEligibleForAutoMerge(b, tQa).eligible, false);
+
+  const e1 = isTaskEligibleForAutoMerge(b, t1);
+  assert.equal(e1.eligible, false);
+  assert.deepEqual(e1.blockingKeys, ["WIN-2"]);
+
+  const e2 = isTaskEligibleForAutoMerge(b, t2);
+  assert.equal(e2.eligible, true);
+  assert.equal(e2.reason, "last task sharing this worktree");
+
+  t2.status = "cancelled";
+  assert.equal(isTaskEligibleForAutoMerge(b, t1).eligible, true);
+});
+
+test("batch identifier helpers normalize, sequence, fallback, and prefix tab names", () => {
+  assert.equal(normalizeBatchCode(" auth fix! "), "AUTH-FIX");
+  assert.equal(normalizeBatchCode("very long identifier name"), "VERY-LONG-ID");
+  assert.equal(nextBatchCode([]), "P1");
+  assert.equal(nextBatchCode([{ code: "P1" }, { code: "PERMS" }, { code: "P4" }]), "P5");
+
+  const b = createBatch({ id: "b_abc123", code: "perms", title: "Permissions" });
+  assert.equal(b.code, "PERMS");
+  assert.equal(batchCode(b), "PERMS");
+  assert.equal(formatBatchTabName(b, "WIN-3730"), "[PERMS] WIN-3730");
+  assert.equal(formatBatchTabName(b, "[PERMS] WIN-3730"), "[PERMS] WIN-3730");
+  assert.equal(formatBatchTabName(b, "very-long-task-title-that-exceeds-limit", 24).length, 24);
+
+  assert.equal(batchCode({ id: "b_xyz9" }), "P-YZ9");
+});

@@ -22,7 +22,7 @@ test("raw URL helpers point to the selected branch", () => {
   assert.equal(sourceUrl("beta"), "https://raw.githubusercontent.com/dougcunha/herdr-mods/beta/SETUP-PROMPT.md");
   assert.equal(notesUrl(299, "main"), "https://raw.githubusercontent.com/dougcunha/herdr-mods/main/whats-new/299.md");
   assert.equal(notesUrl(300, "beta"), "https://raw.githubusercontent.com/dougcunha/herdr-mods/beta/whats-new/300.md");
-  assert.equal(readmeUrl("sprint-pilot-app", "beta"), "https://raw.githubusercontent.com/dougcunha/herdr-mods/beta/sprint-pilot-app/README.md");
+  assert.equal(readmeUrl("pilot-app", "beta"), "https://raw.githubusercontent.com/dougcunha/herdr-mods/beta/pilot-app/README.md");
 });
 
 test("repoUrlForChannel rewrites only kit /tree/main URLs on beta", () => {
@@ -31,8 +31,8 @@ test("repoUrlForChannel rewrites only kit /tree/main URLs on beta", () => {
     `${REPO}/tree/main/mods-hub-app`,
   );
   assert.equal(
-    repoUrlForChannel(`${REPO}/tree/main/sprint-pilot-app`, "beta"),
-    `${REPO}/tree/beta/sprint-pilot-app`,
+    repoUrlForChannel(`${REPO}/tree/main/pilot-app`, "beta"),
+    `${REPO}/tree/beta/pilot-app`,
   );
   assert.equal(
     repoUrlForChannel(`${REPO}/tree/main`, "beta"),

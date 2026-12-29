@@ -7,7 +7,7 @@ import { call, cleanSite, validSite } from "./jira-client.js";
 import { componentJql } from "./components.js";
 
 const CAP = 500;
-const FIELDS = ["summary", "status", "priority", "issuetype", "assignee", "reporter", "labels", "parent", "updated", "issuelinks"];
+const FIELDS = ["summary", "status", "priority", "issuetype", "components", "assignee", "reporter", "labels", "parent", "updated", "issuelinks"];
 const REOPENED_RE = /re-?open|reabert/i;
 const quoteJql = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 

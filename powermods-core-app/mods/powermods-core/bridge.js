@@ -1,4 +1,4 @@
-// Local file-based Worktree Bridge RPC pump for trusted local CLI/agent callers (e.g. Sprint Pilot Orchestrator).
+// Local file-based Worktree Bridge RPC pump for trusted local CLI/agent callers (e.g. Pilot Orchestrator).
 // Processes req-<id>.json inside <appHome>/data/powermods-core/bridge/ using powermods-core's own
 // worktree service so .herdr/worktree.json, ignored file copies, trust prompts, and remote checks stay intact.
 

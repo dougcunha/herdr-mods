@@ -72,3 +72,17 @@ test("a card keeps its lines until its screen, its status or the number of lines
   remember(null, ["screen"], make); // no entry yet: nothing to keep it on
   assert.equal(calls.length, 4);
 });
+
+test("remember keeps separate named slots so color updates do not recompute tail lines", () => {
+  const entry = {};
+  let lineCalls = 0, wordCalls = 0;
+  const rowsA = [[["ok", 2]]], rowsB = [[["ok", 4]]];
+  const lines1 = remember(entry, ["screen", "claude-code", "working", 12], () => (++lineCalls, ["ok"]), "tailLines");
+  const words1 = remember(entry, [lines1, rowsA], () => (++wordCalls, [["ok", 2]]), "tailWords");
+  const lines2 = remember(entry, ["screen", "claude-code", "working", 12], () => (++lineCalls, ["ok"]), "tailLines");
+  const words2 = remember(entry, [lines2, rowsB], () => (++wordCalls, [["ok", 4]]), "tailWords");
+  assert.equal(lines2, lines1);
+  assert.equal(lineCalls, 1);
+  assert.notEqual(words2, words1);
+  assert.equal(wordCalls, 2);
+});

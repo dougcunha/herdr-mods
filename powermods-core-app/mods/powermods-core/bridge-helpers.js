@@ -147,7 +147,19 @@ export function selectBridgeChoice(branches = [], branch, baseHint = "") {
     if (!base) base = list.find((b) => !b.remote && b.ref === `refs/heads/${hint}`);
     if (!base) base = list.find((b) => b.name === hint);
   }
-  if (!base) base = list.find((b) => b.highlight) ?? list.find((b) => b.ref === "HEAD") ?? list[0];
+  if (!base) {
+    const isProd = (b) => /^production(?:$|[-_/])/i.test(String(b?.name ?? ""));
+    base = list.find((b) => b.remote === "origin" && b.name === "main")
+      ?? list.find((b) => b.remote === "origin" && b.name === "master")
+      ?? list.find((b) => b.remote && b.name === "main")
+      ?? list.find((b) => b.remote && b.name === "master")
+      ?? list.find((b) => !b.remote && b.ref === "refs/heads/main")
+      ?? list.find((b) => !b.remote && b.ref === "refs/heads/master")
+      ?? list.find((b) => b.highlight && !isProd(b))
+      ?? list.find((b) => b.highlight)
+      ?? list.find((b) => b.ref === "HEAD")
+      ?? list[0];
+  }
   if (!base) throw new Error(`No git base branch found for "${want}".`);
 
   return {
@@ -158,4 +170,9 @@ export function selectBridgeChoice(branches = [], branch, baseHint = "") {
     name: base.name,
     offline: Boolean(base.offline),
   };
+}
+
+/** True when Git refuses `worktree remove` because the worktree contains initialized submodules. */
+export function isSubmoduleRemoveRefusal(err) {
+  return /submodules?\b.*cannot be (?:moved or )?removed/i.test(String(err ?? ""));
 }

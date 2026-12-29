@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { validateBridgeRequest, selectBridgeChoice } from "../mods/powermods-core/bridge-helpers.js";
-import { parseCliArgs, requestBridge } from "../../sprint-pilot-app/mods/sprint-pilot/bridge-client.mjs";
+import { validateBridgeRequest, selectBridgeChoice, isSubmoduleRemoveRefusal } from "../mods/powermods-core/bridge-helpers.js";
+import { parseCliArgs, requestBridge } from "../../pilot-app/mods/pilot/bridge-client.mjs";
 
 test("validateBridgeRequest accepts valid create/remove/list and rejects invalid or expired requests", () => {
   const now = 1_700_000_000_000;
@@ -79,6 +79,20 @@ test("selectBridgeChoice prefers local, then remote, then base hint or highlight
   assert.equal(cDef.ref, "refs/remotes/origin/main");
 
   assert.throws(() => selectBridgeChoice([], "agent/x"), /No git base branch/);
+
+  const prodHighlighted = [
+    { ref: "refs/remotes/origin/production", name: "production", remote: "origin", oid: "p1", highlight: true },
+    { ref: "refs/remotes/origin/master", name: "master", remote: "origin", oid: "m1" },
+  ];
+  assert.equal(selectBridgeChoice(prodHighlighted, "agent/feat-1").ref, "refs/remotes/origin/master");
+  assert.equal(selectBridgeChoice(prodHighlighted, "hotfix/BUG-1", "origin/production").ref, "refs/remotes/origin/production");
+});
+
+test("isSubmoduleRemoveRefusal matches Git submodule removal errors only", () => {
+  assert.equal(isSubmoduleRemoveRefusal("fatal: working trees containing submodules cannot be moved or removed"), true);
+  assert.equal(isSubmoduleRemoveRefusal("fatal: submodule cannot be removed"), true);
+  assert.equal(isSubmoduleRemoveRefusal("fatal: '/wt' contains modified or untracked files"), false);
+  assert.equal(isSubmoduleRemoveRefusal("Permission denied"), false);
 });
 
 test("bridge-client.mjs parses CLI args, completes round-trip, and reports pickup timeout", async (t) => {

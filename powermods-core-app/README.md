@@ -102,7 +102,7 @@ When **Local helper daemon** (`powermods-core.daemon`, on by default) is enabled
 
 ## Local Worktree Bridge
 
-The main status copy of `powermods-core` also polls `~/.config/herdr-app/data/powermods-core/bridge/` every 500 ms for local `req-<id>.json` requests (used by the **Sprint Pilot** Orchestrator Agent via `bridge-client.mjs`). Requests are validated (optional remote `on` validated against online `ready` machines, 60 s TTL, explicit API v2 branch choice resolution) and executed through `worktrees().create()` / `remove()` / `list()`, preserving `.herdr/worktree.json`, ignored file copies, trust prompts, and remote base checks. Responses are written atomically to `res-<id>.json` and pruned after 5 minutes.
+The main status copy of `powermods-core` also polls `~/.config/herdr-app/data/powermods-core/bridge/` every 500 ms for local `req-<id>.json` requests (used by the **Pilot** Orchestrator Agent via `bridge-client.mjs`). Requests are validated (optional remote `on` validated against online `ready` machines, 60 s TTL, explicit API v2 branch choice resolution) and executed through `worktrees().create()` / `remove()` / `list()`, preserving `.herdr/worktree.json`, ignored file copies, trust prompts, and remote base checks. Responses are written atomically to `res-<id>.json` and pruned after 5 minutes.
 
 ## What it runs
 
