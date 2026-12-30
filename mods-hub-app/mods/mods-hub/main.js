@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // PowerMods (mods-hub): the central dialog of the Herdr mods of
 // https://github.com/dougcunha/herdr-mods.
 //
@@ -54,7 +55,7 @@ const READ_EVERY = 60 * 1000;
 
 const errorText = (e) => String(e?.message ?? e);
 
-export default class ModsUpdate extends View {
+class ModsUpdate extends View {
   init(_props, cx) {
     this.dialog = !!props()?.overlay;
     this.local = null; // the version of the last run here; null until read
@@ -798,3 +799,5 @@ export default class ModsUpdate extends View {
       }));
   }
 }
+
+export default withDialog(ModsUpdate, "mods-hub", { width: 0.84, height: 0.88 });

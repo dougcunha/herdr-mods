@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // GitHub Clone: a dialog that lists the GitHub repositories of the account
 // of a machine and clones one into a folder of that machine.
 //
@@ -41,7 +42,7 @@ const ORDERS = [
   { value: "owner", label: "Owner", tooltip: "Your repositories first, then each organization" },
 ];
 
-export default class GitHubClone extends View {
+class GitHubClone extends View {
   init(_props, cx) {
     this.view = "list";
     this.filter = "";
@@ -743,3 +744,5 @@ export default class GitHubClone extends View {
 }
 
 Object.assign(GitHubClone.prototype, stepMethods, folderMethods, searchMethods);
+
+export default withDialog(GitHubClone, "github-clone", { width: 840, height: 660 });

@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Agent cards: the agents list as cards, each with a small robot that acts out
 // the agent's status. Working types on a laptop, idle sleeps, blocked waves
 // for attention, done jumps, waiting watches an hourglass. A replacement for the shipped `agents` panel.
@@ -5,7 +6,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, run, theme, layout, setAgentOrder, nextCommand, shared, setShared,
-  openOverlay, readTextFile, appHome, hc, home, exec, window, checking, props } from "herdr";
+  readTextFile, appHome, hc, home, exec, window, checking, props } from "herdr";
 import { stage, STYLES } from "./robot.js";
 // A copy of kanban/waiting.js: it finds the Claude Code agents that wait for background work.
 import { WaitingTracker } from "./waiting.js";
@@ -213,7 +214,7 @@ function shortFolder(cwd) {
   return sep ? "~" + cwd.slice(h.length) : cwd;
 }
 
-export default class AgentCards extends View {
+class AgentCards extends View {
   init(given, cx) {
     // The right-click menu of a card ("commands") and the dialog of its saved commands ("configure") are copies of
     // this mod in an overlay (see command-ui.js). They need nothing of the list.
@@ -1108,7 +1109,7 @@ export default class AgentCards extends View {
 
   // The close button: shown while the pointer is on the card. It closes the pane of the agent, as the
   // X of a terminal card does (this ends the agent's terminal).
-  close(t, a) {
+  closeButton(t, a) {
     return div()
       .id(`close-${a.address}`)
       .flex_none()
@@ -1421,7 +1422,7 @@ export default class AgentCards extends View {
               .when(this.kanban && !kanbanOff(), (e) => e.child(this.duplicate(t, a)))
               .when(this.canHandoff(a), (e) => e.child(this.handoffButton(t, a)))
               .when(!isHidden, (e) => e.child(this.hideButton(t, a)))
-              .when(Boolean(a.pane), (e) => e.child(this.close(t, a)))
+              .when(Boolean(a.pane), (e) => e.child(this.closeButton(t, a)))
               .child(this.pin(t, a))
               .when(isHidden, (e) => e.child(this.restoreButton(t, a))))))
           // The thin line, with the pin mark and the time at its right end. The row is as high as the line:
@@ -1460,7 +1461,7 @@ export default class AgentCards extends View {
           .when(hovered && this.kanban && !kanbanOff(), (el) => el.child(this.duplicate(t, a)))
           .when(hovered && this.canHandoff(a), (el) => el.child(this.handoffButton(t, a)))
           .when(hovered && !isHidden, (el) => el.child(this.hideButton(t, a)))
-          .when(hovered && Boolean(a.pane), (el) => el.child(this.close(t, a)))
+          .when(hovered && Boolean(a.pane), (el) => el.child(this.closeButton(t, a)))
           .when(hovered || a.pinned, (el) => el.child(this.pin(t, a)))
           .when(isHidden, (el) => el.child(this.restoreButton(t, a))))
         .when(Boolean(info.detail) || Boolean(machine), (el) => el.child(h_flex().gap(6).items_center()
@@ -1788,3 +1789,5 @@ export default class AgentCards extends View {
         .children(terms.map((item) => this.terminalCard(t, item)))));
   }
 }
+
+export default withDialog(AgentCards, "agent-cards");

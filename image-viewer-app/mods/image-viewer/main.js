@@ -1,4 +1,5 @@
 import { loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // Shows one image file: fit to the pane, or zoomed with scrollbars. Opened by the Files panel.
 //
 // image() only loads paths inside the app folder (absolute paths and ".." do not load), so the
@@ -42,7 +43,7 @@ async function stage(src, dst) {
   return r.stdout.trim();
 }
 
-export default class ImageViewer extends View {
+class ImageViewer extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.files = Array.isArray(p.files) && p.files.length ? p.files.filter(Boolean) : (p.file ? [p.file] : []);
@@ -217,3 +218,5 @@ export default class ImageViewer extends View {
       .child(bar).child(body);
   }
 }
+
+export default withDialog(ImageViewer, "image-viewer", { width: 920, height: 0.85 });

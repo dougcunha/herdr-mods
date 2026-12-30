@@ -1,6 +1,7 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Terminal link handler for Files (Markdown): Ctrl/Cmd-clicking a Markdown file opens it in a dialog,
 // preserving optional :line / #L5 coordinates from Herdr 0.1.18.
-import { openOverlay, shared } from "herdr";
+import { shared } from "herdr";
 
 const kitOff = () => {
   const v = shared("herdr-mods.disabled");

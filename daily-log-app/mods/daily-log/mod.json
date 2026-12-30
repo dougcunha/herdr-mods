@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Daily Log",
-  "overlay": { "kind": "dialog", "width": 860, "height": 680 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "Daily Log", "command": "mod.open", "args": { "name": "daily-log" }, "group": "PowerMods", "words": "daily standup report day sessions commits repositories" }
   ]

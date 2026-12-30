@@ -1,9 +1,10 @@
 import { loadingRow } from "./loading.js";
+import { openOverlay } from "./resizable-dialog.js";
 // Pull Requests section state, background refresh, overlay handoff, and shared row rendering
 // for both the wide sidebar and the compact Branches tab.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, notify, openOverlay, readTextFile, shared, spaces, window as appWindow } from "herdr";
+import { appHome, exec, notify, readTextFile, shared, spaces, window as appWindow } from "herdr";
 import { atEvent, openDialog } from "./act.js";
 import { READ, menuFor, menuHeight } from "./git.js";
 import { ago, samePath } from "./refs.js";

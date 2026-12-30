@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // Handoff: a dialog that continues the work of an agent session in a new session, with a document.
 //
 // props: { agent, id, machine?, title? } (a session), { terminal } (the session of a terminal), or
@@ -27,7 +28,7 @@ const LAST = "handoff.last"; // { [source agent]: { agent, model } }: the last c
 const message = (e) => String(e?.message ?? e);
 const slug = (text) => String(text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
 
-export default class Handoff extends View {
+class Handoff extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.error = "";
@@ -383,3 +384,5 @@ export default class Handoff extends View {
       .child(button(t, "handoff-start", "Start", (cx) => this.start(cx), { primary: true, symbol: "play", disabled: !this.canStart() }));
   }
 }
+
+export default withDialog(Handoff, "handoff", { width: 720, height: 720 });

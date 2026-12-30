@@ -1,4 +1,5 @@
 import { loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 import { mkdir, readdir } from "fs/promises";
 import { createDraftWriter } from "./draft-writer.js";
 import { draftKey, readDraft, checkConflict, invalidateQuotaCache } from "./draft-store.js";
@@ -191,7 +192,7 @@ function specDraftSession({ storeIo, dir, onStatus }) {
   };
 }
 
-export default class SpecBoard extends View {
+class SpecBoard extends View {
   init(given, cx) {
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.keys = cx.focus_handle();
@@ -1696,3 +1697,5 @@ export default class SpecBoard extends View {
       .child(body);
   }
 }
+
+export default withDialog(SpecBoard, "spec-board");

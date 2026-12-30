@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "GitHub Clone",
-  "overlay": { "kind": "dialog", "width": 840, "height": 660 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "GitHub Clone", "command": "mod.open", "args": { "name": "github-clone" }, "group": "PowerMods", "words": "clone repository git github" }
   ]

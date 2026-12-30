@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // CI Dash for the Herdr app: GitHub Actions runs, dispatch and artifacts of the
 // focused repository. Port of the ci-dash TUI plugin.
 import { View, div, svg } from "gpui-kit";
@@ -113,7 +114,7 @@ async function openFolder(dir) {
   await exec(cmd, args);
 }
 
-export default class CiDash extends View {
+class CiDash extends View {
   init(given, cx) {
     // Read props once, here, and keep them: props() inside a later callback can
     // answer for another copy. Fall back to props() when the argument is empty.
@@ -862,3 +863,5 @@ export default class CiDash extends View {
       .when(Boolean(this.note), (e) => e.child(div().flex_none().px(12).py(6).border_t(1).border_color(t.border).text_size(11).text_color(t.blocked).truncate().child(this.note)));
   }
 }
+
+export default withDialog(CiDash, "ci-dash");

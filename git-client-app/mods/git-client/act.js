@@ -1,5 +1,6 @@
+import { openOverlay } from "./resizable-dialog.js";
 import * as fs from "fs/promises";
-import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces, window } from "herdr";
+import { exec, notify, readTextFile, writeTextFile, setShared, appHome, run, panes, spaces, window } from "herdr";
 import { dialogFor, dialogHeight, doneText } from "./git.js";
 import { describeError, errorDialogHeight } from "./errors.js";
 import { samePath, isFixedBranch } from "./refs.js";

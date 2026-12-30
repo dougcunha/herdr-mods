@@ -7,7 +7,7 @@ import { sha256Hex } from "../mods/power-dock/protocol.js";
 
 const source = fs.readFileSync("spec-board-app/mods/spec-board/main.js", "utf8");
 const factory = Function("createDraftWriter", "readDraft", "checkConflict", "sha256Hex",
-  source.slice(source.indexOf("function specDraftSession"), source.indexOf("export default class")) +
+  source.slice(source.indexOf("function specDraftSession"), source.indexOf("class SpecBoard extends View")) +
   "\nreturn specDraftSession;")(createDraftWriter, readDraft, checkConflict, sha256Hex);
 
 test("Specs draft navigation, close, conflict and explicit revision-sensitive discard", async () => {

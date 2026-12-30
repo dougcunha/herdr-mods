@@ -1,8 +1,9 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Start a merge from the graph or resolve conflicts in an operation already in progress.
 // Based on the agent dialog of the issues mod (herdr-mods).
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { props, closeOverlay, openOverlay, theme, knownAgents, run, notify, spaces, shared, setShared } from "herdr";
+import { props, closeOverlay, theme, knownAgents, run, notify, spaces, shared, setShared } from "herdr";
 import { icon } from "./menu.js";
 import { conflictPrompt, mergePrompt } from "./git.js";
 import { agentStart, globalAgentArgs, globalAgentArgsRaw } from "./core.js";

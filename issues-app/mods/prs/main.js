@@ -1,4 +1,5 @@
 import { loadingRow } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // Pull requests of the shown space's GitHub repository (linked with Link space, else the
 // space folder's remote), grouped by what each waits on, with a page per pull request
 // and "Review with agent". A selected pull request's page takes the list's place (the
@@ -74,7 +75,7 @@ function rowData(pr) {
   };
 }
 
-export default class PullRequests extends View {
+class PullRequests extends View {
   init(_props, cx) {
     migrateSettings("prs");
     if (props()?.settings) return; // the cog's popup: only settingsMenu
@@ -755,3 +756,5 @@ export default class PullRequests extends View {
       .child(kit(t).footer([[["↑", "↓"], "move"], [["↵"], "open"], ...(overlay ? [[["Esc"], "close"]] : [])])))));
   }
 }
+
+export default withDialog(PullRequests, "prs");

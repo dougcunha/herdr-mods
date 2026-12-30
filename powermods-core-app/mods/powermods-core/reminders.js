@@ -1,8 +1,9 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Persistent Agent Reminders service hosted in powermods-core.
 // Stores active reminders in shared("herdr-mods.agentReminders") so agent-cards and kanban
 // stay synchronized across layouts and restarts.
 
-import { agents, checking, focused, machines, notify, openOverlay, panes, playSound, run, setShared, shared, spaces } from "herdr";
+import { agents, checking, focused, machines, notify, panes, playSound, run, setShared, shared, spaces } from "herdr";
 
 export const KEY_REMINDERS = "herdr-mods.agentReminders";
 export const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents";

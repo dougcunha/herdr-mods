@@ -1,8 +1,9 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The menu of a right-click on a card, and the dialog that edits its saved commands.
 // agent-wall, kanban and agent-cards hold the same copy of this file. ./ui.js gives the folder and the icons of the mod.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
-import { agents, closeOverlay, exec, notify, openOverlay, run, shared, setShared } from "herdr";
+import { agents, closeOverlay, exec, notify, run, shared, setShared } from "herdr";
 import { MOD, icon, stop } from "./ui.js";
 import { canSend, commands, provider, updateCommands } from "./commands.js";
 import { canReply, sendCommand } from "./reply.js";

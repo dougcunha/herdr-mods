@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The worktree service of the core: create, remove, list, locate.
 //
 // Other mods call it through globalThis.powermods.worktree (see api.js and DESIGN.md). `create` and `remove`
@@ -6,7 +7,7 @@
 //
 // The queue and the running jobs live on globalThis, so a reload of the core keeps them.
 
-import { run, spaces, panes, notify, hc, openOverlay, shared, setShared, home, exec } from "herdr";
+import { run, spaces, panes, notify, hc, shared, setShared, home, exec } from "herdr";
 import { KEY, norm, samePath, inside, slug, repoName, rootSetting, rootFor, homeOf, windowsOn, git, mainCheckout, parseWorktrees } from "./paths.js";
 import { repoConfig, trusted, trustValue, copyFilesFolder, copyIgnored, commandsOf, writeRunner, readStatus, removeRunner } from "./setup.js";
 import { planBranch, addBranch } from "./bases.js";

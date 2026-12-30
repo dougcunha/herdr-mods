@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Quick Actions: named scripts that run in the terminal of the active space, with 1 click or 1 key.
 //
 // Roles (props.part):
@@ -11,7 +12,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
-import { watchFolder, theme, props, shared, setShared, closeOverlay, openOverlay, nextCommand, run, notify, focused, panes, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
+import { watchFolder, theme, props, shared, setShared, closeOverlay, nextCommand, run, notify, focused, panes, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
 import { startWriter, startWriterBackground, headlessOf, writerPath, shortPath } from "./writer.js";
 import * as S from "./store.js";
 import { currentTarget, context, filterMatches, filterNeedsRepo, asksOf } from "./vars.js";
@@ -44,7 +45,7 @@ const spawn = (cx, fn) => cx.spawn(async (cx) => {
   try { await fn(cx); } catch (e) { notify({ title: "Quick Actions", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
 });
 
-export default class QuickActions extends View {
+class QuickActions extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -721,3 +722,5 @@ export default class QuickActions extends View {
       .child(body);
   }
 }
+
+export default withDialog(QuickActions, "quick-actions", { width: 820, height: 640 });

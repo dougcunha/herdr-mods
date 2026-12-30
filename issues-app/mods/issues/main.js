@@ -1,4 +1,5 @@
 import { loadingRow, loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // The shown space's issues, from Jira Cloud or GitHub, grouped by priority or in backlog order
 // (the `order` setting, chosen with the cog in its header), with a page per issue and "Start agent".
 // The Repo chip: the issues with a Jira component of the repository (components.js). Repository components… writes a line in .herdr/jira.toml.
@@ -189,7 +190,7 @@ function nextSprints(issues) {
   return new Set([...first.values()].map((s) => s.id ?? s.name));
 }
 
-export default class SpaceIssues extends View {
+class SpaceIssues extends View {
   init(_props, cx) {
     migrateSettings("issues");
     if (props()?.settings) return; // the cog's popup: only settingsMenu
@@ -2000,3 +2001,5 @@ export default class SpaceIssues extends View {
 
 
 }
+
+export default withDialog(SpaceIssues, "issues");

@@ -2,10 +2,7 @@
   "title": "Visual Review",
   "place": "none",
   "focusable": true,
-  "overlay": {
-    "width": 1240,
-    "height": 820
-  },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "Visual Review", "command": "mod.open", "args": { "name": "visual-review" }, "group": "PowerMods", "words": "graph diff architecture code review" }
   ]

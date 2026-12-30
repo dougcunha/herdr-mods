@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // skill-bundles: the agent skills of the focused project, as links to the Clone of a skill
 // Catalog (a repository with bundles.yaml). The Clone is the only place with the skill files
 // and with version control: a project has one link for each skill in each agent folder. The
@@ -20,7 +21,7 @@
 
 import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
-import { theme, props, shared, setShared, focused, spaces, panes, notify, run,openOverlay, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
+import { theme, props, shared, setShared, focused, spaces, panes, notify, run, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
 import * as C from "./catalog.js";
 import { writeFileOn } from "./remote.js";
 import { formatManifest, sameRepo, withSource, withSkills, withoutSource, orderBundles } from "./manifest.js";
@@ -101,7 +102,7 @@ const repoId = (repo) => String(repo ?? "").split("#")[0].toLowerCase();
 /** The key of the clone of a repository on a machine, for KEY.sources and `sourcing`. */
 const sourceId = (on, repo) => `${on ?? ""}|${repoId(repo)}`;
 
-export default class SkillBundles extends View {
+class SkillBundles extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -1567,3 +1568,5 @@ export default class SkillBundles extends View {
     return panelView(t, m, this.keys, settings());
   }
 }
+
+export default withDialog(SkillBundles, "skill-bundles", { width: 1240, height: 820 });

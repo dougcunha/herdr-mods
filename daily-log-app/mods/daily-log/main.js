@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // daily-log: what the person did in a day, for the team's Daily.
 //
 // The panel rebuilds the day from 2 sources and shows 1 card for each repository:
@@ -52,7 +53,7 @@ function otherMachines() {
   return (machines() ?? []).filter((m) => m?.name).map((m) => ({ name: m.name, unavailable: m.layout === "unavailable" }));
 }
 
-export default class DailyLog extends View {
+class DailyLog extends View {
   init(_props, cx) {
     this.start = dayStart(Date.now());
     this.data = new Map(); // day start → { json, at, error }
@@ -336,3 +337,4 @@ export default class DailyLog extends View {
   }
 }
 
+export default withDialog(DailyLog, "daily-log", { width: 860, height: 680 });

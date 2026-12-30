@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // The right-click menu of the Files panel (files-md). It is a dumb list: files-md builds the items
 // and passes them as props; each item is a row with a label and one or more of these actions:
 //   icon: "name"                     mods/files-md-menu/<name>.svg, drawn in the muted color
@@ -27,7 +28,7 @@ function badName(name) {
   return null;
 }
 
-export default class FilesMenu extends View {
+class FilesMenu extends View {
   init(_props, cx) {
     this.at = 0;
     this.step = null; // the item that shows its ask or confirm step
@@ -140,3 +141,5 @@ export default class FilesMenu extends View {
           .child(div().flex_1().min_w(0).truncate().child(it.label))))));
   }
 }
+
+export default withDialog(FilesMenu, "files-md-menu");

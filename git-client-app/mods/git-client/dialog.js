@@ -1,9 +1,10 @@
+import { openOverlay } from "./resizable-dialog.js";
 // An action's dialog, opened with props { role: "dialog", action, ctx }: names
 // to type, options to tick, a mode to pick. Styled like Herdr's prompt and
 // confirm dialogs. Git's error stays in the dialog so the person can fix it.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, closeOverlay, exec, theme, openOverlay, notify } from "herdr";
+import { props, closeOverlay, exec, theme, notify } from "herdr";
 import { READ, dialogFor, initialValues, validate } from "./git.js";
 import { describeError } from "./errors.js";
 import { perform, openErrorDialog, openWorktree, showTab } from "./act.js";

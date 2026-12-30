@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Quick Actions",
-  "overlay": { "kind": "dialog", "width": 820, "height": 640 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "Quick Actions", "command": "mod.open", "args": { "name": "quick-actions" }, "group": "PowerMods", "words": "scripts commands macros run" }
   ]

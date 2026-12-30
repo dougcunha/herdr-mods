@@ -1,9 +1,10 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Pilot: multi-batch AI task orchestrator.
 // Mounts as both the Dock dialog (`pilot`) and the always-mounted status bar chip (`pilot-status`).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { settings, theme, props, shared, setShared, checking, openOverlay, closeOverlay, nextCommand, notify, run, spaces, panes, hc, home } from "herdr";
+import { theme, props, shared, setShared, checking, closeOverlay, nextCommand, notify, run, spaces, panes, hc, home } from "herdr";
 import { worktrees } from "./core.js";
 import {
   KEY_PILOT_INBOX, KEY_PILOT_STATUS, KEY_PILOT_FOCUS, KEY_PILOT_REV, KEY_PILOT_REPORT_RUN,
@@ -44,7 +45,7 @@ const offView = () => {
   return div();
 };
 
-export default class Pilot extends View {
+class Pilot extends View {
   init(given, cx) {
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.part = this.props.part === "status" ? "status" : "dialog";
@@ -1253,7 +1254,7 @@ export default class Pilot extends View {
               })),
           ));
 
-    const body = h_flex().id("pilot-root").relative().size_full().min_h(0).bg(t.background).text_color(t.foreground)
+    return h_flex().id("pilot-root").relative().size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .track_focus(this.handle)
       .on_mouse_down("left", () => { try { this.handle.focus(); } catch { /* ignore */ } })
       .on_key_down((e, cx) => {
@@ -1269,48 +1270,7 @@ export default class Pilot extends View {
       .child(sidebar)
       .child(workspace)
       .when(Boolean(modal), (e) => e.child(modal));
-    if (!props()?.overlay) return body;
-    return this.dialogFrame(body, t, Boolean(modal));
-  }
-
-  dialogFrame(body, t, pickerOpen) {
-    const zoom = settings().zoom || 1;
-    const area = this.area ?? { width: 1160, height: 780 };
-    const fit = (width, height) => ({
-      width: Math.min(area.width, Math.max(760, Math.round(width))),
-      height: Math.min(area.height, Math.max(420, Math.round(height))),
-    });
-    const size = this.dialogSize ?? shared("pilot.dialogSize");
-    const { width, height } = fit(size?.width || 1160, size?.height || 780);
-    const finish = () => {
-      if (this.drag && this.dialogSize) setShared("pilot.dialogSize", this.dialogSize);
-      this.drag = null;
-    };
-    return div().id("pilot-backdrop").size_full().flex().items_center().justify_center()
-      .on_size_change((s, cx) => {
-        this.area = { width: s.width / zoom, height: s.height / zoom };
-        cx.notify();
-      })
-      .on_mouse_move((event, cx) => {
-        const start = this.drag;
-        if (!start) return;
-        if (event.pressed_button !== "left") return finish();
-        // The dialog stays centered, so both edges move by the same distance.
-        this.dialogSize = fit(start.width + 2 * (event.position.x - start.x) / zoom,
-          start.height + 2 * (event.position.y - start.y) / zoom);
-        cx.notify();
-      })
-      .on_mouse_up("left", finish)
-      .child(div().id("pilot-frame").relative().w(width).h(height).rounded(10).overflow_hidden()
-        .border_1().border_color(t.border).bg(t.background)
-        .on_mouse_down_out(() => { if (!this.drag && !pickerOpen) closeDialog(); })
-        .child(body)
-        .when(!pickerOpen, (e) => e.child(div().id("pilot-resize").absolute().bottom(0).right(0)
-          .size(22).flex().items_center().justify_center().cursor_nwse_resize()
-          .text_color(t.muted).hover((s) => s.text_color(t.accent)).tooltip("Drag to resize Pilot")
-          .on_mouse_down("left", (event, cx) => {
-            cx.stop_propagation();
-            this.drag = { ...event.position, width, height };
-          }).child(svg(iconPath("resize")).size(22)))));
   }
 }
+
+export default withDialog(Pilot, "pilot", { width: 1160, height: 780, minWidth: 760, minHeight: 420 });

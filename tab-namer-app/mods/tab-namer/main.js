@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // Tab Namer: a dialog that renames any tab (local or remote). F2
 // (mod.open:tab-namer), double-clicking or right-clicking a tab in tabs-dock,
 // and the pencil of the kanban and agent-cards cards open it.
@@ -48,7 +49,7 @@ const lang = () => {
   return l === "pt" ? "pt" : "en";
 };
 
-export default class TabNamer extends View {
+class TabNamer extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.t = target({ tab: p.tab, terminal: p.terminal });
@@ -167,3 +168,5 @@ export default class TabNamer extends View {
         .child(button("tn-save", s.save, true, () => this.submit())));
   }
 }
+
+export default withDialog(TabNamer, "tab-namer", { width: 460, height: 260 });

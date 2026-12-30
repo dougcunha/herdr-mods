@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Database: a client for SQL Server, PostgreSQL, SQLite and driver plugins.
 //
 // The workbench is 1 screen (the tree at the left, tabs at the right) that opens in a modal, in a window (PowerDock,
@@ -7,7 +8,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
-import { appHome, checking, closeOverlay, nextCommand, notify, openOverlay, panes, props, run, setShared, shared, spaces, theme } from "herdr";
+import { appHome, checking, closeOverlay, nextCommand, notify, panes, props, run, setShared, shared, spaces, theme } from "herdr";
 import { rpc } from "./client.js";
 import { editorMethods } from "./editor.js";
 import { exploreMethods } from "./explore.js";
@@ -41,7 +42,7 @@ function openAt(where) {
   openOverlay(where === "window" ? { mod: MOD, kind: "window", key: MOD, width: 0.75, height: 0.8, props: { place: "window" } } : { mod: MOD, kind: "dialog", modal: true, width: 0.94, height: 0.92, props: { place: "modal" } });
 }
 
-export default class Database extends View {
+class Database extends View {
   init(given, cx) {
     const p = (given && Object.keys(given).length ? given : props()) || {};
     this.overlay = p.overlay ?? null;
@@ -345,3 +346,5 @@ export default class Database extends View {
 }
 
 Object.assign(Database.prototype, treeMethods, editorMethods, tableMethods, menuMethods, sheetMethods, exploreMethods);
+
+export default withDialog(Database, "db-client", { width: 1240, height: 780 });

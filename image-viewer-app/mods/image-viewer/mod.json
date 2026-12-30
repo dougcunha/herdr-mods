@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Image Viewer",
-  "overlay": { "kind": "dialog", "width": 920, "height": 0.85 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "link_handlers": [
     { "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|bmp|svg|ico|tiff?)$" }
   ],

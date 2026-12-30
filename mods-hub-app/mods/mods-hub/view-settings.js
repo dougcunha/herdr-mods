@@ -1,9 +1,10 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The Settings page: the mods with settings at the left, the fields of the chosen mod at the right, 1 card for each
 // field, in 2 columns when the window is wide. The filter shows the matching fields of all mods.
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
-import { appHome, notify, openOverlay, playSound, run } from "herdr";
+import { appHome, notify, playSound, run } from "herdr";
 import { envNames, renderTest } from "./checks.js";
 import { boundKeys, prettyKeys } from "./keys.js";
 import { renderPlugins } from "./plugins.js";

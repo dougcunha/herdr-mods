@@ -1,8 +1,9 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Cleanup Dash for the Herdr app: the pending work of every Git repository under
 // one or more base folders. Port of git-pendencias.py.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, openOverlay, notify, home, nextCommand, closeOverlay, window } from "herdr";
+import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, notify, home, nextCommand, closeOverlay, window } from "herdr";
 import { Discovery, progressUpdates } from "./refresh.js";
 import { findRepos, analyze, mapLimit, pending, pointersOnly, resetPointerSteps, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
 import { loadingPanel, loadingRow } from "./loading.js";
@@ -194,7 +195,7 @@ for (const l of Object.keys(STR)) Object.assign(STR[l], WT_STR[l]);
 const fill = (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_m, k) => String(vars[k] ?? ""));
 const base = (p) => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-export default class GitDash extends View {
+class GitDash extends View {
   init(given, cx) {
     // Read props once, here, and keep them: props() inside a later callback can
     // answer for another copy. Fall back to props() when the argument is empty.
@@ -1019,3 +1020,5 @@ export default class GitDash extends View {
       .child(this.body(t));
   }
 }
+
+export default withDialog(GitDash, "git-dash");

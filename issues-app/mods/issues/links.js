@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Which GitHub repository and Jira project a space works on.
 // The source is shared/links.js; prs and issues keep identical copies (a mod
 // cannot import outside its folder). install.sh checks they match.
@@ -8,7 +9,7 @@
 // A space without its own link uses the link of another space on the same repository,
 // so worktree spaces follow the repository's space.
 
-import { exec, shared, setShared, spaces, panes, focused, openOverlay, closeOverlay, props, theme, appHome, readTextFile, writeTextFile, settings, window as appWindow, run, notify } from "herdr";
+import { exec, shared, setShared, spaces, panes, focused, closeOverlay, props, theme, appHome, readTextFile, writeTextFile, settings, window as appWindow, run, notify } from "herdr";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, v_resizable, resizable_panel, Avatar, AvatarImage, AvatarFallback } from "gpui-base";
 import { maybeWorktrees } from "./core.js";

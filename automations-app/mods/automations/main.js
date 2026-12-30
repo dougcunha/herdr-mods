@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // Automations: run a coding agent with a prompt in a folder when a trigger fires (a schedule,
 // a button, an agent status, a file change, a git change). A check script can skip the run; a
 // pre-script and a post-script run before and after the agent.
@@ -37,7 +38,7 @@ const dialogId = () => props()?.overlay ?? shared("kanban.panelDialog")?.id ?? n
 const leaseAlive = () => { const l = shared(KEY.leader); return !!l && Date.now() - (l.at ?? 0) < STALE_MS; };
 const leaseFree = (l, now) => !l || now - (l.at ?? 0) > STALE_MS || l.build !== BUILD;
 
-export default class Automations extends View {
+class Automations extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -465,3 +466,5 @@ export default class Automations extends View {
         : v_flex().flex_1().items_center().justify_center().text_size(12.5).text_color(t.dim).child("No runs yet."));
   }
 }
+
+export default withDialog(Automations, "automations", { width: 860, height: 680 });
