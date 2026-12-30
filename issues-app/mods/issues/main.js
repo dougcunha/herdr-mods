@@ -34,6 +34,7 @@ import { ActionsConfigDialog, ActionLogDialog } from "./actions-dialog.js";
 import { ACTIONS_REV, TRUST_ACTIONS, allRuns, dismissRun, getRun, issueRunKey, loadPersonalConfig, loadRepoConfig, matchesCheapGuards, mergeConfigs, setActionModeOrOverride } from "./actions-store.js";
 import { cancelActionRun, retryCurrentStepInteractively, tickIssueActionRuns } from "./actions-runner.js";
 import { TransitionMenu, CHANGED } from "./transition.js";
+import { peopleLabel, peopleOptions, matchesPeople, roles, testerFields } from "./people-filter.js";
 import { FilterMenu } from "./filter-menu.js";
 import { facets, matchesFacets, optionsFor, releaseFields } from "./facets.js";
 import { FieldMenu } from "./field-menu.js";
@@ -512,7 +513,8 @@ class SpaceIssues extends View {
     if (sprint === "next" && !(i.sprint?.state === "future" && this.nextSprints.has(i.sprint.id ?? i.sprint.name))) return false;
     if (!ignoreReopened && !isGithub(i) && this.reopened && !i.reopened) return false;
     const me = this.me[i.site];
-    if (this.filter === "assigned") return (i.assignees ?? [i.fields.assignee?.accountId]).includes(me);
+    if (!isGithub(i) && !matchesPeople(i.fields, me, this.peopleFilters)) return false;
+    if (this.filter === "assigned") return (i.assignees ?? []).includes(me);
     if (this.filter === "created") return i.author != null && i.author === me;
     if (this.filter === "mentioned") return Boolean(this.mentions?.has(i.key));
     if (this.filter === "recent") return Date.parse(i.fields.updated) > Date.now() - WEEK;
@@ -605,9 +607,11 @@ class SpaceIssues extends View {
     const defs = !isGithub(i) && wanted.length ? await extraFields(i.site, wanted).catch(() => []) : [];
     // Sprint and story points: custom fields whose ids the site's field list gives.
     const mf = isGithub(i) ? { sprint: null, points: [] } : await metaFields(i.site).catch(() => ({ sprint: null, points: [] }));
-    const releases = isGithub(i) ? [] : releaseFields(await fieldList(i.site).catch(() => []));
+    const fields = isGithub(i) ? [] : await fieldList(i.site).catch(() => []);
+    const releases = releaseFields(fields);
+    const testerIds = testerFields(fields);
     const [page, prs, me, edits] = await Promise.all([
-      isGithub(i) ? github.issue(i, where(this.repo, i)) : issue(i.site, i.key, [...releases.map(d => d.id), ...defs.map((d) => d.id), ...(mf.sprint ? [mf.sprint] : []), ...mf.points]),
+      isGithub(i) ? github.issue(i, where(this.repo, i)) : issue(i.site, i.key, [...testerIds, ...releases.map(d => d.id), ...defs.map((d) => d.id), ...(mf.sprint ? [mf.sprint] : []), ...mf.points]),
       !isGithub(i) && this.github ? github.prsFor(i.key, this.github, where(this.repo, { repo: this.github })).catch(() => []) : null,
       // Jira: the signed-in account (Assign to me) and the fields it can edit (the story points).
       isGithub(i) ? null : myAccountId(i.site).catch(() => null),
@@ -622,6 +626,7 @@ class SpaceIssues extends View {
     const pf = page.fields;
     const points = mf.points.map((id) => pf[id]).find((v) => typeof v === "number");
     page.meta = isGithub(i) ? {} : {
+      testedBy: testerIds.filter(id => id in pf).map(id => ({ id, text: fieldText(pf[id]) })),
       points: points ?? null,
       sprint: mf.sprint ? sprintOf(pf[mf.sprint]) : null,
       versions: (pf.fixVersions ?? []).map((v) => ({ name: v.name, released: Boolean(v.released) })),
@@ -769,6 +774,19 @@ class SpaceIssues extends View {
     return "issues.filters." + this.spaceId + "." + field;
   }
 
+  peopleButton(t, field) {
+    const filter = this.peopleFilters[field];
+    const anchor = "filterAt" + field;
+    const selected = filter?.people ?? [];
+    return chip(t, "filter-" + field, peopleLabel(field, filter) + " ▾", Boolean(filter), () => {
+      openOverlay({ mod: "issues", kind: "popup", width: 320, at: this[anchor], props: {
+        dialog: "filter", field, storage: this.facetKey(field), mode: filter?.mode ?? "any",
+        selected: selected.map(p => p.id), items: peopleOptions(this.issues, field, selected),
+      } });
+    }).on_mouse_down("left", (event, cx) => { this[anchor] = event.position; cx.stop_propagation(); })
+      .tooltip(selected.map(p => p.name).join(", ") || roles[field][0]);
+  }
+
   facetButton(t, field) {
     const selected = this.selection[field];
     const anchor = "filterAt" + field;
@@ -788,12 +806,14 @@ class SpaceIssues extends View {
 
   items() {
     const jira = this.projects.length && this.projects.every(p => !isGithub(p));
+    this.peopleFilters = Object.fromEntries(Object.keys(roles).map(field =>
+      [field, jira ? shared(this.facetKey(field)) : null]));
     this.selection = Object.fromEntries(Object.keys(facets).map(field =>
       [field, jira ? shared(this.facetKey(field)) ?? [] : []]));
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
     const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
-    const k = `${JSON.stringify(this.selection)}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
+    const k = `${JSON.stringify([this.selection, this.peopleFilters])}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
       const reopenedCount = this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
@@ -1189,7 +1209,7 @@ class SpaceIssues extends View {
     const release = p?.release ?? [];
     const titles = release.filter(x => /title$/i.test(x.name.trim()));
     const notes = release.filter(x => !titles.includes(x));
-    const extras = (p?.extra ?? []).filter(x => x.md && !release.some(r => r.id === x.id));
+    const extras = (p?.extra ?? []).filter(x => x.md && !m.testedBy?.some(d => d.id === x.id) && !release.some(r => r.id === x.id));
     const long = extras.filter(x => x.text.length > 80 || x.text.includes("\n")), brief = extras.filter(x => !long.includes(x));
     const files = !gh && p?.attachments?.length ? p.attachments : [];
     const tabList = [["desc", "Description"], ...(release.length ? [["release", "Release"]] : []), ...long.map((x) => [`x-${x.ph}`, x.name]), ...(files.length ? [["files", "Attachments", files.length]] : []), ["activity", "Activity", p ? p.md.count : null]];
@@ -1207,6 +1227,7 @@ class SpaceIssues extends View {
         .child(div().flex_1().min_w(0).child(f.assignee ? k.person(f.assignee.displayName) : div().text_color(t.dim).child("Unassigned")))
         .when(!gh && Boolean(p?.me) && f.assignee?.accountId !== p?.me, (e) => e.child(button(t, "assign-me", this.assigning ? "Assigning…" : "Assign to me",
           (cx) => this.assignMe(i, cx), { kind: "link", small: true, disabled: Boolean(this.assigning), tooltip: "Make you the assignee of this issue" }))), "user"],
+      m.testedBy?.length > 0 && ["Tested by", div().child(m.testedBy.map(d => d.text).filter(Boolean).join(", ") || "—"), "user"],
       reporter && [gh ? "Author" : "Reporter", k.person(reporter), "user"],
       prio && ["Priority", div().text_color(urgent ? prioColor : t.foreground).when(urgent, (e) => e.font_medium()).child(prio), "flag"],
       !gh && ["Story points", this.pointsEdit === i.key ? this.pointsEditor(t, i)
@@ -1896,16 +1917,8 @@ class SpaceIssues extends View {
             .child(toggle("token-page", "API tokens ↗", false, () => openUrl(TOKEN_PAGE)))
             .child(toggle("sign-in-help", "Link space", false, () => openLinkDialog("issues")))))));
     const watching = this.projects.length > 0 && this.projects.every((p) => !isGithub(p));
-    const reopenedChip = h_flex().id("reopened").h(26).px(10).gap(5).flex_none().items_center().rounded(13).text_size(12).cursor_pointer().border_1()
-      .border_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? tint(t.ansi3, "66") : t.border)
-      .bg(this.reopened ? tint(t.ansi3, "26") : t.background)
-      .text_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? t.foreground : t.muted)
-      .when(this.reopened, (e) => e.font_medium())
-      .hover((s) => s.bg(this.reopened ? tint(t.ansi3, "38") : t.hover))
-      .tooltip("Show only reopened Jira issues (works with the filters, Sprint and Repo). Configure extra statuses in PowerMods → Settings → Issues.")
-      .on_click((_e, cx) => this.pickReopened(cx))
-      .child("Reopened")
-      .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
+    const reopenedChip = chip(t, "reopened", "Reopened" + (reopenedCount ? " · " + reopenedCount : ""), this.reopened, cx => this.pickReopened(cx))
+      .tooltip("Show only reopened Jira issues");
     // Keep list presentation separate from issue filters.
     const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
     const sortLabel = (id, label) => (curSort === id ? `${label} ${curDir === "asc" ? "↑" : "↓"}` : label);
@@ -1913,30 +1926,35 @@ class SpaceIssues extends View {
     const short = this.width < 520;
     const filters = [
       [null, "All", "All open issues of the list"],
-      ["assigned", short ? "Assigned" : "Assigned to me", "Issues with you as the assignee"],
-      watching
-        ? ["created", short ? "Reported" : "Reported by me", "Issues with you as the reporter"]
-        : ["created", short ? "Created" : "Created by me", "Issues that you reported (Jira) or opened (GitHub)"],
+      ...(watching ? [] : [
+        ["assigned", short ? "Assigned" : "Assigned to me", "Issues assigned to you"],
+        ["created", short ? "Created" : "Created by me", "Issues that you reported (Jira) or opened (GitHub)"],
+      ]),
       watching ? ["mentioned", "Watching", "Issues that you watch in Jira"] : ["mentioned", "Mentioned", "Issues that mention you (GitHub) or that you watch (Jira)"],
       ["recent", short ? "7 days" : "Updated 7d", "Issues that anyone changed in the last 7 days"],
     ];
-    const scope = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", filters, this.filter, (id, cx) => {
+    const pickFilter = (id, cx) => {
       this.filter = id;
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
-    }, t, false, short))
-      .when(watching, (e) => e
+      cx.notify();
+    };
+    const filterRow = () => h_flex().w_full().flex_wrap().gap(6).items_center();
+    const scope = filterRow()
+      .when(!watching, e => e.child(segmented("filter", filters, this.filter, pickFilter, t, false, short)))
+      .when(watching, e => e
+        .children(filters.map(([id, label, tip]) => chip(t, "filter-" + (id ?? "all"), label, this.filter === id, cx => pickFilter(id, cx)).tooltip(tip)))
         .child(chip(t, "sprint-current", "Sprint", this.sprint === "current", (cx) => this.pickSprint("current", cx)))
         .child(chip(t, "sprint-next", "Next sprint", this.sprint === "next", (cx) => this.pickSprint("next", cx)))
         .child(chip(t, "repo", "Repo", repoFilter(), (cx) => this.pickRepo(cx))
           .tooltip(repoFilter() && this.repoNames.length ? `Jira components: ${this.repoNames.join(", ")}` : "Only the issues of this repository: its Jira component (the folder name, or the components line of .herdr/jira.toml)"))
-        .child(reopenedChip))
-      .when(watching, e => e
-        .child(this.facetButton(t, "components"))
-        .child(this.facetButton(t, "fixVersions"))
-        .when(Object.values(this.selection).some(values => values.length), row => row.child(
-          button(t, "clear-facets", "Clear both", () => {
-            for (const field of Object.keys(facets)) setShared(this.facetKey(field), null);
-          }, { kind: "link", small: true }))));
+        .child(reopenedChip));
+    const dropdowns = () => filterRow()
+      .children(Object.keys(roles).map(field => this.peopleButton(t, field)))
+      .children(Object.keys(facets).map(field => this.facetButton(t, field)))
+      .when(Object.values(this.peopleFilters).some(Boolean) || Object.values(this.selection).some(values => values.length), row => row.child(
+        button(t, "clear-facets", "Clear filters", () => {
+          for (const field of [...Object.keys(roles), ...Object.keys(facets)]) setShared(this.facetKey(field), null);
+        }, { kind: "link", small: true })));
     const presentation = h_flex().w_full().flex_wrap().gap(8).items_center().rounded(8).p(6).bg(t.surface)
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Group"))
@@ -2016,6 +2034,7 @@ class SpaceIssues extends View {
           .when(Boolean(overlay) && !dock, (e) => e.child(close)))
         .when(!wide, (e) => e.child(search.w_full()))
         .child(scope)
+        .when(watching, e => e.child(dropdowns()))
         .child(presentation))
       .when(Boolean(this.error && this.issues.length), (e) => e.child(div().px(14).py(4).text_size(fs.meta).text_color(t.ansi1).child(this.error)))
       .when(this.loading && this.issues.length > 0, e => e.child(
