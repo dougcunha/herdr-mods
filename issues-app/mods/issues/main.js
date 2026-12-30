@@ -61,6 +61,10 @@ const machineChip = (t, machine) => {
 
 const SPINNER = "mods/workspace-chrome/spinner.svg", COG = "mods/workspace-chrome/settings.svg";
 const WEEK = 7 * 24 * 3600 * 1000, WIDE = 720, ROOMY = 520, PAGES = 30, COMMENTS = 10, SHOWN = 300;
+let mentionsBound = false;
+const mentionBindings = ["up", "down", "enter", "tab", "escape"].map(keystroke => ({
+  keystroke, action: "issues_mention_" + keystroke, context: "IssuesMentionPicker > Input",
+}));
 const browse = (i) => i.url ?? `https://${i.site}/browse/${i.key}`;
 const where = (repo, p) => ({ cwd: repo?.main, on: repo?.on, github: p.repo });
 // Jira descriptions and comments are ADF, GitHub's are Markdown already.
@@ -232,7 +236,7 @@ export default class SpaceIssues extends View {
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.scrollCheckPending = false;
-    this.makeCommentBox();
+    this.makeCommentBox(cx);
     // The open issue's page is a view of its own: a live change redraws the list only,
     // and a page that loads redraws the page only (one long render was cut off).
     this.pageView = drawn(cx, () => (this.open ? this.detail(theme()) : div()));
@@ -299,7 +303,7 @@ export default class SpaceIssues extends View {
     this.actionsSig = "";
     this.runSig = "";
     this.handle = cx.focus_handle();
-    this.makeCommentBox();
+    this.makeCommentBox(cx);
     cx.timer.every(2000, (cx) => {
       if (!kitOff()) tickIssueActionRuns(cx);
     });
@@ -1140,10 +1144,12 @@ export default class SpaceIssues extends View {
     const working = agentSpaces(this.repo?.main).issues.get(i.key) ?? [], lead = liveAgent(working);
     // The extra fields of the setting: a long text (Refinement) gets a tab, a short value a row of Details.
     const release = p?.release ?? [];
-    const extras = [...release, ...(p?.extra ?? []).filter(x => x.md && !release.some(r => r.id === x.id))];
-    const long = extras.filter((x) => (release.includes(x) && /notes?$/i.test(x.name.trim())) || x.text.length > 80 || x.text.includes("\n")), brief = extras.filter((x) => !long.includes(x));
+    const titles = release.filter(x => /title$/i.test(x.name.trim()));
+    const notes = release.filter(x => !titles.includes(x));
+    const extras = (p?.extra ?? []).filter(x => x.md && !release.some(r => r.id === x.id));
+    const long = extras.filter(x => x.text.length > 80 || x.text.includes("\n")), brief = extras.filter(x => !long.includes(x));
     const files = !gh && p?.attachments?.length ? p.attachments : [];
-    const tabList = [["desc", "Description"], ...long.map((x) => [`x-${x.ph}`, x.name]), ...(files.length ? [["files", "Attachments", files.length]] : []), ["activity", "Activity", p ? p.md.count : null]];
+    const tabList = [["desc", "Description"], ...(release.length ? [["release", "Release"]] : []), ...long.map((x) => [`x-${x.ph}`, x.name]), ...(files.length ? [["files", "Attachments", files.length]] : []), ["activity", "Activity", p ? p.md.count : null]];
     // The picked tab stays while the issues change; an issue without it shows its description.
     const tab = tabList.some(([id]) => id === this.pageTab) ? this.pageTab : "desc";
     const pickTab = (id, cx) => { this.pageTab = id; this.typing = false; cx.notify(this.pageView); };
@@ -1275,11 +1281,16 @@ export default class SpaceIssues extends View {
         ...(!gh ? [this.composer(t, i)] : []),
       ]
       : tab === "files" ? [this.attachments(t, i, files)]
+      : tab === "release" ? [
+        ...titles.map(x => div().w_full().min_w(0).whitespace_normal().text_size(fs.title + 3)
+          .font_medium().text_color(t.foreground).child(x.text)),
+        ...notes.map(x => fullPanel("release-" + i.key + "-" + x.id, x.long, x.md)),
+      ]
       : tab.startsWith("x-") ? long.filter((x) => `x-${x.ph}` === tab).map((x) => fullPanel(`extra-${i.key}-${x.ph}`, x.long, x.md))
       : [fullPanel(`desc-${i.key}`, p.md.descLong, p.md.description || "_No description._")];
     const actButton = actBtn();
     return pageLayout({
-      id: "issue-detail", t, wide: (this.only ? this.pageW : this.width) >= PAGE_WIDE, nav,
+      id: "issue-detail", t, nav, layout: this.detailLayout ??= {}, width: this.only ? this.pageW : this.width,
       actions: [
         // Fetches this issue again: fields, comments, pull requests.
         iconButton(t, "issue-refresh", "refresh", (cx) => this.load(i, cx), { spin: Boolean(this.pageLoading), tooltip: "Refresh this issue" }),
@@ -1428,7 +1439,12 @@ export default class SpaceIssues extends View {
   }
 
   // The comment box of a Jira page: a text area and Comment (Ctrl+Enter). Kept per copy.
-  makeCommentBox() {
+  makeCommentBox(cx) {
+    this.composerFocus = cx.focus_handle();
+    if (!mentionsBound) {
+      cx.bind_keys(mentionBindings);
+      mentionsBound = true;
+    }
     this.commentBox = TextareaState.new({ placeholder: "Add a comment…", value: "", rows: 4 });
     this.commenting = false; this.commentError = ""; this.typing = false;
     // The downloads of the Attachments tab: Map("<KEY>:<id>" -> { state, note }), the folder of each issue, one batch at a time.
@@ -1479,7 +1495,10 @@ export default class SpaceIssues extends View {
       let users = [], error = "";
       try { users = await mentionable(i.site, i.key, q); } catch (e) { error = String(e?.message ?? e).slice(0, 200); }
       if (seq !== this.atSeq || !this.atUser) return;
-      this.atUser.users = users; this.atUser.error = error; this.atUser.at = 0; cx.notify(this.pageView);
+      const selected = this.atUser.users?.[this.atUser.at]?.id;
+      this.atUser.users = users; this.atUser.error = error;
+      this.atUser.at = Math.max(0, users.findIndex(u => u.id === selected));
+      cx.notify(this.pageView);
     });
   }
   // Puts "@Name " in the place of the typed "@name"; Comment sends it as a Jira mention.
@@ -1490,6 +1509,8 @@ export default class SpaceIssues extends View {
     this.atUser = null; this.atSeq++;
     this.named.set(u.name, u.id);
     this.commentBox.set_value(`${text.slice(0, m.start)}@${u.name} ${text.slice(m.end)}`);
+    const cursor = m.start + u.name.length + 2;
+    this.commentBox.set_selected_range({ start: cursor, end: cursor });
     // A click on a row takes the keyboard from the box: give it back after the click.
     const refocus = () => { try { this.commentBox.focus(); } catch { /* not shown */ } };
     refocus();
@@ -1510,13 +1531,28 @@ export default class SpaceIssues extends View {
     });
     return { text: out, people };
   }
+  mentionKey(key, cx) {
+    const m = this.atUser;
+    if (!m?.users?.length) return;
+    cx.stop_propagation();
+    if (key === "enter" || key === "tab") return this.pickMention(m.users[m.at], cx);
+    if (key === "escape") {
+      this.atUser = null;
+      this.atSeq++;
+    } else {
+      const count = m.users.length;
+      m.at = (m.at + (key === "down" ? 1 : -1) + count) % count;
+    }
+    cx.notify(this.pageView);
+  }
+
   mentionList(t) {
     const m = this.atUser, users = m.users ?? [];
     const box = v_flex().id("mention-list").gap(1).p(4).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(fs.meta);
     if (!users.length) return box.child(div().px(6).py(3).text_color(m.error ? t.ansi1 : t.dim)
       .child(m.error ? `The search failed: ${m.error}` : m.users ? `No one matches @${m.q}.` : "Searching people…"));
     return box.children(users.map((u, n) => h_flex().id(`mention-${n}`).gap(6).items_center().px(6).py(3).rounded(6).min_w(0)
-      .when(n === m.at, (e) => e.bg(t.hover))
+      .when(n === m.at, (e) => e.bg(tint(t.accent, "33")).text_color(t.accent).font_medium())
       .cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.pickMention(u, cx))
       .child(avatar(u.name, t, 18))
@@ -1526,18 +1562,18 @@ export default class SpaceIssues extends View {
   composer(t, i) {
     const send = (cx) => this.sendComment(i, cx);
     return v_flex().id(`compose-${i.key}`).gap(6).pl(38)
-      // The list's press handler must not take the keyboard from the box. Only Ctrl+Enter stops here:
-      // a stopped key never reaches the box as text (this.typing keeps the page's keys out).
+      .track_focus(this.composerFocus)
+      // Scope actions to the focused editor while suggestions are visible.
+      .when(Boolean(this.atUser?.users?.length), el => {
+        el.key_context("IssuesMentionPicker");
+        for (const { action, keystroke } of mentionBindings) {
+          el.on_action(action, (_event, cx) => this.mentionKey(keystroke, cx));
+        }
+        return el;
+      })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_key_down((e, cx) => {
-        const md = e.modifiers ?? {}, list = this.atUser?.users ?? [];
-        // The list of people takes ↑ ↓, Enter, Tab and Esc while it shows names.
-        if (list.length && !md.control && !md.platform && !md.alt) {
-          const m = this.atUser;
-          if (e.key === "down" || e.key === "up") { m.at = (m.at + (e.key === "down" ? 1 : list.length - 1)) % list.length; cx.notify(this.pageView); cx.stop_propagation(); return; }
-          if (e.key === "enter" || e.key === "tab") { this.pickMention(list[m.at], cx); cx.stop_propagation(); return; }
-          if (e.key === "escape") { this.atUser = null; this.atSeq++; cx.notify(this.pageView); cx.stop_propagation(); return; }
-        }
+        const md = e.modifiers ?? {};
         if (e.key === "enter" && (md.control || md.platform)) { send(cx); cx.stop_propagation(); }
       })
       .when(Boolean(this.reply), (e) => e.child(h_flex().gap(6).items_center().min_w(0).px(8).py(4).rounded(6).bg(tint(t.accent, "14")).text_size(fs.meta)

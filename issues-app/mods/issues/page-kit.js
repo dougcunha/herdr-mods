@@ -4,6 +4,7 @@
 // footer with the keys. Source: the repository's shared/, copied into each mod.
 
 import { div } from "gpui-kit";
+import { shared, setShared, settings } from "herdr";
 import { v_flex, h_flex } from "gpui-base";
 import { fs, icon, avatar, AGENT_STATUS, button, tint, iconButton } from "./links.js";
 
@@ -107,16 +108,51 @@ export function pageLayout(p) {
   const isFull = (s) => Array.isArray(s) && s[0] === "full";
   const side = p.side.filter(Boolean);
   const full = side.filter(isFull).map((s) => s[1]), small = side.filter((s) => !isFull(s));
-  const body = p.wide
+  const state = p.layout;
+  const zoom = settings().zoom || 1;
+  const width = state.width ?? p.width;
+  const wide = width >= PAGE_WIDE;
+  const fit = value => Math.min(width - 380, Math.max(240, Math.round(value)));
+  const key = "issues.detailSidebarWidth";
+  const sidebar = fit(state.drag?.size ?? shared(key) ?? 360);
+  const finish = () => {
+    if (!state.drag) return;
+    if (wide) setShared(key, fit(state.drag.size));
+    state.drag = null;
+  };
+  const body = wide
     ? h_flex().flex_1().min_h(0).items_start()
       .child(v_flex().id(`${p.id}-main`).flex_1().min_w(0).h_full().overflow_y_scrollbar().px(16).py(14).child(main))
-      .child(v_flex().id(`${p.id}-side`).w(260).flex_none().h_full().overflow_y_scrollbar().px(14).py(12).gap(14).border_l_1().border_color(t.border).children(side.map((s) => (isFull(s) ? s[1] : s))))
+      .child(div().id("issue-sidebar-divider").w(7).h_full().flex_none().flex().justify_center()
+        .cursor_col_resize().hover(s => s.bg(t.accent)).tooltip("Drag to resize details")
+        .on_mouse_down("left", (event, cx) => {
+          cx.stop_propagation();
+          state.drag = { x: event.position.x, initial: sidebar, size: sidebar };
+        })
+        .child(div().w(1).h_full().bg(t.border)))
+      .child(v_flex().id(`${p.id}-side`).w(sidebar).flex_none().h_full().overflow_y_scrollbar().px(14).py(12).gap(14).children(side.map((s) => (isFull(s) ? s[1] : s))))
     : v_flex().id(`${p.id}-main`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(14).gap(14)
       .children(full)
       .when(small.length > 0, (e) => e.child(h_flex().flex_wrap().gap_x(20).gap_y(12).pb(12).border_b_1().border_color(t.border)
         .children(small.map((s) => div().w(190).child(s)))))
       .child(main);
   return v_flex().id(p.id).size_full().min_h(0).bg(t.background)
+    .on_size_change((size, cx) => {
+      const measured = Math.round(size.width / zoom);
+      if (measured <= 0 || measured === state.width) return;
+      state.width = measured;
+      if (measured < PAGE_WIDE) state.drag = null;
+      cx.notify();
+    })
+    .on_mouse_move((event, cx) => {
+      if (!state.drag) return;
+      if (event.pressed_button !== "left") return finish();
+      const next = fit(state.drag.initial + (state.drag.x - event.position.x) / zoom);
+      if (next === state.drag.size) return;
+      state.drag.size = next;
+      cx.notify();
+    })
+    .on_mouse_up("left", finish)
     .child(header).when(Boolean(p.tabs), (e) => e.child(p.tabs)).child(body)
     .when(Boolean(p.footer), (e) => e.child(p.footer));
 }
