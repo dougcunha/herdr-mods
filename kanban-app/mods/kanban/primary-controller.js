@@ -29,7 +29,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
   }
   function notice(data) {
     put("pendingNotice", data);
-    api.openOverlay({ mod: "power-dock", kind: "dialog", width: 460, height: 260, props: { role: "notice" } });
+    api.openOverlay({ mod: "power-dock", kind: "dialog", frame: "none", width: 1, height: 1, props: { role: "notice", dialogFrame: { width: 460, height: 260 } } });
   }
   function work(cx, fn, pinned = read().activeHost) {
     cx.spawn(async cx => {

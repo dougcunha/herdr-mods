@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Which GitHub repository and Jira project a space works on.
 // The source is shared/links.js; prs and issues keep identical copies (a mod
 // cannot import outside its folder). install.sh checks they match.
@@ -8,7 +9,7 @@
 // A space without its own link uses the link of another space on the same repository,
 // so worktree spaces follow the repository's space.
 
-import { exec, shared, setShared, spaces, panes, focused, openOverlay, closeOverlay, props, theme, appHome, readTextFile, writeTextFile, settings, window as appWindow, run, notify } from "herdr";
+import { exec, shared, setShared, spaces, panes, focused, closeOverlay, props, theme, appHome, readTextFile, writeTextFile, settings, window as appWindow, run, notify } from "herdr";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, v_resizable, resizable_panel, Avatar, AvatarImage, AvatarFallback } from "gpui-base";
 import { maybeWorktrees } from "./core.js";
@@ -208,8 +209,8 @@ export function openPromptsDialog(mod) {
 }
 
 // Issue Actions popup menu for a single issue (issues only).
-export function openActionsMenu(mod, p) {
-  openOverlay({ mod, kind: "popup", width: 340, props: { dialog: "actions", mod, ...p } });
+export function openActionsMenu(mod, p, at) {
+  openOverlay({ mod, kind: "popup", at, width: 340, props: { dialog: "actions", mod, ...p } });
 }
 
 // Cog → Issue actions… or PowerMods Settings: manage actions, sequences, defaults and repo trust.
@@ -252,7 +253,7 @@ export function migrateSettings(mod) {
 export const setPref = (mod, key, value) => setShared(`${mod}.${key}`, value);
 
 // The cog opens the mod itself as a popup with props.settings; its render returns settingsMenu.
-export const openSettings = (mod) => openOverlay({ mod, kind: "popup", width: 240, props: { settings: true } });
+export const openSettings = (mod, at) => openOverlay({ mod, kind: "popup", at, width: 240, props: { settings: true } });
 // "overlay" (the default): a page opens in a dialog over the window; "split": under the list,
 // in the same panel; "full": in the list's place. An unknown stored value counts as the default.
 export const PAGE = { key: "page", label: "Page", choices: [["overlay", "Overlay"], ["split", "Split"], ["full", "Full"]], fallback: "overlay" };
@@ -553,12 +554,12 @@ export function chip(t, id, label, on, onClick) {
 
 // One segmented control: "All" and the filters, one picked at a time.
 // `withAll`: an "All" choice (value null) comes first.
-export function segmented(id, options, current, pick, t, withAll = true) {
+export function segmented(id, options, current, pick, t, withAll = true, compact = false) {
   const all = withAll ? [[null, "All"], ...options] : options;
   return h_flex().id(id).flex_none().self_start().h(28).rounded(8).overflow_hidden().border_1().border_color(t.border)
     .children(all.map(([value, label], n) => {
       const on = current === value;
-      return div().id(`${id}-${value ?? "all"}`).h_full().px(12).flex().items_center().text_size(12).cursor_pointer()
+      return div().id(`${id}-${value ?? "all"}`).h_full().px(compact ? 5 : 12).flex().items_center().text_size(compact ? 11 : 12).cursor_pointer()
         .when(n > 0, (e) => e.border_l(1).border_color(t.border))
         .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_medium())
         .hover((s) => s.bg(on ? tint(t.accent, "33") : t.hover))

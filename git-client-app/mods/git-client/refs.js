@@ -107,6 +107,14 @@ const FIXED_BRANCHES = new Set([
 ]);
 export const isFixedBranch = (name) => FIXED_BRANCHES.has(String(name ?? "").toLowerCase());
 
+export function removalRemote(branch, remotes) {
+  if (!branch?.mergedInto?.length || isFixedBranch(branch.name)) return null;
+  const name = branch.upstream || `origin/${branch.name}`;
+  const ref = remotes.find((r) => r.name === name);
+  if (!ref || ref.branch !== branch.name || !ref.hash) return null;
+  return { name, remote: ref.remote, hash: ref.hash };
+}
+
 export function computeMergedMap(localBranches = [], currentBranch = null, mergedTargets = []) {
   const out = new Map();
   for (const b of localBranches) {

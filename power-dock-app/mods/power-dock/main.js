@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 import { View, div } from "gpui-kit";
 import { appHome, checking, closeOverlay, exec, focused, nextCommand, panes, props, readTextFile, run, setShared, shared, spaces, themes, window, writeTextFile } from "herdr";
 import { activePanels, allPanels, createTree, findGroupOf, placePanel, removePanel, reorderTab, selectTab, swapSides, toHerdrLayout, withSizes } from "./layout-tree.js";
@@ -21,7 +22,7 @@ const WATCH_MS = 1000; // a window that another window covers does not draw: ren
 const SETTLE_MS = 1200; // a change of view that the main window asked for ends in this time
 const uid = () => Date.now() + "-" + Math.random().toString(36).slice(2);
 
-export default class PowerDock extends View {
+class PowerDock extends View {
   init(given, cx) {
     this.p = props() || given || { role: "empty" };
     this.handle = cx.focus_handle();
@@ -319,3 +320,5 @@ export default class PowerDock extends View {
     if (this.p.role === "notice" && !this.answered) this.action("dismiss-notice", {}, true);
   }
 }
+
+export default withDialog(PowerDock, "power-dock", { width: 680, height: 440 });

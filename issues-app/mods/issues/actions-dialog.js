@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // Management dialogs for Issue Actions:
 // - ActionsConfigDialog: CRUD for personal actions, sequences, default agent & auto-approve,
 //   local overrides for repo actions, local skill scan, and .herdr/issue-actions.json trust.
@@ -513,7 +514,7 @@ export class ActionsConfigDialog extends View {
           this.tab = v; this.editingAction = null; this.editingSeq = null; this.error = ""; cx.notify();
         }, t, false)))
       .child(v_flex().id("act-cfg-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(10)
-        .when(this.loading, (e) => e.child(div().text_color(t.dim).child("Loading configuration…")))
+        .when(this.loading, (e) => e.child(loadingRow(t, "issues", "Loading configuration…")))
         .when(!this.loading && this.tab === "actions", (e) => e.child(this.renderActionsTab(t)))
         .when(!this.loading && this.tab === "sequences", (e) => e.child(this.renderSequencesTab(t)))
         .when(!this.loading && this.tab === "defaults", (e) => e.child(this.renderDefaultsTab(t)))
@@ -589,7 +590,7 @@ export class ActionLogDialog extends View {
           .when(Boolean(r?.reason), (e) => e.child(div().text_size(fs.meta).text_color(r.status === "needs_input" ? t.ansi3 : t.ansi1).child(r.reason))))
         .child(iconButton(t, "log-close", "x", () => this.close(), { tooltip: "Close (Esc)" })))
       .child(v_flex().id("act-log-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(8)
-        .when(this.loading, (e) => e.child(div().text_color(t.dim).child("Loading output…")))
+        .when(this.loading, (e) => e.child(loadingRow(t, "issues", "Loading output…")))
         .when(!this.loading, (e) => e.child(div().p(10).rounded(8).border_1().border_color(t.border).bg(t.surface).font_family("Menlo").text_size(fs.meta)
           .child(this.output.trim() || "(No output was written.)")))
         .when(Boolean(this.error), (e) => e.child(div().text_size(fs.meta).text_color(t.ansi1).child(this.error))))

@@ -1,5 +1,6 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Terminal link handler for Image Viewer: Ctrl/Cmd-clicking an image path opens it in a dialog.
-import { openOverlay, shared } from "herdr";
+import { shared } from "herdr";
 
 const kitOff = () => {
   const v = shared("herdr-mods.disabled");

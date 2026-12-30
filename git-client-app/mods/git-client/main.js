@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, closeOverlay, setShared, shared, exec, openOverlay } from "herdr";
@@ -89,7 +90,7 @@ class DiffDialog {
 
 // One mod, several roles: the panel (a block, a dialog or a pane), and over the window the
 // right-click menu, the dialogs its actions ask first and the wide diff (props.role).
-export default class GitClient extends View {
+class GitClient extends View {
   init(given, cx) {
     const role = props()?.role;
     this.part = role === "menu" ? new Menu() : role === "refs" ? new RefsPopover() : role === "columns" ? new ColumnsMenu() : role === "dialog" ? new Dialog() : role === "error" ? new ErrorDialog() : role === "worktree" ? new WorktreeDialog() : role === "submoduleBranch" ? new SubmoduleBranchDialog() : role === "diff" ? new DiffDialog()
@@ -102,3 +103,5 @@ export default class GitClient extends View {
 
   render(cx) { return this.part.render(cx); }
 }
+
+export default withDialog(GitClient, "git-client");

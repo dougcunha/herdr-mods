@@ -19,36 +19,68 @@ The Herdr TUI plugins live in a separate repository,
 [`herdr-plugins`](https://github.com/dougcunha/herdr-plugins). Do not add them
 here.
 
-## Version of the setup prompt
+## Versions and channels
 
-`SETUP-PROMPT.md` starts with `<!-- herdr-mods-setup-version: N -->`. The
-`mods-hub` mod (called `mods-update` before version 5) compares this number
-with the version of the last run on a machine and shows an **Update mods**
-button when the number is higher. When a change adds or changes a mod, a layout
-or a theme, increase `N` by 1 in the same commit. Keep the
-`<!-- prompt-start -->` and `<!-- prompt-end -->` markers around the prompt:
-the mod sends only the text between them to the agent.
+The kit has 1 version for all mods, layouts and themes, in the line
+`<!-- herdr-mods-version: 1.0.0 -->` of `SETUP-PROMPT.md`. `mods-hub` compares
+it with the version of the last run on a machine and shows **Update mods** when
+it is newer. The reasons are in `docs/adr/0010-semver-with-a-beta-channel.md`.
 
-After every mod change, update the installed version by editing
-`~/.config/herdr-app/data/herdr-mods-setup.json`: set `version` to the new `N`,
-`commit` to the pushed commit and `date` to now. Set `files.<mod>` of each
-changed mod to the output of `node tools/record-hashes.mjs`. Copy the changed
-mod files to `~/.config/herdr-app/mods/` first.
+| Version | Branch | When |
+|---|---|---|
+| `1.1.0-beta.3` | `beta` | A new feature or change. The beta prepares the next minor version. |
+| `1.0.1` | `main`, then merged into `beta` | A hotfix of the stable version. |
+| `1.1.0` | `main` and `beta` | The whole beta becomes stable. |
+| `2.0.0` | `main` and `beta` | The same, when the person must do something by hand: a mod leaves the kit, old data stops working, or a manual setup step. |
 
-## Release notes: `whats-new/<N>.md`
+`tools/release.mjs` makes every version. Do not edit the version line,
+`whats-new/index.json` or a tag by hand. The script does not push; it prints the
+push command.
 
-Every time you increase `N` in `SETUP-PROMPT.md`, create `whats-new/<N>.md` in
-the same commit. The **What's new** tab of the `mods-hub` dialog downloads
-this file from GitHub and shows it to the person.
+- **Beta:** commit the change on `beta`, write `whats-new/next.md` and run
+  `node tools/release.mjs beta`.
+- **Hotfix:** make a branch (or a worktree) from `main`, commit the fix, write
+  `whats-new/next.md` and run `node tools/release.mjs hotfix`. It moves `main`,
+  merges the fix into `beta` and makes the next beta with the same notes. If the
+  fix conflicts with `beta`, no branch moves: merge the branch of the fix into
+  `beta` by hand, commit it, and run the command again.
+- **Promotion:** run `node tools/release.mjs promote` (`--major` for a major
+  version). The first run writes a draft of the notes to `whats-new/next.md`.
+  Make it a summary for a person who comes from the last stable version, then
+  run the command again.
+
+Never put a new feature directly on `main`, and never cherry-pick between the
+branches. `beta` always has all commits of `main`.
+
+Leave the line `<!-- herdr-mods-setup-version: 312 -->` as it is. A `mods-hub`
+from before 1.0.0 reads only this number. Keep the `<!-- prompt-start -->` and
+`<!-- prompt-end -->` markers around the prompt: the mod sends only the text
+between them to the agent.
+
+After every release, update the installed version by editing
+`~/.config/herdr-app/data/herdr-mods-setup.json`: set `version` to the new
+version (text), `branch` to the active branch (`"main"` or `"beta"`), `commit`
+to the pushed commit and `date` to now. Set `files.<mod>` of each changed mod to
+the output of `node tools/record-hashes.mjs`. Copy the changed mod files to
+`~/.config/herdr-app/mods/` first.
+
+## Release notes: `whats-new/<version>.md`
+
+Write the notes of the next version in `whats-new/next.md`. The release script
+renames the file and lists the version in `whats-new/index.json`. The **What's
+new** tab of the `mods-hub` dialog downloads both files from GitHub. A person on
+the stable channel sees only the notes of the stable versions.
 
 Rules:
 
 - Write the notes in English only.
-- Write a markdown list. Do not add a title: the mod adds `## Version <N>`.
+- Write a markdown list. Do not add a title: the mod adds `## Version <version>`.
 - Write 1 item for each change that the person can see or must know. Start the
   item with the name of the mod, layout or theme set in bold, for example
   `- **repo-launcher:** …`.
 - Write what changed for the person, not how the code changed.
+- The notes of a promotion are a summary. Leave out the fixes of bugs that only
+  the beta had.
 - Do not edit the file of an older version, unless it has an error.
 
 ## `kit.json` in every mod
@@ -155,7 +187,7 @@ Rules:
   and render `preview.png` again in the same commit.
 - Other images of a README (`preview-status.png`, `preview-panel.png`) are
   documentation. Do not put them in the template.
-- A new `preview.png` alone does not need a new setup version.
+- A new `preview.png` alone does not need a new version.
 
 ## Claude-Reflect Learnings
 

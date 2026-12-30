@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief } from "../mods/pilot/orchestrator-model.js";
+import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
+
+test("resolveAgentRunArgv picks installed match or clean fallback binary", () => {
+  const installed = [{ key: "claude", run: ["C:/bin/claude.exe"] }];
+  assert.deepEqual(resolveAgentRunArgv(installed, "claude"), { matchedKey: "claude", argv: ["C:/bin/claude.exe"] });
+  assert.deepEqual(resolveAgentRunArgv(installed, "antigravity"), { matchedKey: "agy", argv: ["agy"] });
+});
+
+test("buildOrchestratorBrief empowers autonomous operation, decision logging, and task context", () => {
+  const b = createBatch({ title: "Sprint Batch" });
+  b.waves[0].pauseAfter = true;
+  const task = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-20",
+    site: "s",
+    title: "Ship feature",
+    url: "https://acme.atlassian.net/browse/WIN-20",
+    issueType: "Story",
+    priority: "High",
+    labels: ["backend", "billing"],
+    description: "Add retry backoff for webhook delivery.\nKeep existing API contract intact.",
+    repoRemote: "github.com/acme/app",
+    fallbackOverride: [{ provider: "opencode", model: "deepseek", effort: "medium" }],
+  });
+  assert.ok(Array.isArray(b.decisions));
+  assert.equal(b.decisions.length, 0);
+  assert.equal(task.agent.fallbackOverride.length, 1);
+
+  const brief = buildOrchestratorBrief({
+    batch: b,
+    batchFilePath: "C:/data/pilot/batches/b1.json",
+    bridgeClientPath: "C:/mods/pilot/bridge-client.mjs",
+    fallbackChain: [{ provider: "codex", model: "gpt-5-codex", effort: "high" }],
+    allowedProviders: ["claude", "codex"],
+  });
+  assert.match(brief, /bridge-client\.mjs/);
+  assert.match(brief, /bridge-client\.mjs" remove --repo "<path>" --path "<worktreePath>" \[--force\]/);
+  assert.match(brief, /git status --porcelain --ignore-submodules=none/);
+  assert.match(brief, /git push origin --delete <branch>/);
+  assert.match(brief, /unmerged or shared\/protected remote branches/);
+  assert.match(brief, /Pause after wave/);
+  assert.match(brief, /WIN-20/);
+  assert.match(brief, /codex.*gpt-5-codex/);
+  assert.match(brief, /NEVER run raw `git worktree add`/);
+  assert.match(brief, /origin\/main.*origin\/master.*base branch for features/i);
+  assert.match(brief, /origin\/production\*.*ONLY.*hotfix/i);
+  assert.match(brief, /NEVER transition a Jira issue to `Ready to test`/);
+  assert.match(brief, /keep the issue in `In Progress`/);
+  assert.match(brief, /## Agent Startup & Permission Flags \(Mandatory\)/);
+  assert.match(brief, /`claude`: `--dangerously-skip-permissions`/);
+  assert.match(brief, /`codex`: `--yolo`/);
+  assert.match(brief, /Startup flags: `--dangerously-skip-permissions`/);
+  assert.match(brief, /Autonomous Authority & Operating Mandate/);
+  assert.match(brief, /NOT a message relay/);
+  assert.match(brief, /Do \*\*NOT\*\* forward worker questions/);
+  assert.match(brief, /Do \*\*NOT\*\* call `AskUserQuestion`/);
+  assert.match(brief, /Pre-Authorized Autonomous Actions \(Never Ask\)/);
+  assert.match(brief, /including modified submodules such as `_lib`/);
+  assert.match(brief, /starting a `share` child task in the same worktree/);
+  assert.match(brief, /full test suite OOMs or hangs/);
+  assert.match(brief, /hc read <addr> --lines 80/);
+  assert.match(brief, /hc send <addr>/);
+  assert.match(brief, /herdr-app do space\.close --id <spaceId> --confirmed true/);
+  assert.match(brief, /herdr-app do tab\.close --id <tabId> --confirmed true/);
+  assert.match(brief, /does \*\*NOT\*\* delete the git worktree or branch on disk/);
+  assert.match(brief, /Narrow Escalation Boundary/);
+  assert.match(brief, /"decisions"/);
+  assert.match(brief, /DEC-01/);
+  assert.match(brief, /priority=High/);
+  assert.match(brief, /labels=\[backend, billing\]/);
+  assert.match(brief, /Fallback override: `opencode` \/ `deepseek` \(medium\)/);
+  assert.match(brief, /Add retry backoff for webhook delivery\./);
+  assert.match(brief, /https:\/\/acme\.atlassian\.net\/browse\/WIN-20/);
+});
+
+test("resolveProviderStartupArgs appends auto-approve flags unless overridden or disabled", () => {
+  assert.deepEqual(resolveProviderStartupArgs("claude", []), ["--dangerously-skip-permissions"]);
+  assert.deepEqual(resolveProviderStartupArgs("claude", ["--permission-mode", "acceptEdits"]), ["--permission-mode", "acceptEdits"]);
+  assert.deepEqual(resolveProviderStartupArgs("claude", ["--dangerously-skip-permissions"]), ["--dangerously-skip-permissions"]);
+  assert.deepEqual(resolveProviderStartupArgs("codex", []), ["--yolo"]);
+  assert.deepEqual(resolveProviderStartupArgs("codex", ["--full-auto"]), ["--full-auto"]);
+  assert.deepEqual(resolveProviderStartupArgs("copilot", []), ["--allow-all"]);
+  assert.deepEqual(resolveProviderStartupArgs("agy", []), ["--dangerously-skip-permissions"]);
+  assert.deepEqual(resolveProviderStartupArgs("opencode", []), ["--auto"]);
+  assert.deepEqual(resolveProviderStartupArgs("claude", ["--verbose"], { autoApprove: false }), ["--verbose"]);
+});
+
+test("buildOrchestratorBrief enables PR auto-merge only for dedicated or last shared task", () => {
+  const b = createBatch({ code: "PERMS", title: "Auto Merge Batch", autoMergePr: true });
+  const t1 = addTaskToBatch(b, { source: "jira", key: "WIN-1", site: "s", title: "Parent" });
+  addTaskToBatch(b, { source: "jira", key: "WIN-2", site: "s", title: "Child", worktreeMode: "share", shareWithTaskId: t1.id });
+  addTaskToBatch(b, { source: "jira", key: "WIN-3", site: "s", title: "Dedicated" });
+
+  const brief = buildOrchestratorBrief({
+    batch: b,
+    batchFilePath: "C:/data/pilot/batches/b2.json",
+    bridgeClientPath: "C:/mods/pilot/bridge-client.mjs",
+  });
+  assert.match(brief, /Batch code \/ tab prefix: `\[PERMS\]`/);
+  assert.match(brief, /Tab & space naming:\*\* Prefix EVERY worker tab/);
+  assert.match(brief, /Tab \/ space name: `\[PERMS\] WIN-1`/);
+  assert.match(brief, /Auto-merge PR: ENABLED/);
+  assert.match(brief, /gh pr merge <url> --auto --merge/);
+  assert.match(brief, /Auto-merge PR: NO \(shared worktree has later task\(s\): WIN-2\)/);
+  assert.match(brief, /Auto-merge PR: YES \(last task sharing this worktree\)/);
+  assert.match(brief, /Auto-merge PR: YES \(dedicated worktree\)/);
+});

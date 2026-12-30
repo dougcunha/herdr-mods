@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // agent-resume: starts the sessions of coding agents again after a reboot.
 // Agents: Claude Code, Codex, Antigravity (agy) and OpenCode (see AGENTS in resume.js).
 //
@@ -19,7 +20,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { notify, theme, props, openOverlay, nextCommand, agents, terminals, hc, shared, closeOverlay } from "herdr";
+import { notify, theme, props, nextCommand, agents, terminals, hc, shared, closeOverlay } from "herdr";
 import {
   AGENTS, config, labeled, inspect, sessionState, resumeNow, forget,
   agentForApp, recordWithoutHook, refreshPid,
@@ -44,7 +45,7 @@ export function autoResume(t, list, c) {
   return list.filter((o) => o.labels["resume.agent"] === l["resume.agent"] && sameFolder(o.cwd, t.cwd)).length === 1;
 }
 
-export default class AgentResume extends View {
+class AgentResume extends View {
   init(_p, cx) {
     // An overlay gets its props from props(), not from the init argument.
     if (props()?.panel) {
@@ -203,3 +204,5 @@ export default class AgentResume extends View {
       + wait + last + " Click to open the panel.";
   }
 }
+
+export default withDialog(AgentResume, "agent-resume");

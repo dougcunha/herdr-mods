@@ -1,3 +1,4 @@
+import { showTerminalDialog, terminalSizeButtons, withDialog, openOverlay, openPanelDialog } from "./resizable-dialog.js";
 // Kanban for the Herdr app: every agent is a card in a column by status.
 // One mod, two parts chosen by props.part:
 //   "bar"   the top bar: search, column toggles, view switch, window buttons.
@@ -14,7 +15,7 @@
 // The parts share their state through shared(): hidden columns, search text, scope.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
+import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, closeOverlay,
   setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys, checking } from "herdr";
 import * as fs from "fs/promises";
 import * as api from "herdr";
@@ -443,7 +444,7 @@ function foldGroups(items) {
 }
 const base = (p) =>String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
 
-export default class Kanban extends View {
+class Kanban extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -528,6 +529,10 @@ export default class Kanban extends View {
         for (;;) {
           const cmd = String(await nextCommand());
           if (this.pd?.handle(cmd, cx)) continue;
+          if (String(cmd).startsWith("frame-")) {
+            this.frameAction(String(cmd).slice(6));
+            continue;
+          }
           if (String(cmd).startsWith("pd-menu:")) {
           const id = cmd.split(":")[1];
           this.openPinMenu({ id }, barButtons().pinned.includes(id));
@@ -837,14 +842,7 @@ export default class Kanban extends View {
   openAgentDialog(a) {
     const name = a.program?.name || a.app || "Agent";
     const title = { part: "agent-title", terminal: a.address, head: this.cardTitle(a, name).text || name, space: a.space_name || "", lang: this.lang };
-    const id = openOverlay({
-      kind: "dialog", width: 0.72, height: 0.82,
-      layout: { type: "column", background: "background", children: [
-        { id: "agent-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "kanban", props: title } },
-        { id: "agent-dialog-terminal", type: "block", content: { terminal: a.address } },
-      ] },
-    });
-    setShared(KEY_AGENT_DIALOG, { id, terminal: a.address });
+    showTerminalDialog("kanban", title);
   }
 
   /** Esc in a terminal of this layout: closes the terminal dialog, or sends the key on to the terminal that has the
@@ -870,6 +868,7 @@ export default class Kanban extends View {
       .child(div().flex_none().max_w("60%").truncate().text_size(13).font_medium().text_color(t.foreground).child(String(p.head ?? "")))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(String(p.space ?? "")))
       .when(!escToTerminal(), (e) => e.child(escButton(t, "kb-agent-esc", p.terminal, this.s("sendEsc"), this.s("sendEscTip"))))
+      .child(terminalSizeButtons("kanban", p, t))
       .child(iconButton(t, "kb-agent-side", "panel", () => { close(); run("layout.show", { id: "detail" }); },
         { tooltip: this.s("detailOff"), size: 26, glyph: 14 }))
       .child(iconButton(t, "kb-agent-close", "close", close, { tooltip: this.s(escToTerminal() ? "closeAgent" : "closeAgentEsc"), size: 26, glyph: 13 }));
@@ -1112,7 +1111,10 @@ export default class Kanban extends View {
     const entry = [...PANELS, ...(this.entries ?? [])].find((e) => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
-    const overlay = openOverlay({
+    const header = { ...title, owner: "kanban", active: git?.active,
+      dock: canMove(api, shownPanel(id, git?.active)), toDock: this.s("toDock"), toSide: this.s(tab ? "toTab" : "toSide") };
+    this.frameHeader = header;
+    const overlay = openPanelDialog(content, header, {
       kind: "dialog", width: isGit ? 0.9 : 0.82, height: isGit ? 0.9 : 0.85,
       layout: { type: "column", children: [
         { id: "panel-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "kanban", props: title } },
@@ -1595,23 +1597,36 @@ export default class Kanban extends View {
     });
   }
 
-  dialogToSide() {
+  frameAction(action) {
+    const h = this.frameHeader;
+    if (!h || shared(KEY_PANEL_DIALOG)?.panel !== h.panel) return;
+    if (action === "side") return this.dialogToSide(h);
+    if (action === "dock") return dispatchPowerDockAction(api, { panelId: shownPanel(h.panel, h.active), action: "move-tab" });
+    const tab = h.git?.children[Number(action.slice(4))];
+    if (tab) {
+      this.closeDialog();
+      this.openDialog(h.panel, h.git, null, tab.id);
+    }
+  }
+
+  dialogToSide(p = this.props) {
     this.closeDialog();
-    const tab = this.props.tab;
+    const tab = p.tab;
     if (tab?.mod) {
       showTab(tab.mod, tab.name);
       if (find(layout(), "view")) run("layout.select", { stack: "view", child: "tabs-view" }); // the Terminals view of the Kanban layout
       return;
     }
     const panel = sidePanel(layout());
-    if (this.props.git) run("layout.select", { stack: "changes", child: this.props.git.active });
-    run("layout.select", { stack: "panel-body", child: this.props.panel });
+    if (p.git) run("layout.select", { stack: "changes", child: p.git.active });
+    run("layout.select", { stack: "panel-body", child: p.panel });
     if (panel) run("layout.show", { id: panel.id });
   }
 
   /** Herdr calls this when the block goes. For the title row of a dialog: the dialog closed (the close
    *  button, Esc or a click beside it), so the bar stops showing its button as lit. */
   async close() {
+    if (this.part === "agent-title" && this.overlay && shared(KEY_AGENT_DIALOG)?.id === this.overlay) setShared(KEY_AGENT_DIALOG, null);
     this.pd?.close();
     if (this.part !== "panel-title") return;
     liveDialogs().delete(this.overlay);
@@ -2517,3 +2532,5 @@ export default class Kanban extends View {
       .child(this.board(t, cx));
   }
 }
+
+export default withDialog(Kanban, "kanban");

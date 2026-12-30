@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // Image preview for the Changes tab and its Expand dialog: shows Added/Untracked/Deleted images
 // and Before/After (or Ours/Theirs) comparisons for modified or conflicted images.
 //
@@ -240,8 +241,9 @@ export class ImageDiffView {
         body = this.card(only, w, h, t);
       }
     } else {
-      const text = this.status === "loading" ? "Loading image…" : this.status === "error" ? this.error : "No image to preview";
-      body = div().p(12).text_size(12).text_color(this.status === "error" ? t.ansi1 : t.dim).child(text);
+      const text = this.status === "error" ? this.error : "No image to preview";
+      body = this.status === "loading" ? loadingRow(t, "git-client", "Loading image…").p(12)
+        : div().p(12).text_size(12).text_color(this.status === "error" ? t.ansi1 : t.dim).child(text);
     }
 
     return div().id(`${this.id}-area`).flex_1().min_h(0).w_full().overflow_hidden().flex()

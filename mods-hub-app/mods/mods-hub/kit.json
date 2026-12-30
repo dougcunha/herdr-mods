@@ -26,6 +26,24 @@
       ]
     },
     {
+      "id": "channel",
+      "type": "enum",
+      "key": "herdr-mods.channel",
+      "default": "main",
+      "label": "Update channel",
+      "hint": "Branch used to check for updates, download release notes, and update mods. Beta includes experimental features before they reach main.",
+      "options": [
+        {
+          "value": "main",
+          "label": "Stable (main)"
+        },
+        {
+          "value": "beta",
+          "label": "Beta (beta)"
+        }
+      ]
+    },
+    {
       "id": "hub-key",
       "type": "key",
       "action": "mod.open:mods-hub",

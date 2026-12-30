@@ -1,3 +1,5 @@
+import { loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 import { mkdir, readdir } from "fs/promises";
 import { createDraftWriter } from "./draft-writer.js";
 import { draftKey, readDraft, checkConflict, invalidateQuotaCache } from "./draft-store.js";
@@ -190,7 +192,7 @@ function specDraftSession({ storeIo, dir, onStatus }) {
   };
 }
 
-export default class SpecBoard extends View {
+class SpecBoard extends View {
   init(given, cx) {
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.keys = cx.focus_handle();
@@ -1197,8 +1199,8 @@ export default class SpecBoard extends View {
     let body;
     if (!this.cwd && !this.demo) body = this.message(t, this.s("noRepo"));
     else if (this.error) body = this.message(t, this.error);
-    else if (!this.repo && this.loading) body = this.message(t, this.s("loading"));
-    else if (!this.specs.length) body = this.message(t, this.loading ? this.s("loading") : this.s("noTasks"));
+    else if (!this.repo && this.loading) body = loadingPanel(t, "spec-board", this.s("loading"));
+    else if (!this.specs.length) body = this.loading ? loadingPanel(t, "spec-board", this.s("loading")) : this.message(t, this.s("noTasks"));
     else {
       const shown = this.visible();
       const rows = rowsOf(sortSpecs(shown, this.sortMode === "name" ? "name" : "urgency"), this.sortMode === "urgency-group");
@@ -1547,7 +1549,7 @@ export default class SpecBoard extends View {
       matches.forEach((m, i) => { md = md.highlight_range(m.start, m.end, i === cur ? activeHi : matchHi); });
       body = div().id(`sb-doc-${path}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(12).child(md);
     } else {
-      body = this.message(t, text === null ? this.s("noFile", { name: rel }) : this.s("loading"));
+      body = text === null ? this.message(t, this.s("noFile", { name: rel })) : loadingPanel(t, "spec-board", this.s("loading"));
     }
     return v_flex().flex_1().min_h(0).child(bar).child(this.draftBanner(t, path)).when(Boolean(findBar), (e) => e.child(findBar)).when(Boolean(selBar), (e) => e.child(selBar)).child(body);
   }
@@ -1695,3 +1697,5 @@ export default class SpecBoard extends View {
       .child(body);
   }
 }
+
+export default withDialog(SpecBoard, "spec-board");

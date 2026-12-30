@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The History tab: Git Graph's table (graph, description, date, author, commit)
 // for the repository of the panel. Labels take double-clicks (checkout) and
 // right-clicks (menus). It is also the one reader of the repository: its log,
@@ -7,7 +8,7 @@
 import { WatchTracker } from "./panel-bridge.js";
 import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle, InputState, Input, v_resizable, h_resizable, resizable_panel } from "gpui-base";
-import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
+import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, updates, run, window as appWindow } from "herdr";
 import { layoutLanes } from "./lanes.js";
 import { READ, STATUS, TRACKING, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel, canDropRef,
   remoteProvidersMap, refsColumnLayout, hitRefsColumn, refHintRows, parseTracking, textWidth, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";

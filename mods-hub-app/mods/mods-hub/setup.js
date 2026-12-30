@@ -3,25 +3,28 @@
 // copy of this mod shares.
 
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
+import {
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, notesIndexUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, canReturnToStable, buildUpdateTask,
+} from "./channel.js";
+import { MAX_NOTES, compareVersions, noteVersions, parseVersion, readVersionLine } from "./version.js";
+
+export {
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, notesIndexUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, canReturnToStable, buildUpdateTask,
+  MAX_NOTES, compareVersions, noteVersions,
+};
 
 export const MOD = "mods-hub";
 /** The name of this mod before version 5 of the setup. Its shared state is read once. */
 const OLD_MOD = "mods-update";
-export const REPO = "https://github.com/dougcunha/herdr-mods";
-const RAW = "https://raw.githubusercontent.com/dougcunha/herdr-mods/main";
-export const SOURCE = `${RAW}/SETUP-PROMPT.md`;
-/** The release notes of version `n`: `whats-new/<n>.md`. */
-export const notesUrl = (n) => `${RAW}/whats-new/${n}.md`;
-/** The README of an app folder of the repository (`git-dash-app`). */
-export const readmeUrl = (app) => `${RAW}/${app}/README.md`;
-
-/** The most versions that the "What's new" tab shows. */
-export const MAX_NOTES = 10;
+export const CHANNEL_KEY = "herdr-mods.channel";
+export const channel = () => normalizeChannel(shared(CHANNEL_KEY));
+export const SOURCE = sourceUrl(DEFAULT_CHANNEL);
 
 /** How often a copy downloads SETUP-PROMPT.md again. */
 export const CHECK_EVERY = 6 * 60 * 60 * 1000;
 
-const VERSION = /<!--\s*herdr-mods-setup-version:\s*(\d+)\s*-->/;
 const START = "<!-- prompt-start -->";
 const END = "<!-- prompt-end -->";
 
@@ -34,16 +37,16 @@ export const recordPath = () => `${slashes(appHome())}/data/herdr-mods-setup.jso
 export const promptPath = () => `${slashes(appHome())}/data/herdr-mods-setup-prompt.md`;
 
 /**
- * Reads SETUP-PROMPT.md. `version`: the number in the
- * `<!-- herdr-mods-setup-version: N -->` line (null if the line is missing).
+ * Reads SETUP-PROMPT.md. `version`: the version in the
+ * `<!-- herdr-mods-version: 1.0.0 -->` line (null if the line is missing).
+ * The old `herdr-mods-setup-version` line is only for a mods-hub before 1.0.0.
  * `prompt`: the text between `<!-- prompt-start -->` and
  * `<!-- prompt-end -->`, without the code fence around it (null if a marker
  * is missing).
  */
 export function parseSetup(text) {
   const t = String(text ?? "").replace(/\r\n/g, "\n");
-  const m = t.match(VERSION);
-  const version = m ? Number(m[1]) : null;
+  const version = readVersionLine(t);
   const start = t.indexOf(START);
   const end = start < 0 ? -1 : t.indexOf(END, start + START.length);
   if (start < 0 || end < 0) return { version, prompt: null };
@@ -57,9 +60,11 @@ export function parseSetup(text) {
   return { version, prompt: prompt ? prompt + "\n" : null };
 }
 
-/** Downloads SETUP-PROMPT.md and reads it. Rejects on a network error or a bad file. */
-export async function download() {
-  const res = await fetch(SOURCE);
+/** Downloads SETUP-PROMPT.md for the given channel and reads it. Rejects on a network error or a bad file. */
+export async function download(ch = channel()) {
+  const branch = normalizeChannel(ch);
+  const res = await fetch(sourceUrl(branch));
+  if (res.status === 404) throw new Error(`Branch "${branch}" was not found on GitHub (404)`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const setup = parseSetup(await res.text());
   if (setup.version == null) throw new Error("SETUP-PROMPT.md has no version line");
@@ -71,34 +76,33 @@ export async function download() {
  * Resolves with the markdown text, or null when the file does not exist (404).
  * Rejects on a network error or another HTTP status.
  */
-export async function downloadNotes(n) {
-  const res = await fetch(notesUrl(n));
+export async function downloadNotes(n, ch = channel()) {
+  const res = await fetch(notesUrl(n, ch));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const text = String(await res.text()).replace(/\r\n/g, "\n").trim();
   return text || null;
 }
 
-/**
- * The versions that the "What's new" tab shows, newest first: the versions
- * after the last run here, up to the version on GitHub (at most MAX_NOTES).
- * When this machine has the newest version, only that version.
- */
-export function noteVersions(local, remote) {
-  if (remote == null || remote < 1) return [];
-  const first = Math.max(local < remote ? local + 1 : remote, remote - MAX_NOTES + 1, 1);
-  const out = [];
-  for (let n = remote; n >= first; n--) out.push(n);
-  return out;
+/** The versions that have notes (`whats-new/index.json`). An empty list when the file is missing or cannot be read. */
+export async function downloadNotesIndex(ch = channel()) {
+  try {
+    const res = await fetch(notesIndexUrl(ch));
+    const list = res.ok ? JSON.parse(await res.text()) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
  * The version of the last run of the prompt on this machine: the `version`
- * of `data/herdr-mods-setup.json`. 0 when the file or the field is missing.
+ * of `data/herdr-mods-setup.json`, as text ("1.0.0", or "300" from a run before
+ * 1.0.0). 0 when the file or the field is missing.
  */
 export async function installedVersion() {
-  const v = Number((await readRecord())?.version ?? 0);
-  return Number.isFinite(v) ? v : 0;
+  const v = (await readRecord())?.version;
+  return v && parseVersion(v) ? String(v) : 0;
 }
 
 /**
@@ -120,8 +124,8 @@ export async function readRecord() {
  * Downloads the README of an app folder. Resolves with the markdown text, or
  * null on 404. Rejects on a network error or another HTTP status.
  */
-export async function downloadReadme(app) {
-  const res = await fetch(readmeUrl(app));
+export async function downloadReadme(app, ch = channel()) {
+  const res = await fetch(readmeUrl(app, ch));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   return String(await res.text()).replace(/\r\n/g, "\n");
@@ -137,7 +141,8 @@ export async function writePrompt(prompt) {
 
 /**
  * The state that every copy shares:
- * `remote` (the version on GitHub), `checkedAt` (ms), `error`,
+ * `channel` (the branch that `remote` came from; missing means "main"),
+ * `remote` (the version on GitHub), `checkedAt` (ms), `startedAt` (ms), `error`,
  * `skipped` (a version that the person chose to skip), `notified`
  * (the last version that got a toast), `tab` (the last tab that the person
  * clicked) and `newsSeen` (the last version whose notes the dialog showed).
@@ -147,7 +152,6 @@ export const state = () => shared(MOD) ?? shared(OLD_MOD) ?? {};
 export const setState = (patch) => setShared(MOD, { ...state(), ...patch });
 
 /** True when GitHub has a version newer than the last run here and the person did not skip it. */
-export function updateAvailable(local) {
-  const { remote, skipped } = state();
-  return remote != null && remote > local && remote !== skipped;
+export function updateAvailable(local, ch = channel()) {
+  return isUpdateAvailable(state(), local, ch);
 }

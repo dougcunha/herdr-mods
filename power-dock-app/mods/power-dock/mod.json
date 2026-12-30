@@ -2,5 +2,5 @@
   "place": "none",
   "title": "PowerDock",
   "focusable": true,
-  "overlay": { "width": 680, "height": 440 }
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 }
 }

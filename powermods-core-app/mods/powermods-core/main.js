@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // PowerMods Core: shared services for the mods of the herdr-mods kit. The first service manages git
 // worktrees: 1 root folder for every worktree, and 1 setup (files to copy, commands to run) for each new one.
 // See DESIGN.md in the herdr-mods repository.
@@ -14,7 +15,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { theme, props, shared, setShared, closeOverlay, openOverlay, run, nextCommand, notify, settings } from "herdr";
+import { theme, props, shared, setShared, closeOverlay, run, nextCommand, notify, settings } from "herdr";
 import { register } from "./api.js";
 import { STATE, pump, leave, jobs } from "./worktree.js";
 import { pumpIssueActions, activeIssueActionCount } from "./issue-actions.js";
@@ -26,6 +27,7 @@ import { initReminderDialog, renderReminderDialog } from "./reminder-dialog.js";
 import { initAgentsDialog, renderAgentsDialog } from "./agents-dialog.js";
 import { pumpDailyRecorder } from "./daily-recorder.js";
 import { initDaemon, pumpDaemon, releaseDaemon, daemonTooltip } from "./daemon.js";
+import { pumpBridge } from "./bridge.js";
 import { KEY, rootSetting, filesSetting, globalCommands, migrateSettings } from "./paths.js";
 
 const MOD = "powermods-core";
@@ -49,7 +51,7 @@ function openWorktrees() {
   }
 }
 
-export default class PowerModsCore extends View {
+class PowerModsCore extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -61,10 +63,11 @@ export default class PowerModsCore extends View {
       this.copy = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       migrateSettings();
       pump(cx, this.copy);
+      pumpBridge(cx, this.copy);
       pumpIssueActions(cx, this.copy);
       pumpReminders(cx);
       initDaemon(cx, this.copy);
-      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); pumpDailyRecorder(cx); pumpDaemon(cx, this.copy); });
+      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpBridge(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); pumpDailyRecorder(cx); pumpDaemon(cx, this.copy); });
       // `herdr-app do powermods-core.open` opens the dialog of the setup commands, `.worktrees` the
       // Worktrees tab of PowerMods, `.remind` / `.remind-done` act on the focused agent.
       cx.spawn(async () => {
@@ -333,3 +336,5 @@ export default class PowerModsCore extends View {
       .child(text);
   }
 }
+
+export default withDialog(PowerModsCore, "powermods-core", { width: 0.66, height: 0.76 });

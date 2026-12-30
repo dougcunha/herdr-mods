@@ -100,6 +100,44 @@ When **Local helper daemon** (`powermods-core.daemon`, on by default) is enabled
 - **Data read:** Serves `POST /context/probe` using the single-source `context-probe.mjs` (Claude Code, Codex, and Antigravity local session files and read-only SQLite databases), with bounded `(mtimeMs, size)` caches (2,000 entries, 15 min idle TTL). Remote machines always bypass the helper and keep using `exec`.
 - **Lifetime:** Each `powermods-core` status copy renews a client lease every 20 s. On close or opt-out it releases its lease (best effort). After the last release the helper waits 10 s (so layout switches reuse the same process) and exits. If Herdr quits abruptly or crashes, the helper exits automatically within 90 s of the last heartbeat.
 
+## Local Worktree Bridge
+
+The main status copy of `powermods-core` also polls `~/.config/herdr-app/data/powermods-core/bridge/` every 500 ms for local `req-<id>.json` requests (used by the **Pilot** Orchestrator Agent via `bridge-client.mjs`). Requests are validated (optional remote `on` validated against online `ready` machines, 60 s TTL, explicit API v2 branch choice resolution) and executed through `worktrees().create()` / `remove()` / `list()`, preserving `.herdr/worktree.json`, ignored file copies, trust prompts, and remote base checks. Responses are written atomically to `res-<id>.json` and pruned after 5 minutes.
+
 ## What it runs
 
 `git` (`rev-parse`, `show-ref`, `check-ref-format`, `worktree add | remove | prune | list`, `ls-remote`, `fetch`, `for-each-ref`, `merge-base`, `update-ref`, `config core.longpaths` on Windows, `ls-files` for the copy), PowerShell or `sh` to copy files and to run the setup script, `hc read` for the output of the setup tab, and optionally one detached `node` process running `daemon-server.mjs` (which uses `127.0.0.1` loopback only and `lsof` on macOS). It writes the setup scripts and `daemon.json`/`daemon.lock`/`daemon.log` to `~/.config/herdr-app/data/powermods-core/` (on another machine, `~/.herdr/powermods-core/` for setup scripts) and deletes setup scripts after. It opens and closes spaces and tabs (`space.new`, `tab.new`, `tab.close` of its own setup tab, `space.close` of a space that works only in a removed worktree). When `daily-log` is installed and on, it writes `~/.config/herdr-app/data/daily-log/sessions.json` every 5 s when something changed: for each live terminal with the `resume.session` label of agent-resume, the session id, the name of its tab (when someone named it), its space and its terminal. Entries older than 90 days go. Worktree creation contacts the configured Git remotes.
+
+## Resizable dialogs
+
+Edit `client/resizable-dialog.js` and `client/resize.svg` here. Run
+`node tools/sync-core-client.mjs` to update the copies. Use `--check` to verify them.
+
+For a new mod, register its folder in `supported` and import the component in
+`main.js`. Wrap the view once. The wrapper leaves ordinary panels and tabs alone.
+
+```js
+import { withDialog, openOverlay } from "./resizable-dialog.js";
+
+class Example extends View {
+  // Keep the existing init and render methods.
+}
+
+export default withDialog(Example, "example", { width: 900, height: 640 });
+```
+
+For a direct `mod.open` dialog, use the original dimensions as wrapper defaults
+and set `overlay` in `mod.json` to
+`{ "kind": "dialog", "frame": "none", "width": 1, "height": 1 }`.
+The transparent overlay receives drag events outside the visible frame.
+Use `minWidth` and `minHeight` in the defaults when a form needs extra space.
+
+When opening a dialog from another mod, import `openOverlay` from the local
+component and pass the usual Herdr options. Use a stable `dialog`, `role` or
+`part` in the props so each type remembers its size. Width and height can be
+pixels or fractions of the available space. Stored sizes use logical pixels.
+Popups, floating windows and unsupported mods keep their original behavior.
+
+The dock uses `openPanelDialog` to keep the title and panel actions inside
+the frame. Terminal dialogs use the title buttons to reopen the native layout
+at a different size with the same terminal.

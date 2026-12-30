@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Repo Launcher: a popup to find a repository by a fuzzy name and open a
 // terminal or an agent (with any of its accounts) in it.
 //
@@ -11,7 +12,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, openOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome, home } from "herdr";
+import { theme, props, closeOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome, home } from "herdr";
 import * as fs from "fs/promises";
 import { matchRepo } from "./fuzzy.js";
 import { findRepos, detectAccounts, accountEmail, displayPath, expandHome, normalize, pathKey, isWindows, powershell, machineInfo, placeId, ACCOUNT_AGENTS } from "./scan.js";
@@ -81,7 +82,7 @@ function placeLabel(id) {
   return `${machine}: ${displayPath(id.slice(bar + 1), infoOf(machine))}`;
 }
 
-export default class RepoLauncher extends View {
+class RepoLauncher extends View {
   init(_props, cx) {
     this.view = "list";
     this.filter = "";
@@ -1516,3 +1517,5 @@ export default class RepoLauncher extends View {
     });
   }
 }
+
+export default withDialog(RepoLauncher, "repo-launcher");

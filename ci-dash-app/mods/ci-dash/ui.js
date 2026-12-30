@@ -1,3 +1,4 @@
+import { loadingPanel } from "./loading.js";
 // Shared visual pieces of the CI Dash mod: pills, section headers, the search
 // box and the filter chips.
 import { div, svg } from "gpui-kit";
@@ -95,10 +96,7 @@ export function searchBox(t, id, state, { right = "", onClear } = {}) {
 
 /** A centered spinner with a title and an optional hint, for loading states. */
 export function busy(t, title, detail = "") {
-  return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
-    .child(svg(icon("spinner")).size(22).flex_none().text_color(t.accent).spin(900))
-    .child(div().text_size(13).text_color(t.foreground).child(title))
-    .when(Boolean(detail), (e) => e.child(div().text_size(11).text_color(t.dim).child(detail)));
+  return loadingPanel(t, "ci-dash", title, detail);
 }
 
 /** A rounded square holding an icon, tinted with `color`. */

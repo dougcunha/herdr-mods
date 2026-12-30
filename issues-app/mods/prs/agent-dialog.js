@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 import { BasePicker } from "./base-picker.js";
 // Start an agent on a work item in a fresh git worktree, and the Prompts dialog behind the
 // cog. Part of prs and issues: each opens itself as one of these dialogs with
@@ -14,7 +15,7 @@ import { BasePicker } from "./base-picker.js";
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, exec, knownAgents, notify, spaces, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
+import { run, props, closeOverlay, theme, exec, knownAgents, notify, spaces, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
 const platform = () => { try { return appWindow().platform; } catch { return "macos"; } };
 import { fs, icon, kindColor, avatar, spaceRepo, button as kitButton, chip as kitChip, segmented, iconButton, programTile } from "./links.js";
 import { MODES, ABOUT, PLACEHOLDERS, DEFAULTS, promptModes, placeholdersOf, fill, clean, repoPrompts, trustPrompts, userPrompts, saveUserPrompts, template, mainCheckout } from "./prompts.js";

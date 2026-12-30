@@ -3,7 +3,7 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { state } from "./setup.js";
+import { state, channel, repoUrlForChannel } from "./setup.js";
 import { thirdStatus, compareUrl } from "./mods.js";
 import { canTurnOff, isForeign, isOn, withParts } from "./onoff.js";
 import { ORIGIN_ICON } from "./icons.js";
@@ -148,7 +148,7 @@ function details(t, view, m) {
     url && s.third === "update" ? textButton(t, `mh-third-cmp-${m.name}`, "Compare", () => view.openUrl(url), { icon: "compare", tooltip: "Compare the 2 versions on GitHub" }) : null,
     m.settings.length ? textButton(t, `mh-set-${m.name}`, "Settings", (cx) => view.openSettings(m.name, cx), { icon: "sliders" }) : null,
     m.origin === "kit" && m.app ? textButton(t, `mh-readme-${m.name}`, "README", (cx) => view.showReadme(m, cx), { icon: "book", tooltip: `README of ${m.app}` }) : null,
-    m.readme ? textButton(t, `mh-third-page-${m.name}`, "GitHub", () => view.openUrl(m.readme), { icon: "external", tooltip: m.readme }) : null,
+    m.readme ? textButton(t, `mh-third-page-${m.name}`, "GitHub", () => view.openUrl(repoUrlForChannel(m.readme, channel())), { icon: "external", tooltip: repoUrlForChannel(m.readme, channel()) }) : null,
   ].filter(Boolean);
   return v_flex().w_full().gap(12)
     .child(h_flex().w_full().gap(12).items_center()
@@ -191,8 +191,9 @@ export function modsSubtitle(view) {
   }
   const r = view.record;
   if (!r) return "No setup run recorded. Run the setup (Update page) to check the kit mods for local changes.";
-  return r.files ? `Setup version ${r.version ?? "?"}${r.commit ? ` · commit ${String(r.commit).slice(0, 7)}` : ""}. Local changes are compared with that commit.`
-    : `Setup version ${r.version ?? "?"}. The record has no file hashes: run the setup again to check for local changes.`;
+  const branch = r.branch && r.branch !== "main" ? ` · branch ${r.branch}` : "";
+  return r.files ? `Setup version ${r.version ?? "?"}${branch}${r.commit ? ` · commit ${String(r.commit).slice(0, 7)}` : ""}. Local changes are compared with that commit.`
+    : `Setup version ${r.version ?? "?"}${branch}. The record has no file hashes: run the setup again to check for local changes.`;
 }
 
 /** The Mods page. `width`: the width of the body. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { coloredRows, lineColors, wordsOf } from "../mods/agent-wall/colors.js";
 import { readFileSync } from "node:fs";
 import { readPrompt } from "../mods/agent-wall/prompts.js";
-import { tailOf } from "../mods/agent-wall/tail.js";
+import { tailOf, withoutSidePane } from "../mods/agent-wall/tail.js";
 import { wallCards } from "../mods/agent-wall/wall.js";
 
 const RULE = "─".repeat(140);
@@ -69,4 +69,47 @@ test("a blocked sub-agent without a pane is read as Claude Code", () => {
   ]);
   assert.equal(card.a.address, "t2");
   assert.equal(card.a.app, "claude-code");
+});
+
+test("side pane stripping handles spinners, bullets, combining marks, CJK, emoji, and Kitty placeholders", () => {
+  const lines = [
+    row("  ⠋ Thinking… — step 1"),
+    row("  • café e\u0301", 12),
+    row("  ✅ 日本語 🚀", 13),
+    row("  " + "\u{10EEEE}\u0305".repeat(4), 6, " side │ extra text with 🚀 日本語"),
+    row("  ❯ done"),
+    row(""),
+    row(""),
+    row("  ✔ Finished"),
+    row(""),
+  ];
+  assert.deepEqual(withoutSidePane(lines), [
+    "  ⠋ Thinking… — step 1",
+    "  • café e\u0301",
+    "  ✅ 日本語 🚀",
+    "  " + "\u{10EEEE}\u0305".repeat(4),
+    "  ❯ done",
+    "",
+    "",
+    "  ✔ Finished",
+    "",
+  ]);
+});
+
+test("withoutSidePane leaves short inputs and bottom-only bars untouched", () => {
+  const short = Array.from({ length: 7 }, (_, i) => row(`  line ${i}`, undefined, " pane"));
+  assert.equal(withoutSidePane(short), short);
+
+  const bottomOnly = [
+    "  plain line 1",
+    "  plain line 2",
+    "  plain line 3",
+    "  plain line 4",
+    row("  bar 1", undefined, " pane"),
+    row("  bar 2", undefined, " pane"),
+    row("  bar 3", undefined, " pane"),
+    row("  bar 4", undefined, " pane"),
+    row("  bar 5", undefined, " pane"),
+  ];
+  assert.equal(withoutSidePane(bottomOnly), bottomOnly);
 });

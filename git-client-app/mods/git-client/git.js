@@ -672,7 +672,7 @@ export function menuFor(target, ctx) {
       section(!here && !w.bare && !w.prunable && item("Open in the client", "folder", { type: "showWorktree", path: w.path }),
         !here && item("Open in a space", "folder", { type: "openWorktree", path: w.path })),
       section(!w.main && item(w.locked ? "Unlock" : "Lock", "check", { type: w.locked ? "unlockWorktree" : "lockWorktree", path: w.path }),
-        !w.main && !here && item("Remove worktree…", "trash", { type: "removeWorktree", path: w.path, branch: w.branch })),
+        !w.main && !here && item("Remove worktree…", "trash", { type: "removeWorktree", path: w.path, branch: w.branch, head: w.head, mergedInto: target.mergedInto, remoteRef: target.remoteRef })),
       section(item("Copy path", "copy", { type: "copy", text: w.path }),
         w.branch && item("Copy branch name", "copy", { type: "copy", text: w.branch })),
     ];
@@ -914,8 +914,11 @@ export function dialogFor(action, ctx) {
     case "addWorktree": return { title: "New worktree", detail: `A second checkout of the repository in its own folder, in a new space, made by PowerMods Core with its setup. An existing branch is used, else a new one from HEAD. Empty folder: ${coreFolder(ctx.root, "<branch>")}.`,
       inputs: [{ id: "name", label: "Branch", value: "" }, { id: "path", label: "Folder (optional)", value: "", optional: true, text: true }],
       checks: [{ id: "open", label: "Switch to the new space", value: true }], confirm: "Create" };
-    case "removeWorktree": return { title: "Remove worktree", detail: `Delete the folder ${a.path}? A space that works only there closes. The branch${a.branch ? ` ${a.branch}` : ""} stays.`,
-      checks: [{ id: "force", label: "Force, even with changes or untracked files", value: false }], confirm: "Remove", danger: true };
+    case "removeWorktree": return { title: "Remove worktree", detail: `Delete the folder ${a.path}? A space that works only there closes.` +
+      (a.branch ? a.mergedInto ? ` ${a.branch} is merged into ${a.mergedInto}.` : ` The branch ${a.branch} stays.` : ""),
+      checks: [{ id: "force", label: "Force, even with changes or untracked files", value: false },
+        ...(a.branch && a.mergedInto ? [{ id: "deleteLocal", label: "Also delete the local branch", value: false }] : []),
+        ...(a.mergedInto && a.remoteRef ? [{ id: "deleteRemote", label: `Also delete remote branch ${a.remoteRef.name}`, value: false }] : [])], confirm: "Remove", danger: true };
     case "submoduleAdd": return { title: "Add submodule", detail: "Clone a repository into a folder of this one and record its commit.",
       inputs: [{ id: "url", label: "URL", value: "" }, { id: "path", label: "Folder (optional: the name of the repository)", value: "", optional: true, text: true },
         { id: "branch", label: "Branch (optional)", value: "", optional: true }], confirm: "Add" };
@@ -1249,7 +1252,9 @@ export function doneText(a, v = {}) {
     case "setRemoteUrl": return `Changed the URL of ${a.name}`;
     case "removeRemote": return `Removed remote ${a.name}`;
     case "addWorktree": return `Created the worktree of ${name}`;
-    case "removeWorktree": return "Removed the worktree";
+    case "removeWorktree": return v.deleteRemote
+      ? (v.deleteLocal ? "Removed the worktree and deleted both branches" : "Removed the worktree and deleted the remote branch")
+      : v.deleteLocal ? "Removed the worktree and deleted the local branch" : "Removed the worktree";
     case "lockWorktree": return "Locked the worktree";
     case "unlockWorktree": return "Unlocked the worktree";
     case "pruneWorktrees": return "Pruned the worktrees";

@@ -1,8 +1,9 @@
+import { openOverlay, openPanelDialog } from "./resizable-dialog.js";
 // The buttons of the other mods in the bar, as in the Dock and Kanban bars: the pinned panels, the Apps menu and the
 // names of the buttons. This layout has no side panel and no tabs, so each panel and view opens in a dialog.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared, setShared, run, openOverlay, closeOverlay, readTextFile, watchFolder, appHome, props, focused, panes, spaces } from "herdr";
+import { shared, setShared, run, closeOverlay, readTextFile, watchFolder, appHome, props, focused, panes, spaces } from "herdr";
 import * as fs from "fs/promises";
 import { MOD, icon, tint, stop, iconButton } from "./ui.js";
 import { dockItems, findPanel, pinnedIds, readEntries } from "./dock.js";
@@ -107,7 +108,9 @@ export function togglePanel(view, id) {
 
 function openPanel(panel, tab) {
   const git = panel.id === "group-git", size = git ? 0.9 : 0.85;
-  const id = openOverlay({
+  const space = targetOf({ focused: focused(), panes: panes(), spaces: spaces() })?.space;
+  const id = openPanelDialog(tab.content, { owner: MOD, panel: panel.id, label: panel.label,
+    icon: panel.icon, space, tabs: panel.tabs, active: tab.id }, {
     kind: "dialog", width: size, height: size,
     layout: { type: "column", background: "background", children: [
       { id: "agent-wall-panel-title", type: "block", size: { px: TITLE }, content: { mod: MOD, props: { part: "panel", panel, tab: tab.id } } },

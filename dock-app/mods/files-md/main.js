@@ -1,3 +1,5 @@
+import { loadingRow } from "./loading.js";
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // A lazy file browser for the focused pane's folder, with bounded read-only previews:
 // Markdown is rendered (with a Source toggle), code is highlighted, an image is drawn (Fit or 100%).
 // The right-click menu can also open an image in the image-viewer mod, beside the terminal.
@@ -10,7 +12,7 @@
 // The keyboard works as in the yazi file manager (keys.js): the arrows or h j k l move, and the second pane follows.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle } from "gpui-base";
-import { layout, setShared, spaces, panes, focused, readTextFile, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, appHome, shared, props, hc, notify, checking, nextCommand } from "herdr";
+import { layout, setShared, spaces, panes, focused, readTextFile, watchFolder, theme, settings, window, run, closeOverlay, appHome, shared, props, hc, notify, checking, nextCommand } from "herdr";
 import { WatchTracker, companionContext, isPanelSuspended, publishReady, shouldDiscardRead, unsupportedContextNotice } from "./panel-bridge.js";
 import { tokens, matchEntry, segments } from "./fuzzy.js";
 import { sanitizeMarkdown } from "./markdown.js";
@@ -65,7 +67,7 @@ const MARK = 20; // px between the marks that scroll the Markdown preview
 const CODE_LINE = 19.2; // px of a line of the editor at font size 12
 const WIDE = 720; // px of the app: from this width there is space for 2 panes
 
-export default class Files extends View {
+class Files extends View {
   init(_props, cx) {
     this.props = props() || _props || {};
     this.companion = this.props.powerDockRole === "companion";
@@ -762,7 +764,7 @@ export default class Files extends View {
     const sel = this.results !== null ? this.results[this.pick]?.entry : this.sel;
     if (this.results !== null && !sel) return;
     const items = this.menuItems(sel ? { name: nameOf(sel.path), dir: sel.dir } : null, sel?.path ?? "");
-    openOverlay({ mod: "files-md-menu", kind: "dialog", width: 280, props: { items, on: this.on, back: "files-md.focus" } });
+    openOverlay({ mod: "files-md-menu", kind: "dialog", width: 280, height: Math.max(200, items.length * 31 + items.filter(i => i.sep).length * 9 + 24), props: { items, on: this.on, back: "files-md.focus" } });
   }
 
   show(path, cx) {
@@ -1257,7 +1259,8 @@ export default class Files extends View {
               .children(Array.from({ length: this.marks }, (_, i) => div().absolute().left(0).top(i * MARK).size(1)));
           })()
         : this.picture ? this.imageView(t)
-        : this.code ? v_flex().id("files-code").flex_1().min_h(0).on_size_change(size => { this.codeHeight = unzoomed(size.height); }).child(Editor.new(this.code).flex_1().min_h(0)) : div().p(12).text_color(t.dim).child(this.fileError || (isImage(this.file) ? "Loading image…" : "Loading file…")));
+        : this.code ? v_flex().id("files-code").flex_1().min_h(0).on_size_change(size => { this.codeHeight = unzoomed(size.height); }).child(Editor.new(this.code).flex_1().min_h(0)) : this.fileError ? div().p(12).text_color(t.dim).child(this.fileError)
+          : loadingRow(t, "files-md", isImage(this.file) ? "Loading image…" : "Loading file…").p(12));
   }
   render(cx) {
     if (kitOff()) { this.suspend(); return offView(); }
@@ -1333,3 +1336,5 @@ export default class Files extends View {
         .child(v_flex().flex_1().min_w(0).h_full().child(this.header(t, true)).child(this.file ? this.preview(t) : this.folderList(t)))));
   }
 }
+
+export default withDialog(Files, "files-md");

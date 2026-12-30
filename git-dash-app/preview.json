@@ -1,6 +1,6 @@
 {
   "name": "Cleanup Dash",
-  "tagline": "Every repo that needs you",
+  "tagline": "See worktree disk usage",
   "kind": "mod",
   "source": "preview-src.png"
 }

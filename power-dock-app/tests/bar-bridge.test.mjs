@@ -93,7 +93,8 @@ test("Git rollback preserves custom props, other tabs and order", () => {
 for (const name of ["tabs-dock", "kanban"]) test(name + " notice, first command before render, flush, ownership and return", async () => {
   const f = fixture(name);
   f.handle("pd-move:specs:below");
-  assert.equal(f.calls.at(-1).width, 460);
+  assert.equal(f.calls.at(-1).width, 1);
+  assert.deepEqual(f.calls.at(-1).props.dialogFrame, { width: 460, height: 260 });
   f.action("dismiss-notice");
   assert.equal(f.posts.length, 0);
   f.api.layout().hidden = false;

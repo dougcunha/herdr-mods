@@ -1,3 +1,5 @@
+import { loadingRow, loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // The shown space's issues, from Jira Cloud or GitHub, grouped by priority or in backlog order
 // (the `order` setting, chosen with the cog in its header), with a page per issue and "Start agent".
 // The Repo chip: the issues with a Jira component of the repository (components.js). Repository components… writes a line in .herdr/jira.toml.
@@ -13,7 +15,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { theme, props, closeOverlay, openOverlay, exec, nextCommand, shared, setShared, spaces, notify, run, window, hc, focused, panes } from "herdr";
-import { search, issue, myself, watched, extraFields, addComment, mentionable, metaFields, sprintOf, myAccountId, assignToMe, editable, setNumberField } from "./jira.js";
+import { search, issue, myself, watched, fieldList, extraFields, addComment, mentionable, metaFields, sprintOf, myAccountId, assignToMe, editable, setNumberField } from "./jira.js";
 import { extraFieldNames, placeholderOf } from "./prompts.js";
 import { TOKEN_PAGE, STORE, platform } from "./jira-client.js";
 import * as github from "./github.js";
@@ -32,9 +34,12 @@ import { ActionsConfigDialog, ActionLogDialog } from "./actions-dialog.js";
 import { ACTIONS_REV, TRUST_ACTIONS, allRuns, dismissRun, getRun, issueRunKey, loadPersonalConfig, loadRepoConfig, matchesCheapGuards, mergeConfigs, setActionModeOrOverride } from "./actions-store.js";
 import { cancelActionRun, retryCurrentStepInteractively, tickIssueActionRuns } from "./actions-runner.js";
 import { TransitionMenu, CHANGED } from "./transition.js";
+import { FilterMenu } from "./filter-menu.js";
+import { facets, matchesFacets, optionsFor, releaseFields } from "./facets.js";
 import { FieldMenu } from "./field-menu.js";
 import { saveAttachments, fileNames, isArchive, sizeText, shownPath, openFolder } from "./attachments.js";
 import { RowMenu, rowAction } from "./row-menu.js";
+import { KEY_PILOT_INBOX, KEY_PILOT_ACTIVE_KEYS, isPilotEnabled, isIssueInPilot, normalizeStagingIssue, stageIssuesToInbox, formatStageToast } from "./pilot-stage.js";
 const ROW_ACTION = rowAction("issues");
 import { context, activeSpace, knownSites, defaultJira, openLinkDialog, openComponentsDialog, openActionsMenu, openActionsConfigDialog, openActionLogDialog, pref, setPref, openSettings, settingsMenu, PAGE, asSplit, pageMode, openPageDialog, pageDialog, splitView, drawn, openAgentDialog, writeIcons, icon, issueKind, kindColor, avatar, segmented, fs, readSizes, openUrl, agentSpaces, agentChip, mostUrgent, liveAgent, AGENT_STATUS, goToSpace, migrateSettings, imagesAsLinks, inDockDialog, iconButton, button, chip, loadPeople, tint } from "./links.js";
 
@@ -57,6 +62,10 @@ const machineChip = (t, machine) => {
 
 const SPINNER = "mods/workspace-chrome/spinner.svg", COG = "mods/workspace-chrome/settings.svg";
 const WEEK = 7 * 24 * 3600 * 1000, WIDE = 720, ROOMY = 520, PAGES = 30, COMMENTS = 10, SHOWN = 300;
+let mentionsBound = false;
+const mentionBindings = ["up", "down", "enter", "tab", "escape"].map(keystroke => ({
+  keystroke, action: "issues_mention_" + keystroke, context: "IssuesMentionPicker > Input",
+}));
 const browse = (i) => i.url ?? `https://${i.site}/browse/${i.key}`;
 const where = (repo, p) => ({ cwd: repo?.main, on: repo?.on, github: p.repo });
 // Jira descriptions and comments are ADF, GitHub's are Markdown already.
@@ -181,7 +190,7 @@ function nextSprints(issues) {
   return new Set([...first.values()].map((s) => s.id ?? s.name));
 }
 
-export default class SpaceIssues extends View {
+class SpaceIssues extends View {
   init(_props, cx) {
     migrateSettings("issues");
     if (props()?.settings) return; // the cog's popup: only settingsMenu
@@ -196,6 +205,7 @@ export default class SpaceIssues extends View {
         : dialog === "actions-config" ? ActionsConfigDialog
         : dialog === "action-log" ? ActionLogDialog
         : dialog === "transition" ? TransitionMenu
+        : dialog === "filter" ? FilterMenu
         : dialog === "field" ? FieldMenu
         : dialog === "row" ? RowMenu
         : AgentDialog;
@@ -220,12 +230,14 @@ export default class SpaceIssues extends View {
     this.data = new Map(); this.hay = new Map(); this.saved = null; this.versions = 0; this.kept = new Map();
     // The highlight shows only while the keys move it: a clicked row isn't left marked.
     this.keys = false;
+    this.selectMode = false;
+    this.selectedKeys = new Set();
     // Loaded pages (the last PAGES), so opening one again is instant.
     this.pages = new Map();
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.scrollCheckPending = false;
-    this.makeCommentBox();
+    this.makeCommentBox(cx);
     // The open issue's page is a view of its own: a live change redraws the list only,
     // and a page that loads redraws the page only (one long render was cut off).
     this.pageView = drawn(cx, () => (this.open ? this.detail(theme()) : div()));
@@ -292,7 +304,7 @@ export default class SpaceIssues extends View {
     this.actionsSig = "";
     this.runSig = "";
     this.handle = cx.focus_handle();
-    this.makeCommentBox();
+    this.makeCommentBox(cx);
     cx.timer.every(2000, (cx) => {
       if (!kitOff()) tickIssueActionRuns(cx);
     });
@@ -388,6 +400,7 @@ export default class SpaceIssues extends View {
     this.stale = false;
     const gen = ++this.gen;
     if (!space) { this.loading = false; cx.notify(); return; }
+    this.loadProgress = { pct: 8, active: 0, detail: "Reading the space and repository…" };
     this.loading = true; cx.notify();
     const current = () => gen === this.gen;
     // The Sprint and Next sprint chips load a list of their own (jira.js search).
@@ -401,13 +414,27 @@ export default class SpaceIssues extends View {
         const repoChanged = JSON.stringify(this.repo) !== JSON.stringify(c.repo);
         this.repo = c.repo; this.github = c.github;
         if (repoChanged && this.open) cx.notify(this.pageView);
+        this.loadProgress = { pct: 24, active: 1, detail: "Finding linked Jira projects and GitHub repositories…" };
+        cx.notify();
         const linked = await projects(c);
         if (!current()) return;
         this.projects = linked.projects; this.from = linked.from;
         if (!linked.projects.length) { this.setIssues([]); this.error = null; return; }
+        const pending = new Set(linked.projects);
+        const report = () => {
+          if (!current() || !this.loading) return;
+          const total = linked.projects.length, done = total - pending.size;
+          const names = [...pending].map(p => isGithub(p) ? p.repo : p.key);
+          this.loadProgress = {
+            pct: 40 + 60 * done / total, active: 2,
+            detail: names.length ? "Fetching issues · " + done + "/" + total + " · " + names.join(", ") : "Updating the issue list…",
+          };
+          cx.notify();
+        };
+        report();
         const file = repoOn && !linked.projects.some(isGithub) ? await fileComponents(c.repo) : null;
         const used = new Set(), missed = [];
-        const results = await Promise.all(linked.projects.map(async (p) => {
+        const fetchProject = async (p) => {
           if (isGithub(p)) {
             this.me[p.site] ??= await github.me(where(c.repo, p));
             return github.search(p, where(c.repo, p));
@@ -422,6 +449,12 @@ export default class SpaceIssues extends View {
             for (const n of components) used.add(n);
           }
           return search(p, order(), sprint, components, reopenedOpts(), sortBy(), sortDir());
+        };
+        const results = await Promise.all(linked.projects.map(async p => {
+          const result = await fetchProject(p);
+          pending.delete(p);
+          report();
+          return result;
         }));
         if (!current()) return;
         // Every project missed: the list says which names it looked for.
@@ -472,6 +505,7 @@ export default class SpaceIssues extends View {
   // A sprint chip narrows first, the Reopened chip narrows further, and the segmented filter narrows what is left.
   keep(i, { ignoreReopened = false } = {}) {
     // Jira only: a GitHub list shows no chip to turn off.
+    if (!isGithub(i) && !matchesFacets(i, this.selection)) return false;
     const sprint = isGithub(i) ? null : this.sprint;
     if (sprint === "current" && i.sprint?.state !== "active") return false;
     if (sprint === "next" && !(i.sprint?.state === "future" && this.nextSprints.has(i.sprint.id ?? i.sprint.name))) return false;
@@ -570,8 +604,9 @@ export default class SpaceIssues extends View {
     const defs = !isGithub(i) && wanted.length ? await extraFields(i.site, wanted).catch(() => []) : [];
     // Sprint and story points: custom fields whose ids the site's field list gives.
     const mf = isGithub(i) ? { sprint: null, points: [] } : await metaFields(i.site).catch(() => ({ sprint: null, points: [] }));
+    const releases = isGithub(i) ? [] : releaseFields(await fieldList(i.site).catch(() => []));
     const [page, prs, me, edits] = await Promise.all([
-      isGithub(i) ? github.issue(i, where(this.repo, i)) : issue(i.site, i.key, [...defs.map((d) => d.id), ...(mf.sprint ? [mf.sprint] : []), ...mf.points]),
+      isGithub(i) ? github.issue(i, where(this.repo, i)) : issue(i.site, i.key, [...releases.map(d => d.id), ...defs.map((d) => d.id), ...(mf.sprint ? [mf.sprint] : []), ...mf.points]),
       !isGithub(i) && this.github ? github.prsFor(i.key, this.github, where(this.repo, { repo: this.github })).catch(() => []) : null,
       // Jira: the signed-in account (Assign to me) and the fields it can edit (the story points).
       isGithub(i) ? null : myAccountId(i.site).catch(() => null),
@@ -595,10 +630,16 @@ export default class SpaceIssues extends View {
       resolution: pf.resolution?.name ?? null,
     };
     // { name, ph (its placeholder), text (all of it, for the prompt), md (the start, for the page) }.
+    // Automatic display fields stay separate from the configured agent prompt fields.
+    page.release = releases.map(d => {
+      const value = fieldText(page.fields[d.id]).trim();
+      if (!defs.some(x => x.id === d.id)) delete page.fields[d.id];
+      return { id: d.id, name: d.name, ph: d.id, text: value, md: short(value), long: value ? longText(value) : null };
+    }).filter(x => x.text);
     page.extra = defs.map((d) => {
       const value = fieldText(page.fields[d.id]);
       delete page.fields[d.id];
-      return { name: d.name, ph: placeholderOf(d.wanted), text: value, md: value ? short(value) : "", long: value ? longText(value) : null };
+      return { id: d.id, name: d.name, ph: placeholderOf(d.wanted), text: value, md: value ? short(value) : "", long: value ? longText(value) : null };
     });
     // Converted once here, not on every render (Herdr renders on any live change): the
     // description, then comments and events in time order.
@@ -719,11 +760,31 @@ export default class SpaceIssues extends View {
   // Grouping hundreds of issues on every render costs too much script time: kept until
   // the issues, the search or the filter change. `items` are the list's rows (headings and
   // issues, with their row data), at most SHOWN issues; `total` is how many match.
+  facetKey(field) {
+    return "issues.filters." + this.spaceId + "." + field;
+  }
+
+  facetButton(t, field) {
+    const selected = this.selection[field];
+    const anchor = "filterAt" + field;
+    const label = facets[field] + (selected.length ? " · " + selected.length : "") + " ▾";
+    return chip(t, "filter-" + field, label, selected.length > 0, () => {
+      openOverlay({ mod: "issues", kind: "popup", width: 320, at: this[anchor], props: {
+        dialog: "filter", field, storage: this.facetKey(field), selected,
+        items: optionsFor(this.issues, field, selected),
+      } });
+    }).on_mouse_down("left", (event, cx) => { this[anchor] = event.position; cx.stop_propagation(); })
+      .tooltip(selected.length ? selected.join(", ") : "Filter by " + facets[field].toLowerCase());
+  }
+
   items() {
+    const jira = this.projects.length && this.projects.every(p => !isGithub(p));
+    this.selection = Object.fromEntries(Object.keys(facets).map(field =>
+      [field, jira ? shared(this.facetKey(field)) ?? [] : []]));
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
     const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
-    const k = `${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
+    const k = `${JSON.stringify(this.selection)}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
       const reopenedCount = this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
@@ -886,8 +947,29 @@ export default class SpaceIssues extends View {
       ? h_flex().flex_none().gap(4).items_center().child(chev).child(icon(d.kind, kindColor(d.kind, t)))
       : icon(d.kind, kindColor(d.kind, t));
     const key = div().w(s.keyW).flex_none().truncate().text_size(fs.meta).text_color(t.dim).child(d.key);
-    const title = div().flex_1().min_w(0).truncate().child(d.title);
+    const versions = issue.fields.fixVersions ?? [];
+    const title = h_flex().flex_1().min_w(0).items_center().gap(6)
+      .child(div().flex_1().min_w(0).truncate().child(d.title))
+      .when(!s.two && versions.length > 0, e => e.child(div().max_w(114).truncate().px(6).py(1).rounded(5)
+        .text_size(fs.tiny).bg(tint(t.ansi5, "1a")).text_color(t.ansi5).tooltip(versions.join(", "))
+        .child(versions[0] + (versions.length > 1 ? " +" + (versions.length - 1) : ""))));
     const age = div().w(30).flex_none().text_right().text_size(fs.meta).text_color(t.dim).child(d.age);
+    const isSelected = s.selectMode && s.selectedKeys?.has(d.key);
+    const checkbox = s.selectMode
+      ? div().flex_none().w(16).h(16).rounded(4).border_1()
+          .border_color(isSelected ? t.accent : t.border)
+          .bg(isSelected ? t.accent : t.background)
+          .flex().items_center().justify_center()
+          .text_size(11).font_medium().text_color(t.background)
+          .child(isSelected ? "✓" : "")
+      : null;
+    const inPilot = s.pilotActive && isIssueInPilot(issue, s.pilotKeys);
+    const pilotPill = (e) => (inPilot
+      ? e.child(div().flex_none().px(5).py(1).rounded(4).border_1()
+          .border_color(tint(t.accent, "55")).bg(tint(t.accent, "18"))
+          .text_size(fs.tiny).font_medium().text_color(t.accent)
+          .tooltip("Already queued or active in Pilot").child("Pilot"))
+      : e);
     const agent = (e) => { const c = s.agents?.has(d.key) && agentChip(`agent-${depth}-${d.key}`, s.agents.get(d.key), t); return c ? e.child(c) : e; };
     const actRun = s.actionRuns?.[issueRunKey(issue.site, issue.repo, d.key)];
     const actPill = (e) => (actRun && (actRun.status === "running" || actRun.status === "awaiting_verification")
@@ -897,13 +979,14 @@ export default class SpaceIssues extends View {
           .child(svg(SPINNER).size(10).flex_none().text_color(t.accent).spin(900)).child("action"))
       : e);
     const base = (e) => e.flex_none().pl(10 + depth * 18).pr(10).rounded(6).cursor_pointer().hover((x) => x.bg(t.hover))
+      .when(isSelected, (e) => e.bg(tint(t.accent, "1a")))
       .when(s.keys && s.cursor === d.key, (e) => e.bg(t.selected));
     // Narrow (the side panel): two lines, so the summary keeps the whole width.
     if (s.two) return base(v_flex()).h(fs.row2).justify_center().gap(3)
-      .child(h_flex().gap(8).items_center().child(kind).child(key).child(title).child(age))
-      .child(sp(count(actPill(agent(reopened(blocked(h_flex().pl(s.keyW + 30 + (s.tree ? 20 : 0)).gap(6).items_center().child(avatar(d.assignee, t, 16))
-        .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).text_color(t.muted).child(d.assignee ?? "Unassigned")))))))).child(status));
-    return sp(count(actPill(agent(reopened(blocked(base(h_flex()).h(fs.row).gap(8).items_center().child(kind).child(key).child(title))))))).child(status)
+      .child(h_flex().gap(8).items_center().when(Boolean(checkbox), (e) => e.child(checkbox)).child(kind).child(key).child(title).child(age))
+      .child(sp(count(pilotPill(actPill(agent(reopened(blocked(h_flex().pl(s.keyW + 30 + (s.tree ? 20 : 0) + (s.selectMode ? 24 : 0)).gap(6).items_center().child(avatar(d.assignee, t, 16))
+        .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).text_color(t.muted).child(d.assignee ?? "Unassigned"))))))))).child(status));
+    return sp(count(pilotPill(actPill(agent(reopened(blocked(base(h_flex()).h(fs.row).gap(8).when(Boolean(checkbox), (e) => e.child(checkbox)).child(kind).child(key).child(title)))))))).child(status)
       .child(avatar(d.assignee, t))
       .child(age);
   }
@@ -912,7 +995,7 @@ export default class SpaceIssues extends View {
   // cx.new). A page dialog or a Link space / Start agent / Prompts dialog (closed with Esc, × or a
   // click beside it) hands the keyboard back to the list, else keys would go to a terminal.
   // A dialog that PowerMods opened has no list to go back to ("issues.focus" would fail).
-  async close() { if ((this.only || this.dialog) && props()?.from !== "hub") run("issues.focus"); }
+  async close() { if ((this.only || this.dialog) && props()?.from !== "hub" && props()?.from !== "pilot") run("issues.focus"); }
 
   // Goes to an agent's space; a page dialog closes first, so it doesn't cover that space.
   go(id) {
@@ -946,10 +1029,10 @@ export default class SpaceIssues extends View {
   }
 
   // The right-click menu of a row (row-menu.js), under the pointer.
-  rowMenu(key) {
+  rowMenu(key, at) {
     const i = this.issues.find((x) => x.key === key);
     if (!i) return;
-    openOverlay({ mod: "issues", kind: "popup", width: 220, props: {
+    openOverlay({ mod: "issues", kind: "popup", at, width: 220, props: { menuAt: at,
       dialog: "row", mod: "issues", to: this.uid, key: i.key, site: i.site, status: i.fields.status?.name ?? "", url: browse(i),
       open: `Open in ${home(i)}`, copy: keyText(i), copyLabel: "Copy key", jira: !isGithub(i), agent: this.repo ? "Start agent" : null,
       actions: this.hasActionsFor(i),
@@ -980,9 +1063,38 @@ export default class SpaceIssues extends View {
     } catch { /* the next render runs it */ this.seenAction = 0; }
   }
 
+  pilotKeys() {
+    const pendingPilotKeys = Array.isArray(shared(KEY_PILOT_INBOX))
+      ? shared(KEY_PILOT_INBOX).map((x) => x?.dedupeKey).filter(Boolean)
+      : [];
+    return [...new Set([...(shared(KEY_PILOT_ACTIVE_KEYS) ?? []), ...pendingPilotKeys])];
+  }
+
+  stageForPilot(picked) {
+    if (!isPilotEnabled(shared("herdr-mods.disabled"))) return;
+    const items = picked.map((x) => normalizeStagingIssue(x, {
+      isGithub: isGithub(x),
+      repoPath: this.repo?.main ?? "",
+      repoRemote: isGithub(x) && x.repo ? `github.com/${x.repo}` : "",
+      machine: this.repo?.on ?? "local",
+      url: browse(x),
+      description: text(x.fields?.description),
+    }));
+    const res = stageIssuesToInbox({
+      selected: items,
+      currentInbox: shared(KEY_PILOT_INBOX) ?? [],
+      activeKeys: shared(KEY_PILOT_ACTIVE_KEYS) ?? [],
+    });
+    if (res.addedCount > 0) setShared(KEY_PILOT_INBOX, res.nextInbox);
+    const toast = formatStageToast(res.addedCount, res.skippedCount);
+    notify({ ...toast, timeout: 4500 });
+  }
+
   // GitHub's issue page: header (position, actions, title, state badge, byline), the
   // conversation as a timeline, properties in a sidebar. `i` and `p`: the open issue and its page.
   detail(t, i = this.open, p = this.page) {
+    const pilotEnabled = isPilotEnabled(shared("herdr-mods.disabled"));
+    const inPilot = pilotEnabled && isIssueInPilot(i, this.pilotKeys());
     const k = kit(t), f = p?.fields ?? i.fields, gh = isGithub(i);
     const kind = issueKind(f.issuetype?.name, f.labels ?? []);
     const cat = f.status?.statusCategory?.key ?? i.fields.status?.statusCategory?.key;
@@ -1032,10 +1144,13 @@ export default class SpaceIssues extends View {
     const prIcon = (s) => (s === "MERGED" ? "merged" : s === "CLOSED" ? "closed" : s === "DRAFT" ? "draft" : "pr");
     const working = agentSpaces(this.repo?.main).issues.get(i.key) ?? [], lead = liveAgent(working);
     // The extra fields of the setting: a long text (Refinement) gets a tab, a short value a row of Details.
-    const extras = (p?.extra ?? []).filter((x) => x.md);
-    const long = extras.filter((x) => x.text.length > 80 || x.text.includes("\n")), brief = extras.filter((x) => !long.includes(x));
+    const release = p?.release ?? [];
+    const titles = release.filter(x => /title$/i.test(x.name.trim()));
+    const notes = release.filter(x => !titles.includes(x));
+    const extras = (p?.extra ?? []).filter(x => x.md && !release.some(r => r.id === x.id));
+    const long = extras.filter(x => x.text.length > 80 || x.text.includes("\n")), brief = extras.filter(x => !long.includes(x));
     const files = !gh && p?.attachments?.length ? p.attachments : [];
-    const tabList = [["desc", "Description"], ...long.map((x) => [`x-${x.ph}`, x.name]), ...(files.length ? [["files", "Attachments", files.length]] : []), ["activity", "Activity", p ? p.md.count : null]];
+    const tabList = [["desc", "Description"], ...(release.length ? [["release", "Release"]] : []), ...long.map((x) => [`x-${x.ph}`, x.name]), ...(files.length ? [["files", "Attachments", files.length]] : []), ["activity", "Activity", p ? p.md.count : null]];
     // The picked tab stays while the issues change; an issue without it shows its description.
     const tab = tabList.some(([id]) => id === this.pageTab) ? this.pageTab : "desc";
     const pickTab = (id, cx) => { this.pageTab = id; this.typing = false; cx.notify(this.pageView); };
@@ -1062,12 +1177,12 @@ export default class SpaceIssues extends View {
         .child(div().min_w(0).truncate().child(m.sprint.name)), "sprint"],
       // Jira: a click opens the Fix version menu (version-menu.js); GitHub has no versions.
       !gh && ["Fix versions", h_flex().id("fix-versions").flex_wrap().gap(4).items_center().cursor_pointer().tooltip("Click to set the Fix versions")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.openField(i, "fixVersions"))
+        .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); this.fieldAt = event.position; }).on_click(() => this.openField(i, "fixVersions"))
         .children(m.versions?.length ? m.versions.map((v) => k.tag(v.name, v.released ? t.ansi2 : t.accent)) : [div().text_color(t.dim).child(!p ? "…" : "None · click to set")]), "version"],
       m.affects?.length && ["Affects", tags(m.affects, t.muted), "version"],
       // Jira: a click opens the Components menu (field-menu.js).
       !gh && ["Components", h_flex().id("issue-components").flex_wrap().gap(4).items_center().cursor_pointer().tooltip("Click to set the Components")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.openField(i, "components"))
+        .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); this.fieldAt = event.position; }).on_click(() => this.openField(i, "components"))
         .children(m.components?.length ? m.components.map((c) => k.tag(c, t.ansi5)) : [div().text_color(t.dim).child(!p ? "…" : "None · click to set")]), "component"],
       f.labels?.length && ["Labels", h_flex().flex_wrap().gap(4).children(f.labels.map((l) => k.label(l))), "tag"],
       due && ["Due", div().text_color(due.late || due.soon ? dueColor : t.foreground).child(due.text), "calendar"],
@@ -1081,11 +1196,19 @@ export default class SpaceIssues extends View {
     const side = [
       k.agents(working, (id) => this.go(id)),
       details,
-      sub.length > 0 && k.section("Sub-tasks", v_flex().gap(4).children(sub.map((x) => h_flex().gap(6).items_center().text_size(fs.meta).min_w(0)
-          .child(icon(x.done ? "done" : "circle", x.done ? t.ansi2 : t.dim, 13))
-          .child(div().flex_none().text_color(t.dim).child(x.key))
-          .child(div().min_w(0).truncate().when(x.done, (e) => e.line_through().text_color(t.muted)).child(x.summary)))),
-        div().text_size(fs.tiny).text_color(t.dim).child(`${sub.filter((x) => x.done).length} of ${sub.length}`)),
+      sub.length > 0 && k.section("Subtasks", v_flex().gap(6)
+        .child(h_flex().h(4).w_full().rounded_full().bg(t.raised).overflow_hidden()
+          .child(div().h(4).rounded_full().bg(t.ansi2).w((100 * sub.filter(x => x.done).length / sub.length) + "%")))
+        .children(sub.map(x => v_flex().id("sub-" + x.key).gap(3).px(7).py(6).rounded(6).bg(t.surface)
+          .when(!gh, e => e.cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Open " + x.key + " in Jira")
+            .on_click(() => openUrl(browse({ site: i.site, key: x.key }))))
+          .child(h_flex().items_center().gap(5).text_size(fs.tiny)
+            .child(icon(x.done ? "done" : "circle", x.done ? t.ansi2 : t.dim, 13))
+            .child(div().text_color(t.accent).child(x.key))
+            .child(div().flex_1().min_w(0).truncate().text_color(x.done ? t.ansi2 : t.muted).child(x.status ?? ""))
+            .when(Boolean(x.assignee), e => e.child(div().max_w(100).truncate().text_color(t.dim).child(x.assignee))))
+          .child(div().text_size(fs.meta).whitespace_normal().when(x.done, e => e.line_through().text_color(t.muted)).child(x.summary)))),
+        div().text_size(fs.tiny).text_color(t.dim).child(sub.filter(x => x.done).length + " of " + sub.length)),
       p?.relations?.length > 0 && k.section("Relations", v_flex().gap(4).children(p.relations.map((x, n) => v_flex().id(`rel-${n}`).gap(1).min_w(0).text_size(fs.meta)
           .child(div().text_size(fs.tiny).text_color(/block/.test(x.label) && !x.done ? t.ansi1 : t.dim).child(x.label))
           .child(h_flex().gap(6).items_center().min_w(0)
@@ -1134,22 +1257,24 @@ export default class SpaceIssues extends View {
     const actRunning = actRun?.status === "running" || actRun?.status === "awaiting_verification";
     const actBtn = () => {
       if (!this.hasActionsFor(i) && !actRun) return null;
+      const rememberAction = (event, cx) => { cx.stop_propagation(); this.actionAt = event.position; };
       const openAct = () => openActionsMenu("issues", {
         key: i.key, site: i.site, repo: i.repo ?? "", isGh: gh, issue: i,
         spaceId: this.fileSpace()?.id ?? null, repoMain: this.repo?.main ?? null, repoOn: this.repo?.on ?? null,
-      });
-      if (!actRunning) return k.button("issue-actions", "Actions", openAct, { icon: "zap" });
+      }, this.actionAt);
+      if (!actRunning) return button(t, "issue-actions", "Actions", openAct, { icon: "zap" }).on_mouse_down("left", rememberAction);
       const label = (actRun.steps?.length ?? 0) > 1 ? `Actions · ${actRun.stepIndex + 1}/${actRun.steps.length}` : "Actions…";
       return h_flex().id("issue-actions").h(30).px(12).gap(6).flex_none().items_center().rounded(8)
         .text_size(12).font_medium().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
         .cursor_pointer().hover((s) => s.bg(tint(t.accent, "2e")))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_mouse_down("left", rememberAction)
         .on_click(() => openAct())
         .child(svg(SPINNER).size(13).flex_none().text_color(t.accent).spin(900))
         .child(label);
     };
     const actBanner = this.actionBanner(t, i, runKey, actRun);
-    const mainBody = !p ? [div().p(10).text_color(this.pageError ? t.ansi1 : t.dim).child(this.pageError ?? "Loading the description and comments…")]
+    const mainBody = !p ? [this.pageError ? div().p(10).text_color(t.ansi1).child(this.pageError)
+      : loadingRow(t, "issues", "Loading the description and comments…").p(10)]
       : tab === "activity" ? [
         ...(timeline.length ? timeline : [div().py(6).text_size(fs.meta).text_color(t.dim).child("No comments yet.")]),
         ...(p.md.count > COMMENTS ? [div().pl(38).text_size(fs.meta).text_color(t.dim).child(`Older comments are in ${home(i)}.`)] : []),
@@ -1157,11 +1282,16 @@ export default class SpaceIssues extends View {
         ...(!gh ? [this.composer(t, i)] : []),
       ]
       : tab === "files" ? [this.attachments(t, i, files)]
+      : tab === "release" ? [
+        ...titles.map(x => div().w_full().min_w(0).whitespace_normal().text_size(fs.title + 3)
+          .font_medium().text_color(t.foreground).child(x.text)),
+        ...notes.map(x => fullPanel("release-" + i.key + "-" + x.id, x.long, x.md)),
+      ]
       : tab.startsWith("x-") ? long.filter((x) => `x-${x.ph}` === tab).map((x) => fullPanel(`extra-${i.key}-${x.ph}`, x.long, x.md))
       : [fullPanel(`desc-${i.key}`, p.md.descLong, p.md.description || "_No description._")];
     const actButton = actBtn();
     return pageLayout({
-      id: "issue-detail", t, wide: (this.only ? this.pageW : this.width) >= PAGE_WIDE, nav,
+      id: "issue-detail", t, nav, layout: this.detailLayout ??= {}, width: this.only ? this.pageW : this.width,
       actions: [
         // Fetches this issue again: fields, comments, pull requests.
         iconButton(t, "issue-refresh", "refresh", (cx) => this.load(i, cx), { spin: Boolean(this.pageLoading), tooltip: "Refresh this issue" }),
@@ -1169,6 +1299,13 @@ export default class SpaceIssues extends View {
         ...(!gh ? [this.moveButton(t, i, f.status?.name)] : []),
         ...(actButton ? [actButton] : []),
         k.button("issue-open", `Open in ${home(i)}`, () => openUrl(browse(i))),
+        ...(pilotEnabled ? [button(t, "issue-pilot", inPilot ? "In Pilot" : "Send to Pilot", (cx) => {
+          this.stageForPilot([{ ...i, fields: { ...i.fields, ...f } }]);
+          cx.notify(this.pageView);
+        }, {
+          disabled: inPilot || (!p && !this.pageError),
+          tooltip: inPilot ? "Already queued or active in Pilot" : "Add this issue to Pilot staging",
+        }).on_mouse_down("left", (_e, cx) => cx.stop_propagation())] : []),
         ...(lead ? [
           ...(this.repo && p ? [k.button("issue-agent", "Start another", () => this.dispatch(i, p))] : []),
           k.button("issue-go", `Go to agent · ${AGENT_STATUS[lead.status]?.[0] ?? "idle"}`, () => this.go(lead.id), { primary: true, icon: "bot" }),
@@ -1303,7 +1440,12 @@ export default class SpaceIssues extends View {
   }
 
   // The comment box of a Jira page: a text area and Comment (Ctrl+Enter). Kept per copy.
-  makeCommentBox() {
+  makeCommentBox(cx) {
+    this.composerFocus = cx.focus_handle();
+    if (!mentionsBound) {
+      cx.bind_keys(mentionBindings);
+      mentionsBound = true;
+    }
     this.commentBox = TextareaState.new({ placeholder: "Add a comment…", value: "", rows: 4 });
     this.commenting = false; this.commentError = ""; this.typing = false;
     // The downloads of the Attachments tab: Map("<KEY>:<id>" -> { state, note }), the folder of each issue, one batch at a time.
@@ -1354,7 +1496,10 @@ export default class SpaceIssues extends View {
       let users = [], error = "";
       try { users = await mentionable(i.site, i.key, q); } catch (e) { error = String(e?.message ?? e).slice(0, 200); }
       if (seq !== this.atSeq || !this.atUser) return;
-      this.atUser.users = users; this.atUser.error = error; this.atUser.at = 0; cx.notify(this.pageView);
+      const selected = this.atUser.users?.[this.atUser.at]?.id;
+      this.atUser.users = users; this.atUser.error = error;
+      this.atUser.at = Math.max(0, users.findIndex(u => u.id === selected));
+      cx.notify(this.pageView);
     });
   }
   // Puts "@Name " in the place of the typed "@name"; Comment sends it as a Jira mention.
@@ -1365,6 +1510,8 @@ export default class SpaceIssues extends View {
     this.atUser = null; this.atSeq++;
     this.named.set(u.name, u.id);
     this.commentBox.set_value(`${text.slice(0, m.start)}@${u.name} ${text.slice(m.end)}`);
+    const cursor = m.start + u.name.length + 2;
+    this.commentBox.set_selected_range({ start: cursor, end: cursor });
     // A click on a row takes the keyboard from the box: give it back after the click.
     const refocus = () => { try { this.commentBox.focus(); } catch { /* not shown */ } };
     refocus();
@@ -1385,13 +1532,28 @@ export default class SpaceIssues extends View {
     });
     return { text: out, people };
   }
+  mentionKey(key, cx) {
+    const m = this.atUser;
+    if (!m?.users?.length) return;
+    cx.stop_propagation();
+    if (key === "enter" || key === "tab") return this.pickMention(m.users[m.at], cx);
+    if (key === "escape") {
+      this.atUser = null;
+      this.atSeq++;
+    } else {
+      const count = m.users.length;
+      m.at = (m.at + (key === "down" ? 1 : -1) + count) % count;
+    }
+    cx.notify(this.pageView);
+  }
+
   mentionList(t) {
     const m = this.atUser, users = m.users ?? [];
     const box = v_flex().id("mention-list").gap(1).p(4).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(fs.meta);
     if (!users.length) return box.child(div().px(6).py(3).text_color(m.error ? t.ansi1 : t.dim)
       .child(m.error ? `The search failed: ${m.error}` : m.users ? `No one matches @${m.q}.` : "Searching people…"));
     return box.children(users.map((u, n) => h_flex().id(`mention-${n}`).gap(6).items_center().px(6).py(3).rounded(6).min_w(0)
-      .when(n === m.at, (e) => e.bg(t.hover))
+      .when(n === m.at, (e) => e.bg(tint(t.accent, "33")).text_color(t.accent).font_medium())
       .cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.pickMention(u, cx))
       .child(avatar(u.name, t, 18))
@@ -1401,18 +1563,18 @@ export default class SpaceIssues extends View {
   composer(t, i) {
     const send = (cx) => this.sendComment(i, cx);
     return v_flex().id(`compose-${i.key}`).gap(6).pl(38)
-      // The list's press handler must not take the keyboard from the box. Only Ctrl+Enter stops here:
-      // a stopped key never reaches the box as text (this.typing keeps the page's keys out).
+      .track_focus(this.composerFocus)
+      // Scope actions to the focused editor while suggestions are visible.
+      .when(Boolean(this.atUser?.users?.length), el => {
+        el.key_context("IssuesMentionPicker");
+        for (const { action, keystroke } of mentionBindings) {
+          el.on_action(action, (_event, cx) => this.mentionKey(keystroke, cx));
+        }
+        return el;
+      })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_key_down((e, cx) => {
-        const md = e.modifiers ?? {}, list = this.atUser?.users ?? [];
-        // The list of people takes ↑ ↓, Enter, Tab and Esc while it shows names.
-        if (list.length && !md.control && !md.platform && !md.alt) {
-          const m = this.atUser;
-          if (e.key === "down" || e.key === "up") { m.at = (m.at + (e.key === "down" ? 1 : list.length - 1)) % list.length; cx.notify(this.pageView); cx.stop_propagation(); return; }
-          if (e.key === "enter" || e.key === "tab") { this.pickMention(list[m.at], cx); cx.stop_propagation(); return; }
-          if (e.key === "escape") { this.atUser = null; this.atSeq++; cx.notify(this.pageView); cx.stop_propagation(); return; }
-        }
+        const md = e.modifiers ?? {};
         if (e.key === "enter" && (md.control || md.platform)) { send(cx); cx.stop_propagation(); }
       })
       .when(Boolean(this.reply), (e) => e.child(h_flex().gap(6).items_center().min_w(0).px(8).py(4).rounded(6).bg(tint(t.accent, "14")).text_size(fs.meta)
@@ -1586,7 +1748,7 @@ export default class SpaceIssues extends View {
 
   // The Fix versions or Components menu of a Jira issue: a popup of this mod (field-menu.js).
   openField(i, field) {
-    openOverlay({ mod: "issues", kind: "popup", width: 300, props: { dialog: "field", field, site: i.site, key: i.key } });
+    openOverlay({ mod: "issues", kind: "popup", width: 300, at: this.fieldAt, props: { dialog: "field", field, site: i.site, key: i.key } });
   }
 
   render(cx) {
@@ -1604,7 +1766,7 @@ export default class SpaceIssues extends View {
       const now = activeSpace()?.id ?? null;
       if (this.onlySpace === undefined) this.onlySpace = now;
       else if (now !== this.onlySpace) { try { cx.timer.after(0, () => closeOverlay(props().overlay)); } catch { /* closes on the next change */ } }
-      return pageDialog("issue-dialog", this.handle, this.pageView, { mod: "issues",
+      return pageDialog("issue-dialog", this.handle, this.pageView, { mod: props()?.from === "pilot" ? null : "issues",
         step: (by, cx) => this.step(by, cx), key: (e, cx) => this.pageKey(e, cx), typing: () => this.typing,
         width: (w, cx) => { const was = this.pageW >= PAGE_WIDE; this.pageW = w; if (was !== (w >= PAGE_WIDE)) cx.notify(this.pageView); },
       });
@@ -1633,8 +1795,18 @@ export default class SpaceIssues extends View {
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
       .child(div().font_medium().child(g.label)).child(div().child(g.count));
-    const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns() };
+    const pilotActive = isPilotEnabled(shared("herdr-mods.disabled"));
+    const pilotKeys = pilotActive ? this.pilotKeys() : [];
+    const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns(), selectMode: pilotActive && this.selectMode, selectedKeys: this.selectedKeys, pilotActive, pilotKeys };
     const issue = (key) => this.issues.find((x) => x.key === key);
+    const sendToPilot = (cx) => {
+      const picked = [...this.selectedKeys].map((k) => issue(k)).filter(Boolean);
+      if (!picked.length) return;
+      this.stageForPilot(picked);
+      this.selectedKeys.clear();
+      this.selectMode = false;
+      cx.notify();
+    };
     // A plain list, built once per render. A virtual list calls its row builder for every
     // frame drawn (hovering included), which made hovering lag; this one runs no script
     // between renders. SHOWN caps what a render builds.
@@ -1643,9 +1815,20 @@ export default class SpaceIssues extends View {
       .when(items.length > 0, (e) => e.child(v_flex().id("issue-list").w_full().flex_1().min_h(0).px(6).pb(6).overflow_y_scrollbar().track_scroll(this.listScroll)
         .on_scroll_wheel((_e, cx) => this.scheduleScrollCheck(cx))
         .children(items.map((i) => (i.group ? heading(i.group) : this.row(i, s).id(i.key)
-          .on_click((_e, cx) => { const x = issue(i.data.key); if (x) { this.handle.focus(); this.pick(x, cx); } })
+          .on_click((_e, cx) => {
+            const x = issue(i.data.key);
+            if (!x) return;
+            this.handle.focus();
+            if (s.selectMode) {
+              if (this.selectedKeys.has(x.key)) this.selectedKeys.delete(x.key);
+              else this.selectedKeys.add(x.key);
+              cx.notify();
+              return;
+            }
+            this.pick(x, cx);
+          })
           // Right-click: Move, Open, Start agent, Copy key (row-menu.js).
-          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rowMenu(i.data.key); })
+          .on_mouse_down("right", (event, cx) => { cx.stop_propagation(); this.rowMenu(i.data.key, event.position); })
           .on_hover((on, cx) => {
             if (!on) { if (this.hovered === i.data.key) this.hovered = null; return; }
             this.hovered = i.data.key; const x = issue(i.data.key); if (x) this.prefetch(x, cx);
@@ -1661,7 +1844,9 @@ export default class SpaceIssues extends View {
       .when(total > SHOWN, (e) => e.child(div().px(10).py(4).text_size(fs.meta).text_color(t.dim).child(`Showing ${SHOWN} of ${total}: search to narrow`)))
       .when(this.capped && items.length > 0, (e) => e.child(div().px(10).py(4).text_size(fs.meta).text_color(t.dim).child(`Showing the first 500 issues by ${sortBy()}, ${sortDir() === "asc" ? "ascending" : "descending"}`)))
       .when(!items.length, (e) => e.child(v_flex().p(12).gap(8).items_start()
-        .child(div().text_color(this.error ? t.ansi1 : t.dim).child(empty))
+        .child(!this.error && !this.signIn && (this.loading || (this.issues.length > 0 && this.filter === "mentioned" && this.mentionsLoading))
+          ? loadingRow(t, "issues", empty)
+          : div().text_color(this.error ? t.ansi1 : t.dim).child(empty))
         .when(unlinked, (e) => e.child(toggle("link-empty", "Link this space", false, () => openLinkDialog("issues"))))
         .when(Boolean(this.signIn), (e) => e
           .child(div().text_size(fs.meta).text_color(t.muted).child(`Connect in Link space (email and a classic API token, stored in ${STORE[platform()]}), or set JIRA_EMAIL and JIRA_API_TOKEN, then Refresh.`))
@@ -1679,19 +1864,27 @@ export default class SpaceIssues extends View {
       .on_click((_e, cx) => this.pickReopened(cx))
       .child("Reopened")
       .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
-    // A wrapped row: the sprint chips go under the filters in a narrow panel. GitHub has no sprints.
+    // Keep list presentation separate from issue filters.
     const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
     const sortLabel = (id, label) => (curSort === id ? `${label} ${curDir === "asc" ? "↑" : "↓"}` : label);
-    const filters = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
+    const scope = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
       this.filter = id;
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
-    }, t))
+    }, t, true, this.width < 440))
       .when(watching, (e) => e
         .child(chip(t, "sprint-current", "Sprint", this.sprint === "current", (cx) => this.pickSprint("current", cx)))
         .child(chip(t, "sprint-next", "Next sprint", this.sprint === "next", (cx) => this.pickSprint("next", cx)))
         .child(chip(t, "repo", "Repo", repoFilter(), (cx) => this.pickRepo(cx))
           .tooltip(repoFilter() && this.repoNames.length ? `Jira components: ${this.repoNames.join(", ")}` : "Only the issues of this repository: its Jira component (the folder name, or the components line of .herdr/jira.toml)"))
         .child(reopenedChip))
+      .when(watching, e => e
+        .child(this.facetButton(t, "components"))
+        .child(this.facetButton(t, "fixVersions"))
+        .when(Object.values(this.selection).some(values => values.length), row => row.child(
+          button(t, "clear-facets", "Clear both", () => {
+            for (const field of Object.keys(facets)) setShared(this.facetKey(field), null);
+          }, { kind: "link", small: true }))));
+    const presentation = h_flex().w_full().flex_wrap().gap(8).items_center().rounded(8).p(6).bg(t.surface)
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Group"))
         .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false)))
@@ -1759,13 +1952,34 @@ export default class SpaceIssues extends View {
           .when(Boolean(this.repo?.on), (e) => e.child(machineChip(t, this.repo.on)))
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.issues.length ? `${source} · Refreshing…` : source))
           .when(wide, (e) => e.child(search.w(220)))
+          .when(pilotActive, (e) => e.child(chip(t, "pilot-select", this.selectMode ? "Done" : "Select", this.selectMode, (cx) => {
+            this.selectMode = !this.selectMode;
+            if (!this.selectMode) this.selectedKeys.clear();
+            cx.notify();
+          }).tooltip("Select issues to send to Pilot Staging")))
           .child(iconButton(t, "refresh", "refresh", (cx) => this.refresh(cx), { spin: this.loading, tooltip: "Refresh" }))
-          .child(iconButton(t, "settings", "settings", () => openSettings("issues"), { tooltip: "Link space and prompts" }))
+          .child(iconButton(t, "settings", "settings", () => openSettings("issues", this.settingsAt), { tooltip: "Link space and prompts" })
+            .on_mouse_down("left", (event) => { this.settingsAt = event.position; }))
           .when(Boolean(overlay) && !dock, (e) => e.child(close)))
         .when(!wide, (e) => e.child(search.w_full()))
-        .child(filters))
+        .child(scope)
+        .child(presentation))
       .when(Boolean(this.error && this.issues.length), (e) => e.child(div().px(14).py(4).text_size(fs.meta).text_color(t.ansi1).child(this.error)))
-      .child(v_flex().flex_1().min_h(0).child(list))
+      .when(this.loading && this.issues.length > 0, e => e.child(
+        loadingRow(t, "issues", "Refreshing Issues", this.loadProgress).px(14).py(8)))
+      .child(this.loading && !this.issues.length && !this.error && !this.signIn
+        ? loadingPanel(t, "issues", "Loading Issues", this.loadProgress.detail, {
+          ...this.loadProgress, stages: ["Read workspace", "Find projects", "Fetch issues"],
+        })
+        : v_flex().flex_1().min_h(0).child(list))
+      .when(s.selectMode, (e) => e.child(
+        h_flex().id("pilot-stage-bar").flex_none().px(12).py(8).gap(8).items_center()
+          .border_t_1().border_color(t.border).bg(t.surface)
+          .child(div().flex_1().text_size(fs.meta).font_medium().text_color(t.foreground)
+            .child(`${this.selectedKeys.size} selected`))
+          .child(button(t, "pilot-clear", "Clear", (cx) => { this.selectedKeys.clear(); this.selectMode = false; cx.notify(); }, { disabled: this.selectedKeys.size === 0 }))
+          .child(button(t, "pilot-send", "Send to Pilot", sendToPilot, { kind: "primary", disabled: this.selectedKeys.size === 0 })),
+      ))
       .child(kit(t).footer([[["↑", "↓"], "move"], ...(tree ? [[["←", "→"], "fold"]] : []), [["↵"], "open"], ...(overlay ? [[["Esc"], "close"]] : [])])))));
   }
 
@@ -1787,3 +2001,5 @@ export default class SpaceIssues extends View {
 
 
 }
+
+export default withDialog(SpaceIssues, "issues");

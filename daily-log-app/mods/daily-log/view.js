@@ -1,3 +1,4 @@
+import { loadingRow, loadingPanel } from "./loading.js";
 // The panel of the Daily Log: a header with the day, a band with the totals, and 1 card for each
 // repository of the day (sessions, commits, uncommitted changes), then the "Other" card.
 // main.js gives the model: { day, loading, error, at, hidden, open, ui }.
@@ -115,9 +116,7 @@ function statsBand(t, m) {
   const band = h_flex().px(16).py(12).gap(22).flex_none().items_center().flex_wrap().border_b_1().border_color(t.border).bg(t.surface);
   if (!d) {
     if (!m.loading) return band.child(div().text_color(t.dim).text_size(12).child("No data for this day. Click Refresh to read it again."));
-    return band.child(h_flex().gap(8).items_center().text_color(t.muted).text_size(12)
-      .child(svg(SVG("spinner")).size(14).spin(900))
-      .child("Reading the agent sessions and Git…"));
+    return band;
   }
   return band
     .child(stat(t, "repo", num(d.totals.repos), d.totals.repos === 1 ? "repository" : "repositories", t.accent))
@@ -149,9 +148,7 @@ function summaryCard(t, m) {
       .when(Boolean(sm.meta) && !sm.running, (e) => e.child(div().text_size(11).text_color(t.dim).child(sm.meta))));
   if (folded) return card;
   if (sm.running) {
-    card.child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
-      .child(svg(SVG("spinner")).size(14).spin(900))
-      .child(`${sm.engine} writes the notes of the day. This takes about 30 seconds.`));
+    card.child(loadingRow(t, "daily-log", `${sm.engine} writes the notes of the day. This takes about 30 seconds.`));
   }
   if (sm.error) card.child(div().w_full().text_size(12).text_color(t.blocked).child(sm.error));
   if (sm.text) card.child(div().w_full().text_size(13).child(TextView.markdown(`dl-summary-${m.start}`, sm.text).selectable(true)));
@@ -340,6 +337,11 @@ export function panelView(t, m) {
   return v_flex().id("daily-log").size_full().min_h(0).rounded(10).overflow_hidden()
     .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
     .child(header(t, m))
-    .child(statsBand(t, m))
-    .child(body);
+    .when(Boolean(m.day) || !m.loading, e => e.child(statsBand(t, m)))
+    .when(m.loading && Boolean(m.day), e => e.child(loadingRow(t, "daily-log", "Refreshing Daily Log", {
+      ...m.progress, stages: [],
+    }).px(16).py(8)))
+    .child(m.loading && !m.day && !m.error
+      ? loadingPanel(t, "daily-log", "Loading Daily Log", m.progress?.detail, m.progress)
+      : body);
 }

@@ -1,6 +1,7 @@
+import { withDialog, openOverlay, openPanelDialog } from "./resizable-dialog.js";
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, layouts, settings, props, appHome, readTextFile, watchFolder, nextCommand, notify, keys } from "herdr";
+import { spaces, panes, run, closeOverlay, theme, window, shared, setShared, layout, layouts, settings, props, appHome, readTextFile, watchFolder, nextCommand, notify, keys } from "herdr";
 import * as fs from "fs/promises";
 import * as api from "herdr";
 import { atEvent, buildPlacementMenu, canMove, dispatchPowerDockAction, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu, shownPanel } from "./bar-bridge.js";
@@ -398,7 +399,7 @@ function showTab(mod, name) {
   return run("tab.new", { name, mod });
 }
 
-export default class Tabs extends View {
+class Tabs extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     const p = (given && Object.keys(given).length ? given : props()) || {};
@@ -476,6 +477,10 @@ export default class Tabs extends View {
       for (;;) {
         const c = await nextCommand();
         if (this.pd?.handle(c, cx)) continue;
+        if (String(c).startsWith("frame-")) {
+          this.frameAction(String(c).slice(6));
+          continue;
+        }
         if (String(c).startsWith("pd-menu:")) {
           const id = c.split(":")[1];
           this.openPinMenu({ id }, barButtons().pinned.includes(id));
@@ -660,7 +665,10 @@ export default class Tabs extends View {
     const entry = [...BUILTIN, ...(this.entries ?? [])].find(e => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
-    const overlay = openOverlay({
+    const header = { ...title, owner: "tabs-dock", active: git?.active,
+      dock: canMove(api, shownPanel(id, git?.active)), toDock: this.s("toDock"), toSide: this.s(tab ? "toTab" : "toSide") };
+    this.frameHeader = header;
+    const overlay = openPanelDialog(content, header, {
       kind: "dialog", width: isGit ? 0.9 : 0.82, height: isGit ? 0.9 : 0.85,
       layout: { type: "column", children: [
         { id: "panel-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "tabs-dock", props: title } },
@@ -1097,13 +1105,25 @@ export default class Tabs extends View {
       }))));
   }
 
-  dialogToSide() {
+  frameAction(action) {
+    const h = this.frameHeader;
+    if (!h || shared(KEY_PANEL_DIALOG)?.panel !== h.panel) return;
+    if (action === "side") return this.dialogToSide(h);
+    if (action === "dock") return dispatchPowerDockAction(api, { panelId: shownPanel(h.panel, h.active), action: "move-tab" });
+    const tab = h.git?.children[Number(action.slice(4))];
+    if (tab) {
+      this.closeDialog();
+      this.openDialog(h.panel, h.git, null, tab.id);
+    }
+  }
+
+  dialogToSide(p = this.props) {
     this.closeDialog();
-    const tab = this.props.tab;
+    const tab = p.tab;
     if (tab?.mod) return showTab(tab.mod, tab.name);
     const root = layout(), panel = find(root, "panel") ?? find(root, "panel-body");
-    if (this.props.git) run("layout.select", { stack: "changes", child: this.props.git.active });
-    run("layout.select", { stack: "panel-body", child: this.props.panel });
+    if (p.git) run("layout.select", { stack: "changes", child: p.git.active });
+    run("layout.select", { stack: "panel-body", child: p.panel });
     if (panel) run("layout.show", { id: panel.id });
   }
 
@@ -1545,3 +1565,5 @@ export default class Tabs extends View {
       .child(right);
   }
 }
+
+export default withDialog(Tabs, "tabs-dock");

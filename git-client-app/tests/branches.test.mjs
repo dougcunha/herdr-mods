@@ -133,6 +133,20 @@ assert.throws(() => G.commandsFor({ type: "stashDrop", ref: "--all" }), /stash/)
 const labels = (target) => G.menuFor(target, ctx()).filter((i) => !i.separator).map((i) => i.label);
 assert.deepEqual(labels({ kind: "remoteConfig", remote: { name: "origin", url: remote } }), ["Fetch origin", "Rename remote…", "Change URL…", "Remove remote…", "Copy URL"]);
 const linked = { kind: "worktree", worktree: { path: "/x", branch: "b", main: false, locked: true }, current: false };
+const removal = (target) => G.menuFor(target, ctx()).find((i) => i.action?.type === "removeWorktree").action;
+const mergedRemoval = removal({ ...linked, worktree: { ...linked.worktree, locked: false, head: head() }, mergedInto: "main" });
+assert.equal(mergedRemoval.head, head());
+assert.deepEqual(G.dialogFor(mergedRemoval, ctx()).checks.map((c) => [c.id, c.value]), [["force", false], ["deleteLocal", false]]);
+assert.deepEqual(G.dialogFor(removal(linked), ctx()).checks.map((c) => c.id), ["force"]);
+const mergedBranch = { name: "b", mergedInto: ["main"] };
+const tracking = { name: "origin/b", remote: "origin", branch: "b", hash: head() };
+assert.equal(R.removalRemote(mergedBranch, []), null);
+assert.equal(R.removalRemote({ ...mergedBranch, upstream: "origin/main" }, [tracking]), null);
+assert.equal(R.removalRemote({ ...mergedBranch, mergedInto: [] }, [tracking]), null);
+const remoteRef = R.removalRemote(mergedBranch, [tracking]);
+const remoteRemoval = removal({ ...linked, mergedInto: "main", remoteRef });
+assert.deepEqual(G.initialValues(remoteRemoval, ctx()), { force: false, deleteLocal: false, deleteRemote: false });
+assert.ok(G.dialogFor(remoteRemoval, ctx()).checks[2].label.includes("origin/b"));
 assert.deepEqual(labels(linked), ["Open in the client", "Open in a space", "Unlock", "Remove worktree…", "Copy path", "Copy branch name"]);
 assert.deepEqual(G.menuFor(linked, ctx()).slice(0, 2).map((i) => i.action), [
   { type: "showWorktree", path: "/x" },

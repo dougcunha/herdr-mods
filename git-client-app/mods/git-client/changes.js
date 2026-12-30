@@ -1,3 +1,4 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The Changes tab: the files in conflict, staged and not staged, the diff of one of them with its
 // hunks, and the commit box (amend, commit all, push after, AI message).
 import { div, svg } from "gpui-kit";
@@ -7,7 +8,7 @@ import { draftsDir, formatRecoveryBanner } from "./panel-bridge.js";
 import { draftKey, invalidateQuotaCache, readDraft } from "./draft-store.js";
 import { createDraftWriter } from "./draft-writer.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { appHome, shared, writeTextFile, exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
+import { appHome, shared, writeTextFile, exec, readTextFile, theme, notify, setShared } from "herdr";
 import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, menuHeight, opPathArgs, opOf, OP_FILES, gitError, isImagePath, isSvgPath, parseUnmerged } from "./git.js";
 import { perform, openDialog, openErrorDialog, atEvent, openMergeTool } from "./act.js";
 import { describeError } from "./errors.js";

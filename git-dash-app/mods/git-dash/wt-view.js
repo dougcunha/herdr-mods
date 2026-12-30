@@ -5,14 +5,27 @@ import { run, panes, spaces, shared, setShared } from "herdr";
 import { candidates, findMains, readGroup, rereadGroup, rowActions, runActionSteps, showStep, dirty, isOld } from "./wt.js";
 import { progressUpdates } from "./refresh.js";
 import { samePath, mapLimit } from "./git.js";
-import { icon, mono, pill, searchBox, busy, filterChip, smallButton, tint } from "./ui.js";
+import { loadingPanel } from "./loading.js";
+import { icon, mono, pill, searchBox, filterChip, smallButton, tint } from "./ui.js";
 
 // The last result, for every copy: a dialog of the Dock is a new copy each time, and shows it at once.
 const KEY_CACHE = "git-dash.worktrees";
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "—";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return `${bytes.toFixed(i ? 1 : 0)} ${units[i]}`;
+}
+
 export const WT_STR = {
   en: {
     tabRepos: "Repositories", tabWorktrees: "Worktrees",
+    wtTotal: "Total size", wtPartial: "Partial size ({n} unavailable)",
+    deleteLocal: "Also delete the local branch",
+    deleteRemote: "Also delete remote branch",
+    a_removeDeleteRemote: "Remove + delete remote branch",
     wtScanning: "Looking for worktrees… {done}/{total}", wtReading: "Reading worktrees…",
     wtSummary: "{n} worktrees in {r} repositories", wtNone: "No worktree found.",
     wtNoneHint: "Cleanup Dash looks in the repositories of its folders and of Repo Launcher.",
@@ -41,6 +54,10 @@ export const WT_STR = {
   },
   pt: {
     tabRepos: "Repositórios", tabWorktrees: "Worktrees",
+    wtTotal: "Tamanho total", wtPartial: "Tamanho parcial ({n} sem medição)",
+    deleteLocal: "Também apagar a branch local",
+    deleteRemote: "Também apagar a branch remota",
+    a_removeDeleteRemote: "Remover + apagar branch remota",
     wtScanning: "Procurando worktrees… {done}/{total}", wtReading: "Lendo worktrees…",
     wtSummary: "{n} worktrees em {r} repositórios", wtNone: "Nenhum worktree encontrado.",
     wtNoneHint: "O Cleanup Dash procura nos repositórios das pastas dele e do Repo Launcher.",
@@ -247,11 +264,19 @@ export class WtTab {
         .child(svg(icon("spinner")).size(12).flex_none().text_color(t.accent).spin(900))
         .child(`${label} · ${this.s("running")}`);
     } else if (ask) {
-      const a = ask.action;
+      const a = ask.deleteRemote ? (ask.deleteLocal ? ask.action.withBoth : ask.action.withRemote)
+        : ask.deleteLocal ? ask.action.withLocal : ask.action;
       main = v_flex().gap(6).p(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
         .child(div().text_size(11).text_color(t.muted).child(this.s("confirm")))
         .when(Boolean(a.warn), (e) => e.child(div().text_size(11).text_color(t.ansi1)
           .child(this.s(a.warn, { n: w.baseAhead, base: baseName }))))
+        .when(Boolean(ask.action.withLocal), (e) => e.child(h_flex().child(
+          smallButton(t, key("wt-delete-local"), `${ask.deleteLocal ? "☑" : "☐"} ${this.s("deleteLocal")}`,
+            (cx) => { ask.deleteLocal = !ask.deleteLocal; cx.notify(); }, { tone: ask.deleteLocal ? "danger" : "" }))))
+        .when(Boolean(ask.action.withRemote), (e) => e.child(v_flex().gap(3)
+          .child(h_flex().child(smallButton(t, key("wt-delete-remote"), `${ask.deleteRemote ? "☑" : "☐"} ${this.s("deleteRemote")}`,
+            (cx) => { ask.deleteRemote = !ask.deleteRemote; cx.notify(); }, { tone: ask.deleteRemote ? "danger" : "" })))
+          .child(div().text_size(11).text_color(t.muted).child(ask.action.withRemote.remoteName))))
         .children(a.steps.map((s) => div().w_full().truncate().font_family(mono()).text_size(11).text_color(t.foreground).child(showStep(s))))
         .child(h_flex().gap(6)
           .child(smallButton(t, key("wt-run"), this.s("run"), (cx) => this.execute(g, w, a, cx), { tone: a.tone }))
@@ -295,6 +320,7 @@ export class WtTab {
         .child(div().flex_shrink_1().min_w(0).truncate().font_family(mono()).text_size(12).font_medium()
           .child(w.branch || this.s("detached")))
         .child(div().flex_1())
+        .child(div().flex_none().font_family(mono()).text_size(11).text_color(t.muted).child(formatBytes(w.bytes)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸")))
       .child(div().pl(16).truncate().text_size(11).text_color(t.dim).child(w.path))
       .when(Boolean(w.error), (e) => e.child(div().pl(16).text_size(11).text_color(t.ansi1).child(w.error)))
@@ -314,7 +340,13 @@ export class WtTab {
     const groups = [...this.groups.values()].sort((a, b) => a.name.localeCompare(b.name));
     const rows = groups.flatMap((g) => g.rows.map((w) => ({ g, w })));
     if (!rows.length) {
-      if (this.loading) return busy(t, this.progress.total ? this.s("wtScanning", this.progress) : this.s("wtReading"));
+      if (this.loading) {
+        const { done, total } = this.progress;
+        const detail = total && done < total ? this.s("wtScanning", this.progress) : this.s("wtReading");
+        return loadingPanel(t, "git-dash", this.s("tabWorktrees"), detail, {
+          pct: total ? 15 + 70 * done / total : 8,
+        });
+      }
       if (!this.paths().length && !this.host.roots.length) return emptyState(this.s("wtNoFolders"), this.s("wtNoFoldersHint"));
       if (!this.updated && !this.fresh) return this.host.refreshState(t);
       return this.host.refreshState(t, this.s("wtNone"), this.s("wtNoneHint"));
@@ -329,6 +361,9 @@ export class WtTab {
     const q = this.query.value().trim().toLowerCase();
     const hit = ({ g, w }) => !q || `${g.name} ${w.branch} ${w.path}`.toLowerCase().includes(q);
     const shown = rows.filter(tests[this.filter]).filter(hit);
+    const measured = shown.filter(({ w }) => Number.isFinite(w.bytes));
+    const unavailable = shown.length - measured.length;
+    const total = measured.length ? measured.reduce((sum, { w }) => sum + w.bytes, 0) : null;
     const chip = (id, color) => {
       const count = rows.filter(tests[id]).length;
       if (!count && id !== "all" && this.filter !== id) return null;
@@ -355,7 +390,11 @@ export class WtTab {
         .child(h_flex().flex_wrap().gap(4).children(chips)))
       .child(v_flex().id("wt-scroll").flex_1().min_h(0).overflow_y_scrollbar().border_t(1).border_color(t.border)
         .children(list)
-        .when(!shown.length, (e) => e.child(div().p(16).text_size(12).text_color(t.dim).child(this.host.s("noMatch")))));
+        .when(!shown.length, (e) => e.child(div().p(16).text_size(12).text_color(t.dim).child(this.host.s("noMatch")))))
+      .when(shown.length > 0, (e) => e.child(h_flex().flex_none().px(14).py(8).gap(8).items_center()
+        .border_t(1).border_color(t.border).text_size(12).font_medium()
+        .child(div().flex_1().min_w(0).truncate().child(unavailable ? this.s("wtPartial", { n: unavailable }) : this.s("wtTotal")))
+        .child(div().flex_none().font_family(mono()).text_color(t.accent).child(formatBytes(total)))));
   }
 }
 

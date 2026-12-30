@@ -1,0 +1,14 @@
+{
+  "place": "none",
+  "title": "Pilot",
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
+  "palette": [
+    {
+      "title": "Pilot",
+      "command": "mod.open",
+      "args": { "name": "pilot" },
+      "group": "PowerMods",
+      "words": "pilot batch waves tasks agents worktrees strategy orchestrator cleanup"
+    }
+  ]
+}

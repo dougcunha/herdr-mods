@@ -70,14 +70,6 @@ export function searchBox(t, id, state, { right = "", onClear } = {}) {
       .child(svg(icon("close")).size(11).text_color(t.muted))));
 }
 
-/** A centered spinner with a title and an optional hint, for loading states. */
-export function busy(t, title, detail = "") {
-  return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
-    .child(svg(icon("spinner")).size(22).flex_none().text_color(t.accent).spin(900))
-    .child(div().text_size(13).text_color(t.foreground).child(title))
-    .when(Boolean(detail), (e) => e.child(div().max_w(280).truncate().text_size(11).text_color(t.dim).child(detail)));
-}
-
 /** A selectable filter such as `Pending 5`. */
 export function filterChip(t, id, label, count, active, onClick, color) {
   return h_flex().id(id).h(26).px(10).gap(6).flex_none().items_center().rounded(8).text_size(12).cursor_pointer()

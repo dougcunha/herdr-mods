@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Skill Bundles",
-  "overlay": { "width": 1240, "height": 820 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "Skill Bundles", "command": "mod.open", "args": { "name": "skill-bundles" }, "group": "PowerMods", "words": "skills catalog links agents" }
   ]

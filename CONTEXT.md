@@ -107,6 +107,26 @@ _Avoid_: Dashboard, monitor
 The last lines of the screen of an agent as plain text, without empty lines and without the input box of the agent; it is a copy, not a live terminal.
 _Avoid_: Preview, output, log
 
+**Kit Version**:
+The one version of all mods, layouts and themes of this repository: `1.1.0`, or `1.1.0-beta.3` on the beta channel.
+_Avoid_: Setup version, prompt version (the number from before 1.0.0)
+
+**Update Channel**:
+The branch that a machine gets its Kit Version from: stable (`main`) or beta (`beta`).
+_Avoid_: Track, edition
+
+**Hotfix**:
+A Kit Version that corrects the stable channel without the work of the beta (`1.0.1`); the beta gets the same correction in its next version.
+_Avoid_: Patch release, cherry-pick
+
+**Promotion**:
+The step that makes the whole beta the next stable Kit Version, on both channels.
+_Avoid_: Merge, graduation
+
+**Return to Stable**:
+The change of a machine from a beta to an older stable Kit Version; it removes the mods that only the beta has and keeps the data.
+_Avoid_: Rollback, uninstall
+
 **Needs You**:
 The state of an agent that reports `blocked`: it stopped at a menu and cannot continue without the person. An agent that ends its turn with a question in prose does not need you in this sense; it is Done or Idle, and can have Loose Questions.
 _Avoid_: HIL, waiting (Waiting is an agent that waits for its own background work)

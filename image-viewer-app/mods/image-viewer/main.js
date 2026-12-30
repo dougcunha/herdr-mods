@@ -1,3 +1,5 @@
+import { loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // Shows one image file: fit to the pane, or zoomed with scrollbars. Opened by the Files panel.
 //
 // image() only loads paths inside the app folder (absolute paths and ".." do not load), so the
@@ -41,7 +43,7 @@ async function stage(src, dst) {
   return r.stdout.trim();
 }
 
-export default class ImageViewer extends View {
+class ImageViewer extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.files = Array.isArray(p.files) && p.files.length ? p.files.filter(Boolean) : (p.file ? [p.file] : []);
@@ -200,8 +202,8 @@ export default class ImageViewer extends View {
         .child(div().text_color(t.dim).child("Open an image from the Files panel, or choose files from disk."))
         .child(this.button("Open image…", "iv-empty-open", true, cx => this.openPicker(cx), t));
     } else {
-      const text = this.status === "loading" ? "Loading image…" : this.error;
-      body = div().flex_1().min_h(0).p(16).text_color(this.status === "error" ? t.ansi1 : t.dim).child(text);
+      body = this.status === "loading" ? loadingPanel(t, "image-viewer", "Loading image…")
+        : div().flex_1().min_h(0).p(16).text_color(t.ansi1).child(this.error);
     }
 
     // The visible area for the image: the pane minus the 42 px bar and the 10 px padding.
@@ -216,3 +218,5 @@ export default class ImageViewer extends View {
       .child(bar).child(body);
   }
 }
+
+export default withDialog(ImageViewer, "image-viewer", { width: 920, height: 0.85 });

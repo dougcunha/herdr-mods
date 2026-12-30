@@ -1,0 +1,162 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
+import {
+  buildStrategyPayload, buildStrategyPrompt, matchCatalogRepo,
+  extractJsonProposal, validateProposal, computeStrategyDiff, applyChangesToBatch,
+} from "../mods/pilot/strategy-model.js";
+
+test("AI Strategy preserves lockedFields, rejects disallowed providers, and builds diff", () => {
+  const b = createBatch({ title: "Draft" });
+  const t1 = addTaskToBatch(b, { source: "jira", key: "WIN-1", site: "s", title: "API change", lockedFields: ["command"] });
+  const t2 = addTaskToBatch(b, { source: "jira", key: "WIN-2", site: "s", title: "UI change" });
+
+  const raw = '```json\n' + JSON.stringify({
+    summary: "Run API first, then UI",
+    tasks: [
+      { id: t1.id, waveIndex: 1, provider: "codex", command: "SHOULD BE IGNORED", reason: "Backend specialist" },
+      { id: t2.id, waveIndex: 2, provider: "disallowed-bot", worktreeMode: "share", shareWithTaskId: t1.id, reason: "Needs API" },
+    ],
+  }) + '\n```';
+
+  const parsed = extractJsonProposal(raw);
+  const res = validateProposal(b, parsed, { allowedProviders: ["claude", "codex"] });
+  assert.equal(res.ok, true);
+  assert.equal(res.warnings.length, 1);
+
+  const diff = computeStrategyDiff(b, res.changes);
+  assert.equal(diff.length, 2);
+  assert.equal(diff[0].fields.some((f) => f.field === "command"), false);
+  assert.equal(diff[0].fields.some((f) => f.field === "provider" && f.to === "codex"), true);
+
+  applyChangesToBatch(b, res.changes);
+  assert.equal(t1.agent.provider, "codex");
+  assert.equal(t1.command.text, "/sdd-triar --jira WIN-1 --modo auto");
+  assert.equal(t2.worktree.mode, "share");
+  assert.equal(t2.worktree.shareWithTaskId, t1.id);
+  assert.equal(b.waves.length, 2);
+});
+
+test("AI Strategy rejects circular shareWithTaskId proposals", () => {
+  const b = createBatch({ title: "Draft" });
+  const t1 = addTaskToBatch(b, { source: "jira", key: "A-1", site: "s", title: "A" });
+  const t2 = addTaskToBatch(b, { source: "jira", key: "A-2", site: "s", title: "B" });
+
+  const res = validateProposal(b, {
+    tasks: [
+      { id: t1.id, worktreeMode: "share", shareWithTaskId: t2.id },
+      { id: t2.id, worktreeMode: "share", shareWithTaskId: t1.id },
+    ],
+  });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /circular/i);
+});
+
+test("AI Strategy payload, prompt, repo resolution, QA status, and hotfix routing", () => {
+  const b = createBatch({ title: "Smart Batch" });
+  const tQa = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-1",
+    site: "colibri.atlassian.net",
+    title: "[DConnect] Verify dashboard permissions",
+    status: "Ready to test",
+    components: ["DConnect"],
+  });
+  const tBug = addTaskToBatch(b, {
+    source: "jira",
+    key: "WIN-2",
+    site: "colibri.atlassian.net",
+    title: "[PIS] Crash on empty token",
+    issueType: "Emergency",
+    status: "Ready to start",
+  });
+  // Override preset/kind to ensure AI Strategy proposal applies them
+  tQa.kind = "impl";
+  tQa.command.preset = "sdd";
+  tBug.command.preset = "sdd";
+
+  const repoCatalog = [
+    { name: "dconnect", localPath: "D:/Projetos/dconnect", repoRemote: "github.com/acme/dconnect", machine: "local" },
+    { name: "pis", localPath: "D:/Projetos/pis", repoRemote: "", machine: "linux-dev" },
+  ];
+
+  const payload = buildStrategyPayload({
+    batch: b,
+    repoCatalog,
+    machines: [],
+    allowedProviders: ["claude", "codex"],
+    mode: "fast",
+    qaCommandTemplate: "/colibri-testar-tarefa {key}",
+  });
+  assert.equal(payload.repos[0].localPath, "D:/Projetos/dconnect");
+  assert.equal(payload.qaCommandTemplate, "/colibri-testar-tarefa {key}");
+  assert.equal(payload.tasks[0].issueMeta.status, "Ready to test");
+  assert.deepEqual(payload.tasks[0].issueMeta.components, ["DConnect"]);
+
+  const prompt = buildStrategyPrompt({
+    mode: "fast",
+    contextFile: "C:/tmp/ctx.json",
+    outputFile: "C:/tmp/out.json",
+    qaCommandTemplate: "/colibri-testar-tarefa {key}",
+  });
+  assert.match(prompt, /Repository discovery/);
+  assert.match(prompt, /Ready to test/);
+  assert.match(prompt, /\/colibri-testar-tarefa \{key\}/);
+  assert.match(prompt, /\/sdd-hotfix <KEY>/);
+
+  assert.equal(matchCatalogRepo({ repoName: "dconnect" }, repoCatalog)?.localPath, "D:/Projetos/dconnect");
+
+  const res = validateProposal(b, {
+    summary: "Mapped repos, QA task, and emergency hotfix",
+    tasks: [
+      { id: tQa.id, repoName: "dconnect", kind: "qa", preset: "qa", command: "/colibri-testar-tarefa WIN-1", reason: "Jira Ready to test" },
+      { id: tBug.id, repoPath: "D:/Projetos/pis", preset: "hotfix", command: "/sdd-hotfix WIN-2", reason: "Emergency bug" },
+    ],
+  }, { allowedProviders: ["claude", "codex"], repoCatalog });
+
+  assert.equal(res.ok, true);
+  applyChangesToBatch(b, res.changes);
+  assert.equal(tQa.repoPath, "D:/Projetos/dconnect");
+  assert.equal(tQa.repoRemote, "github.com/acme/dconnect");
+  assert.equal(tQa.kind, "qa");
+  assert.equal(tQa.command.preset, "qa");
+  assert.equal(tQa.command.text, "/colibri-testar-tarefa WIN-1");
+
+  assert.equal(tBug.repoPath, "D:/Projetos/pis");
+  assert.equal(tBug.machine, "linux-dev");
+  assert.equal(tBug.kind, "impl");
+  assert.equal(tBug.command.preset, "hotfix");
+  assert.equal(tBug.command.text, "/sdd-hotfix WIN-2");
+
+  const diff = computeStrategyDiff(b, res.changes);
+  assert.equal(diff.length, 2);
+});
+
+test("AI Strategy suggests batchCode when unlocked and ignores it when locked", () => {
+  const b = createBatch({ code: "P1", title: "Permissions Sprint" });
+  const t1 = addTaskToBatch(b, { source: "jira", key: "WIN-1", site: "s", title: "Fix perms" });
+
+  const payload = buildStrategyPayload({ batch: b });
+  assert.equal(payload.batchCode, "P1");
+  assert.equal(payload.batchCodeLocked, false);
+
+  const prompt = buildStrategyPrompt({ mode: "fast", contextFile: "c.json", outputFile: "o.json" });
+  assert.match(prompt, /"batchCode": "SHORT-ID"/);
+
+  const res = validateProposal(b, {
+    summary: "Named batch PERMS",
+    batchCode: "perms",
+    tasks: [{ id: t1.id, reason: "ok" }],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.batchCode, "PERMS");
+
+  applyChangesToBatch(b, res.changes, { batchCode: res.batchCode });
+  assert.equal(b.code, "PERMS");
+
+  b.codeLocked = true;
+  const lockedRes = validateProposal(b, { batchCode: "OTHER", tasks: [] });
+  assert.equal(lockedRes.batchCode, "");
+  applyChangesToBatch(b, [], { batchCode: "OTHER" });
+  assert.equal(b.code, "PERMS");
+});

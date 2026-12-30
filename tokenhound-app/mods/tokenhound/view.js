@@ -239,6 +239,10 @@ export function dialogHeight(providers, width, hasHidden = false) {
   return Math.ceil(50 + 28 + tallest + (hasHidden ? 38 : 0) + 20);
 }
 
+export function panelHeight(m, width) {
+  return SHOWS_DATA.has(m.state) ? dialogHeight(m.providers, width || 820, m.hidden.length > 0) : 240;
+}
+
 /**
  * The full panel. `width`/`height`: available size at zoom 1 (0 when not known yet); a wide panel
  * packs the cards into balanced masonry columns so short cards never leave empty gaps. In its own
@@ -257,11 +261,11 @@ export function panelView(t, m, { width = 0, height = 0 } = {}) {
         .children(items.map((p) => card(t, m, p)))))))
     .when(m.hidden.length > 0 && Boolean(m.ui), (e) => e.child(hiddenChips(t, m)));
   const body = SHOWS_DATA.has(m.state) ? list : message(t, m);
-  const dialog = ownDialog();
+  const dialog = props()?.dialogFrame ? null : ownDialog();
   const panel = v_flex().id("tokenhound").w_full().rounded(12).overflow_hidden().bg(t.background)
     .when(!dialog, (e) => e.h_full())
     .when(Boolean(dialog), (e) => {
-      const wanted = SHOWS_DATA.has(m.state) ? dialogHeight(m.providers, width || 820, m.hidden.length > 0) : 240;
+      const wanted = panelHeight(m, width);
       const fitted = height > 0 ? Math.min(height, Math.max(220, wanted)) : wanted;
       return e.h(fitted).border_1().border_color(t.border).shadow_lg()
         .on_click((_e, cx) => cx.stop_propagation());

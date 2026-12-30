@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Session Hub: the agent sessions of every machine in one list. Find one, mark it, read it, continue it,
 // or continue it from a handoff (the handoff mod).
 //
@@ -6,7 +7,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
-import { appHome, checking, closeOverlay, machines, nextCommand, openOverlay, props, readTextFile, run, settings, theme } from "herdr";
+import { appHome, checking, closeOverlay, machines, nextCommand, props, readTextFile, run, settings, theme } from "herdr";
 import { engine } from "./engine.js";
 import { AGENTS, MOD, modOff } from "./settings.js";
 import { continueSession, liveTerminal, placesOf } from "./continue.js";
@@ -34,7 +35,7 @@ const GROUPS = {
   agent: ["Agent", (r) => AGENTS[r.agent].name],
 };
 
-export default class SessionHub extends View {
+class SessionHub extends View {
   init(_props, cx) {
     this.width = 1180;
     this.handle = cx.focus_handle();
@@ -480,3 +481,5 @@ export default class SessionHub extends View {
       .when(to < texts.length, (e) => e.child(page("talk-after", `Later messages (${texts.length - to})`, to)));
   }
 }
+
+export default withDialog(SessionHub, "session-hub", { width: 1180, height: 780 });

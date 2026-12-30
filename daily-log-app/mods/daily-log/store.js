@@ -144,7 +144,7 @@ async function send(machine, file) {
  * Runs the collector of a day on a machine (null: this computer) and resolves with its JSON.
  * Throws an Error with a short message: "not reachable", "no PowerShell 7 or python3", ….
  */
-export async function collect(machine, start, end, today, folders) {
+export async function collect(machine, start, end, today, folders, onRead = () => {}) {
   const on = machine ?? undefined;
   if (machine) {
     try {
@@ -159,6 +159,7 @@ export async function collect(machine, start, end, today, folders) {
   const file = tool === "pwsh" ? "collect.ps1" : "collect.py";
   if (machine) await send(machine, file);
   const script = machine ? `${REMOTE_DIR}/${file}` : `${slash(appHome())}/mods/${MOD}/${file}`;
+  onRead();
   const b64 = base64Utf8(JSON.stringify(folders));
   const r = tool === "pwsh"
     ? await exec("pwsh", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,

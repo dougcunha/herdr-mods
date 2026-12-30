@@ -1,3 +1,4 @@
+import { withDialog } from "./resizable-dialog.js";
 // Space Deck: a Spaces sidebar with cards or a list. Each space has an icon,
 // a color and a note (kept by the folder of its repo, so they come back when
 // the space opens again). Pinned spaces stay on top. A card shows the agents,
@@ -98,7 +99,7 @@ const STATUS_WORD = { working: "working", blocked: "needs you", done: "done", id
 /** The name of a terminal row: its title without the leading marks, else its program. */
 const termName = (p) => String(p.title ?? "").replace(/^[^\p{L}\p{N}~/\\]+/u, "").trim() || p.program?.name || p.app || "shell";
 
-export default class SpaceDeck extends View {
+class SpaceDeck extends View {
   init(_props, cx) {
     this.part = overlayFor(props()?.part);
     if (this.part) {
@@ -692,3 +693,5 @@ class Deck {
         .children(this.body(model, t))));
   }
 }
+
+export default withDialog(SpaceDeck, "space-deck");

@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Keybinds",
-  "overlay": { "kind": "dialog", "width": 880, "height": 600 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     { "title": "Keybinds", "command": "mod.open", "args": { "name": "keybinds" }, "group": "PowerMods", "words": "shortcuts keys hotkeys help remap" }
   ]

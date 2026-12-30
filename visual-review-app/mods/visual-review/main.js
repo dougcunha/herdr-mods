@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Visual Review for Herdr: interactive change graph for Git commits.
 // Hybrid static (C#/.NET, TS/JS, SQL/Prisma) + on-demand AI semantic analysis,
 // orthogonal ELK layout, native GPUI PathBuilder rendering, semantic zoom and inline diffs.
@@ -5,7 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState } from "gpui-base";
 import {
   spaces, panes, focused, theme, settings, shared, setShared, props, run,
-  openOverlay, closeOverlay, notify, checking, nextCommand,
+  closeOverlay, notify, checking, nextCommand,
 } from "herdr";
 import { resolveRepo, readCommits, resolveSelection, collectDiff, readFileDiff } from "./git.js";
 import { toggleCompareRange, compareToggleInfo } from "./selection.js";
@@ -98,7 +99,7 @@ function candidateFolders() {
   return out;
 }
 
-export default class VisualReview extends View {
+class VisualReview extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.viewSize = { width: 960, height: 640 };
@@ -1387,3 +1388,5 @@ export default class VisualReview extends View {
         })));
   }
 }
+
+export default withDialog(VisualReview, "visual-review", { width: 1240, height: 820 });

@@ -1,3 +1,5 @@
+import { loadingPanel } from "./loading.js";
+import { withDialog } from "./resizable-dialog.js";
 // Keybinds Manager: modern visual editor for Herdr's keys.json.
 // Supports press-to-record capture, same-section Replace/Swap and cross-section
 // precedence warnings, terminal/AltGr safety alerts, search by key, custom bindings,
@@ -29,7 +31,7 @@ function captureActionName(chord) {
   return "kb_cap_" + Array.from(chord).map((c) => c.charCodeAt(0).toString(16)).join("_");
 }
 
-export default class Keybinds extends View {
+class Keybinds extends View {
   init(given, cx) {
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.platform = window()?.platform ?? "windows";
@@ -770,7 +772,7 @@ export default class Keybinds extends View {
         .children(sections.map((s) => this.sectionNavItem(t, s, sectionLabel(s)))));
 
     const listBody = !this.loaded
-      ? v_flex().flex_1().items_center().justify_center().text_size(12.5).text_color(t.dim).child("Loading keys.json…")
+      ? loadingPanel(t, "keybinds", "Loading keys.json…")
       : !visible.length
         ? v_flex().flex_1().items_center().justify_center().gap(6).p(24)
           .child(div().text_size(13).font_medium().text_color(t.muted).child("No shortcuts match this filter"))
@@ -922,3 +924,5 @@ export default class Keybinds extends View {
         .child(U.button(t, `kb-conf-cancel-${idx}`, "Cancel", (cx) => this.cancelCapture(cx), { h: 25 })));
   }
 }
+
+export default withDialog(Keybinds, "keybinds", { width: 880, height: 600 });

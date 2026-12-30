@@ -1,8 +1,9 @@
+import { openOverlay } from "./resizable-dialog.js";
 // Shared Agent Reminders helpers for kanban.
 // Reads shared("herdr-mods.agentReminders") maintained by powermods-core, with a lightweight
 // fallback ticker when powermods-core is not mounted in the current layout.
 
-import { agents, checking, machines, notify, openOverlay, panes, playSound, setShared, shared, spaces } from "herdr";
+import { agents, checking, machines, notify, panes, playSound, setShared, shared, spaces } from "herdr";
 
 export const KEY_REMINDERS = "herdr-mods.agentReminders";
 const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents";

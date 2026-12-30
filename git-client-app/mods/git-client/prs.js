@@ -1,8 +1,10 @@
+import { loadingRow } from "./loading.js";
+import { openOverlay } from "./resizable-dialog.js";
 // Pull Requests section state, background refresh, overlay handoff, and shared row rendering
 // for both the wide sidebar and the compact Branches tab.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, exec, notify, openOverlay, readTextFile, shared, spaces, window as appWindow } from "herdr";
+import { appHome, exec, notify, readTextFile, shared, spaces, window as appWindow } from "herdr";
 import { atEvent, openDialog } from "./act.js";
 import { READ, menuFor, menuHeight } from "./git.js";
 import { ago, samePath } from "./refs.js";
@@ -323,7 +325,7 @@ export class PullRequests {
     const text = (pl) => div().pl(indent == null ? pl : indent + 4).pr(8).py(4).text_size(11);
     const shown = this.filtered(filterText);
     return v_flex().w_full().pb(6)
-      .when(this.loading && !this.loaded, (e) => e.child(text(14).text_color(t.dim).child("Loading pull requests…")))
+      .when(this.loading && !this.loaded, (e) => e.child(loadingRow(t, "git-client", "Loading pull requests…")))
       .when(Boolean(this.error), (e) => e.child(v_flex().pl(indent == null ? 12 : indent + 4).pr(12).py(6).gap(6)
         .child(div().text_size(11).text_color(t.ansi1).child(this.error))
         .child(h_flex().gap(6).items_center()

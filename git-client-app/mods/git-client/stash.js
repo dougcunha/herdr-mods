@@ -1,8 +1,9 @@
+import { openOverlay } from "./resizable-dialog.js";
 // The Stash tab: the stashes, newest first. A click on one shows its files and the diff of a file,
 // with Apply, Pop and Drop. "New stash" stashes the uncommitted changes.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel } from "gpui-base";
-import { exec, openOverlay, setShared } from "herdr";
+import { exec, setShared } from "herdr";
 import { READ, menuFor, menuHeight, patchRows } from "./git.js";
 import { stashListArgs, parseStashes, stashShowArgs, splitFiles, ago } from "./refs.js";
 import { perform, openDialog, atEvent, applyStashFiles } from "./act.js";

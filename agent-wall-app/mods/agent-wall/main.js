@@ -1,3 +1,4 @@
+import { showTerminalDialog, terminalSizeButtons, withDialog, openOverlay } from "./resizable-dialog.js";
 // Agent Wall for the Herdr app: every agent is a card with the last lines of its terminal, in one grid by urgency.
 // One mod, its parts chosen by props.part:
 //   "bar"    the top bar: count, search, lines for each card, idle and hidden agents, the buttons of the other mods,
@@ -11,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Textarea, TextareaState } from "gpui-base";
 import { agents, terminals, panes, spaces, machines, layouts, layout, window, theme, props, shared, setShared, settings, run, hc, exec, home, appHome,
-  openOverlay, closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, focused } from "herdr";
+  closeOverlay, setAgentOrder, nextCommand, readTextFile, watchFolder, checking, focused } from "herdr";
 import { viewSwitch } from "./view-switch.js";
 import { MOD, icon, tint, mono, stop, remoteColor, iconButton, escButton, chip, segmented, searchBox, machineChip } from "./ui.js";
 import { WaitingTracker } from "./waiting.js";
@@ -114,12 +115,13 @@ function select(a, parent = null) {
 
 /** The real terminal in a dialog over the wall. A dialog gives the keyboard to its terminal when it opens; a "window"
  *  does not, and `pane.focus` picks the pane in the tab. The X, a click beside it or Esc (see onEscape) closes it. */
-let opened = null, chatInstalled = false;
+const KEY_DIALOG = "agent-wall.agentDialog"; // { id, terminal, title }: the open terminal dialog
+let chatInstalled = false;
 const usePanel = () => shared("agent-wall.usePanel") === true && chatInstalled && !modOff("agent-chat");
 const detail = () => layout()?.children?.find(n => n.id === "wall-body")?.children?.find(n => n.id === "wall-detail");
 function openTerminal(a, parent = null, requested) {
   if (a.demo || a.offline) return;
-  select(a, parent);
+  select(a, parent); // before the dialog, which then takes the keyboard
   if (!parent && usePanel() && detail()) {
     run("agent.focus", { terminal: a.address });
     run("layout.show", { id: "wall-detail" });
@@ -131,27 +133,19 @@ function openTerminal(a, parent = null, requested) {
 function showDialog(a, primary, requested) {
   const labels = terminals().find(t => t.address === a.address)?.labels;
   const { linked, chat } = dialogView(a, labels, primary && chatInstalled && !modOff("agent-chat"), requested);
-  const title = { mod: MOD, props: { part: "title", terminal: a.address, ...names(a), linked, chat } };
-  const content = chat ? { mod: "agent-chat", props: {
-    part: "transcript", stack: "wall-dialog", dialogTerminal: a.address,
-  } } : { terminal: a.address };
-  const id = openOverlay({
-    kind: "dialog", width: 0.72, height: 0.82,
-    layout: { type: "column", background: "background", children: [
-      { id: "agent-wall-title", type: "block", size: { px: 36 }, content: title },
-      { id: "agent-wall-content", type: "block", content },
-    ] },
-  });
-  opened = { id, terminal: a.address, chat, primary };
+  // The size buttons open the dialog again from this title, so it keeps the content too.
+  showTerminalDialog(MOD, { part: "title", terminal: a.address, ...names(a), linked, chat, primary,
+    ...(chat ? { content: { mod: "agent-chat", props: { part: "transcript", stack: "wall-dialog", dialogTerminal: a.address } } } : {}) });
 }
 
 // Layout commands address the main window. Replace only the dialog when switching.
 function switchDialog(mode) {
-  if (!opened || opened.chat === (mode === "chat")) return;
+  const opened = shared(KEY_DIALOG);
+  if (!opened?.title || Boolean(opened.title.chat) === (mode === "chat")) return;
   const a = agents().find(a => a.address === opened.terminal);
   if (!a) return;
   closeOverlay(opened.id);
-  showDialog(a, opened.primary, mode);
+  showDialog(a, opened.title.primary, mode);
 }
 
 /** A click on a card: with Ctrl (Cmd) or Shift it only selects the agent, else it also opens the terminal. */
@@ -172,13 +166,14 @@ function onEscape() {
   // `pane` is set when no terminal block has the keyboard: the find bar of the dialog has it, and `terminal` is a
   // terminal of the tab behind the dialog. Never send the key there.
   const terminal = f?.pane ? null : f?.terminal;
+  const opened = shared(KEY_DIALOG);
   if (opened && !kitOff() && !escToTerminal() && (!terminal || terminal === opened.terminal)) closeOverlay(opened.id);
   else if (terminal) run("terminal.send_key", { keys: "escape", terminal });
 }
 
 const MENU_ROW = 32, MENU_PAD = 5; // px: the settings menu
 
-export default class AgentWall extends View {
+class AgentWall extends View {
   init(given, cx) {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -222,7 +217,7 @@ export default class AgentWall extends View {
   /** Herdr calls this when the block goes. */
   async close() {
     if (this.part === "panel") closedPanel(this);
-    if (this.part === "title" && this.props.overlay === opened?.id) opened = null;
+    if (this.part === "title" && this.props.overlay && shared(KEY_DIALOG)?.id === this.props.overlay) setShared(KEY_DIALOG, null);
   }
 
   initWall(cx) {
@@ -509,6 +504,18 @@ export default class AgentWall extends View {
     return [...d.main, ...(showIdle() ? d.idle.filter((c) => c.a.app === "codex" || this.open.has(c.a.address)) : [])];
   }
 
+  tailData(entry, { text, rows, app, status, count }) {
+    const lines = remember(entry, [text, app, status, count], (t, a, s, c) => (t == null ? [] : tailOf(t, { app: a, status: s, count: c })), "tailLines");
+    const words = remember(entry, [lines, rows], (ls, rs) => lineColors(ls, rs).map((runs) => (runs?.some(([, c]) => c != null) ? wordsOf(runs) : null)), "tailWords");
+    return { lines, words };
+  }
+
+  warmTail(entry, app, status) {
+    if (!entry) return;
+    const preview = previewOf(entry, status);
+    this.tailData(entry, { text: preview?.text ?? null, rows: preview?.colors, app, status, count: lineCount() });
+  }
+
   async readColors(changed, cx) {
     for (let i = 0; i < changed.length; i += 6) {
       const batch = changed.slice(i, i + 6);
@@ -518,7 +525,10 @@ export default class AgentWall extends View {
         const result = await exec("node", args, { timeout: 3000 });
         rows = JSON.parse(result.stdout);
       } catch {} // Publish the text even when the observer is unavailable.
-      batch.forEach((request, j) => finishColors(request, rows?.[j]));
+      batch.forEach((request, j) => {
+        finishColors(request, rows?.[j]);
+        this.warmTail(request.entry, request.app, request.status);
+      });
       cx.notify();
     }
   }
@@ -528,22 +538,23 @@ export default class AgentWall extends View {
     this.pruneReplies();
     this.syncQuestions(cx);
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
-    const list = this.tailCards(this.data()).filter((c) => !c.a.offline).map(({ a }) => ({
-      address: a.address, status: a.status, watchPicker: betweenTurns(a.app, a.status), sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
+    const cards = this.tailCards(this.data());
+    const list = cards.filter((c) => !c.a.offline).map(({ a }) => ({
+      address: a.address, app: a.app, status: a.status, watchPicker: betweenTurns(a.app, a.status), sig: `${a.status}:${turns.get(a.address)}`, remote: Boolean(machineOf(a.address)),
     }));
     // An offline agent keeps its last text: the reader forgets only the cards that left the wall.
-    const offline = this.tailCards(this.data()).filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
+    const offline = cards.filter((c) => c.a.offline).map((c) => [c.a.address, this.reader.get(c.a.address)]);
     cx.spawn(async (cx) => {
       const changed = [];
-      const done = this.reader.tick(list, () => cx.notify());
+      const done = this.reader.tick(list, (a, e) => { this.warmTail(e, a.app, a.status); cx.notify(); });
       for (const [address, entry] of offline) if (entry) this.reader.entries.set(address, entry);
       await done;
       const pickers = agents().filter((a) => betweenTurns(a.app, a.status) && this.promptOf(a)?.kind === "question").map((a) => a.address);
       if (JSON.stringify(pickers) !== JSON.stringify(shared(KEY_PICKERS) ?? [])) setShared(KEY_PICKERS, pickers);
-      for (const { address, status } of list) {
+      for (const { address, app, status } of list) {
         if (status === "idle" && !this.open.has(address)) continue;
         const request = requestColors(this.reader.get(address));
-        if (request) changed.push({ address, ...request });
+        if (request) changed.push({ address, app, status, ...request });
       }
       await this.readColors(changed, cx);
     });
@@ -655,12 +666,18 @@ export default class AgentWall extends View {
 
   /** The last lines, at the bottom of a box of a fixed height: a long line wraps and pushes the first lines out. */
   tail(t, a) {
-    const count = lineCount(), entry = a.demo ? { text: a.screen } : this.reader.get(a.address);
+    const count = lineCount();
+    let entry;
+    if (a.demo) {
+      const cache = (this.demoEntries ??= new Map());
+      entry = cache.get(a.address);
+      if (!entry) { entry = { text: a.screen }; cache.set(a.address, entry); }
+      else entry.text = a.screen;
+    } else {
+      entry = this.reader.get(a.address);
+    }
     const preview = previewOf(entry, a.status);
-    const { lines, words } = remember(entry, [preview?.text ?? null, a.demo ? a.colors : preview?.colors, a.app, a.status, count], (text, rows, app, status, count) => {
-      const lines = text == null ? [] : tailOf(text, { app, status, count });
-      return { lines, words: lineColors(lines, rows).map((runs) => (runs?.some(([, c]) => c != null) ? wordsOf(runs) : null)) };
-    });
+    const { lines, words } = this.tailData(entry, { text: preview?.text ?? null, rows: a.demo ? a.colors : preview?.colors, app: a.app, status: a.status, count });
     const empty = entry?.text != null ? "The screen is empty" : entry?.failed ? "Cannot read this terminal" : "Reading the terminal…";
     const note = a.offline || (entry?.failed && entry.text != null) ? "No connection. This is the last text." : null;
     // The inner box is a whole number of lines tall, so a line is never cut in half. Herdr rounds a line to whole
@@ -980,6 +997,7 @@ export default class AgentWall extends View {
       .when(!this.props.chat && !escToTerminal(), (e) => e.child(escButton(t, "aw-title-esc", this.props.terminal, "Send Esc", "Send Esc to the agent: stops its work or closes its menu")))
       .when(this.props.linked && (!modOff("agent-chat") || this.props.chat), e =>
         e.child(viewSwitch(t, this.props.chat, mode => run("agent-wall.dialog-" + mode))))
+      .child(terminalSizeButtons(MOD, this.props, t))
       .child(iconButton(t, "aw-title-close", "close", () => closeOverlay(props()?.overlay ?? this.props.overlay), { tooltip: `Close the terminal${escToTerminal() ? "" : " (Esc)"}. The agent keeps running.`, size: 26, glyph: 13 }));
   }
 
@@ -997,3 +1015,5 @@ export default class AgentWall extends View {
     return this.part === "bar" ? this.bar(t) : this.wall(t, cx);
   }
 }
+
+export default withDialog(AgentWall, "agent-wall");
