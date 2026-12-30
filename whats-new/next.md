@@ -1,0 +1,1 @@
+- **issues:** Group the Jira list by fix version with **Group: Version**. The version that ships next is on top, with its release date, and the issues without a fix version are at the end.
