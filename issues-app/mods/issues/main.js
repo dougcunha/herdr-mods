@@ -101,7 +101,7 @@ function dueText(d) {
 // The settings (Settings tab of PowerMods): the list's order (shared "issues.order") and where a page opens ("issues.page").
 const split = () => asSplit("issues");
 const order = () => (pref("issues", "order") === "backlog" ? "backlog" : "priority");
-const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return v === "status" || v === "none" ? v : "epic"; };
+const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return v === "status" || v === "version" || v === "none" ? v : "epic"; };
 const sortBy = () => { const v = pref("issues", "sortBy", null); return v === "rank" || v === "key" || v === "updated" ? v : (order() === "backlog" ? "rank" : "updated"); };
 // Saved as "field:direction": a direction does not move to an other field.
 const sortDir = (by = sortBy()) => { const [f, v] = String(pref("issues", "sortDir", null) ?? "").split(":"); return f === by && (v === "asc" || v === "desc") ? v : (by === "updated" ? "desc" : "asc"); };
@@ -776,13 +776,17 @@ export default class SpaceIssues extends View {
       .tooltip(selected.length ? selected.join(", ") : "Filter by " + facets[field].toLowerCase());
   }
 
+  // GitHub issues have no fix version: a list with only those falls back to the epic groups.
+  hasVersions() { return this.projects.some((p) => !isGithub(p)); }
+  grouping() { const v = groupBy(); return v === "version" && !this.hasVersions() ? "epic" : v; }
+
   items() {
     const jira = this.projects.length && this.projects.every(p => !isGithub(p));
     this.selection = Object.fromEntries(Object.keys(facets).map(field =>
       [field, jira ? shared(this.facetKey(field)) ?? [] : []]));
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
-    const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
+    const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
     const k = `${JSON.stringify(this.selection)}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
@@ -798,7 +802,7 @@ export default class SpaceIssues extends View {
       for (const g of groups) {
         if (left <= 0) break;
         const shown = g.rows.slice(0, left); left -= shown.length;
-        if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total) } });
+        if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total), released: g.released, date: g.date } });
         items.push(...shown.map((r) => ({ key: `issue-${r.issue.key}`, data: this.data.get(r.issue.key), issue: r.issue, depth: r.depth, hasKids: r.hasKids, collapsed: r.collapsed, hidden: r.hidden, parent: r.parent })));
       }
       const flat = groups.flatMap((g) => g.rows.map((r) => r.issue));
@@ -1792,8 +1796,14 @@ export default class SpaceIssues extends View {
     const empty = this.signIn ? `Jira doesn't accept the sign-in for ${this.signIn}.` : this.error || (this.loading ? "Loading issues…" : unlinked ? "No issues linked to this space: link a Jira project or a GitHub repository." : repoUi && this.repoMiss ? (this.repoMiss.length ? `No Jira component matches ${this.repoMiss.join(", ")}. Set the components of this repository (cog → Repository components…), or press Reload there if the component is new.` : "This space has no git repository, so there is no component to look for.") : repoUi && !this.issues.length && this.repoNames.length ? `No open issues for the Jira component ${this.repoNames.join(", ")}.` : this.issues.length ? (this.filter === "mentioned" && this.mentionsLoading ? "Loading…" : this.reopened ? "No reopened issues match the current filters." : "Nothing matches.") : this.sprint === "current" ? "No open issues in an open sprint." : this.sprint === "next" ? "No open issues in a future sprint." : "No open issues.");
     const source = this.projects.map((p) => (isGithub(p) ? `GitHub ${p.repo}` : p.key)).join(", ")
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
-    const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-      .child(div().font_medium().child(g.label)).child(div().child(g.count));
+    const heading = (g) => {
+      // A fix version: when it ships, or that it is out already.
+      const due = g.date && !g.released ? dueText(g.date) : null;
+      return h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
+        .child(div().min_w(0).truncate().font_medium().child(g.label)).child(div().flex_none().child(g.count))
+        .when(Boolean(due), (e) => e.child(div().flex_none().text_color(due.late ? t.ansi1 : due.soon ? t.ansi3 : t.muted).child(due.text)))
+        .when(Boolean(g.released), (e) => e.child(div().flex_none().text_color(t.muted).child("released")));
+    };
     const pilotActive = isPilotEnabled(shared("herdr-mods.disabled"));
     const pilotKeys = pilotActive ? this.pilotKeys() : [];
     const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns(), selectMode: pilotActive && this.selectMode, selectedKeys: this.selectedKeys, pilotActive, pilotKeys };
@@ -1864,7 +1874,7 @@ export default class SpaceIssues extends View {
       .child("Reopened")
       .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
     // Keep list presentation separate from issue filters.
-    const curGroup = groupBy(), curSort = sortBy(), curDir = sortDir(curSort);
+    const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
     const sortLabel = (id, label) => (curSort === id ? `${label} ${curDir === "asc" ? "↑" : "↓"}` : label);
     const scope = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
       this.filter = id;
@@ -1886,7 +1896,7 @@ export default class SpaceIssues extends View {
     const presentation = h_flex().w_full().flex_wrap().gap(8).items_center().rounded(8).p(6).bg(t.surface)
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Group"))
-        .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false)))
+        .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ...(this.hasVersions() ? [["version", "Version"]] : []), ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false)))
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Sort"))
         .child(segmented("sort", [["rank", sortLabel("rank", "Rank")], ["key", sortLabel("key", "Key")], ["updated", sortLabel("updated", "Updated")]], curSort, (v) => {
