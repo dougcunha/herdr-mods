@@ -49,6 +49,7 @@ for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board|handoff
   writeFileSync(file, picker);
 }
 const clients = [
+  ["resizable-dialog.js", "resize.svg"],
   ["loading.js", "loading.svg"],
 ];
 const synced = new Set();

@@ -1,3 +1,4 @@
+import { withDialog, openOverlay } from "./resizable-dialog.js";
 // tokenhound: shows the quotas of the TokenHound HUD in the Herdr app.
 //
 // TokenHound (a tray app for Windows and Linux) writes its HUD content to hud.json (the path: feed.js).
@@ -12,11 +13,11 @@
 // The mod only reads the file. It runs no program and uses no network.
 
 import { View, div } from "gpui-kit";
-import { theme, props, shared, setShared, settings, layout, run, openOverlay, closeOverlay, nextCommand, watchFolder, window } from "herdr";
+import { theme, props, shared, setShared, settings, layout, run, closeOverlay, nextCommand, watchFolder, window } from "herdr";
 import { feedDir, feedState, hiddenIds, isFeedPath, readFeed, visibleProviders } from "./feed.js";
 import { loadPrograms, providerIcon } from "./icons.js";
 import { STR } from "./text.js";
-import { panelView, sectionView, statusView } from "./view.js";
+import { panelHeight, panelView, sectionView, statusView } from "./view.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -65,7 +66,7 @@ const STATUS_PAD = 10;
 // and it moves the countdowns. TokenHound writes at least every 30 s.
 const REFRESH_MS = 30000;
 
-export default class TokenHound extends View {
+class TokenHound extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
@@ -270,6 +271,9 @@ export default class TokenHound extends View {
     if (this.resumeDue && window()?.visible !== false) { this.resumeDue = false; this.reload(cx); }
     const t = theme();
     const m = this.model();
+    if (this.part === "dialog") {
+      this.dialogContentHeight = width => panelHeight(m, width);
+    }
     switch (this.part) {
       case "status":
         return statusView(t, m, () => this.openDialog(), (width) => this.fitStatus(width));
@@ -283,3 +287,5 @@ export default class TokenHound extends View {
     }
   }
 }
+
+export default withDialog(TokenHound, "tokenhound", { minHeight: 180 });
