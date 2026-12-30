@@ -8,6 +8,7 @@ export function demoBatches() {
   addTaskToBatch(staging, {
     source: "jira",
     key: "APP-214",
+    status: "Refined",
     site: "acme.atlassian.net",
     title: "Add export filter by date range",
     repoRemote: "github.com/acme/web-app",
@@ -38,6 +39,7 @@ export function demoBatches() {
   const r1 = addTaskToBatch(running, {
     source: "jira",
     key: "OPS-19",
+    status: "In progress",
     site: "acme.atlassian.net",
     title: "Fix checkout rounding on discount coupons",
     repoRemote: "github.com/acme/web-app",
@@ -50,6 +52,7 @@ export function demoBatches() {
   const r2 = addTaskToBatch(running, {
     source: "jira",
     key: "OPS-22",
+    status: "Refined",
     site: "acme.atlassian.net",
     title: "Handle expired OAuth token cleanly",
     repoRemote: "github.com/acme/api",

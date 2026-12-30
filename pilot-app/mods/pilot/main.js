@@ -1200,6 +1200,8 @@ export default class Pilot extends View {
                   .when(!waveTasks.length, (e) => e.child(div().px(6).py(4).text_size(11).text_color(t.dim).child("No tasks in this wave.")))
                   .children(waveTasks.map((task) => {
                     const expanded = this.expandedTaskId === task.id;
+                    const jiraStatus = task.source === "jira" ? task.issueMeta?.status?.trim() : "";
+                    const title = div().min_w(0).truncate().text_size(12).text_color(t.foreground).child(task.title);
                     const repoShort = task.repoRemote ? task.repoRemote.split("/").pop() : (task.repoPath ? task.repoPath.split("/").pop() : "");
                     return v_flex().min_w(0).px(10).py(8).rounded(6).border_1().border_color(expanded ? t.accent : t.border).bg(t.background)
                       .child(h_flex().id(`task-hdr-${task.id}`).min_w(0).gap(6).items_center().cursor_pointer()
@@ -1220,8 +1222,14 @@ export default class Pilot extends View {
                         .child(pill(t, taskKindLabel(task), task.kind === "qa" ? t.ansi5 : t.ansi6, {
                           tip: [task.issueMeta?.issueType, task.issueMeta?.status].filter(Boolean).join(" · ") || (task.kind === "qa" ? "QA task" : "Implementation task"),
                         }))
-                        .when(Boolean(task.key), (e) => e.child(div().text_size(11).font_medium().text_color(t.accent).child(task.key)))
-                        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(task.title))
+                        .when(Boolean(task.key), e => e.child(div().text_size(11).font_medium().text_color(t.accent).child(task.key)))
+                        .child(jiraStatus
+                          ? v_flex().flex_1().min_w(0).gap(3).items_start()
+                            .child(title)
+                            .child(pill(t, "Jira · " + jiraStatus, t.ansi4, {
+                              tip: "Jira status at import: " + jiraStatus,
+                            }).max_w(180).truncate())
+                          : title.flex_1())
                         .child(pill(t, presetLabel(task.command?.preset), t.ansi4))
                         .child(repoShort ? pill(t, repoShort, t.muted) : pill(t, "Pick repo", t.ansi3, { tip: "Click to expand and select a repository" }))
                         .child(pill(t, task.worktree?.mode || "new", t.dim))
