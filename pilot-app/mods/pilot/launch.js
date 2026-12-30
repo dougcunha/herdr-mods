@@ -220,13 +220,19 @@ export async function launchTask({ batch, task, repoCatalog = [], select = false
     select,
     agent: { ...spec, tab: name },
   });
-  const createdPane = findPaneInSpace(res.spaceId);
+  // Core resolves create() while the setup tab is still running. The agent
+  // gets its own tab later, sometimes in a replacement space.
+  const pendingSetup = res.setup === "running";
+  const job = pendingSetup && (shared("powermods-core.jobs") ?? [])
+    .find(j => j.spaceId === res.spaceId && j.path === res.path);
+  const createdPane = pendingSetup ? null : findPaneInSpace(res.spaceId);
   task.repoPath = repoPath;
   task.runtime = {
     ...task.runtime,
     createdByPilot: true,
     worktreePath: res.path,
     spaceId: res.spaceId,
+    pendingSetup: pendingSetup ? { jobId: job?.id || "", tabName: name } : null,
     tabId: createdPane?.tab || "",
     terminalAddress: createdPane?.terminal || "",
     previousTabIds: [],

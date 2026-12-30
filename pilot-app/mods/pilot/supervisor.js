@@ -2,7 +2,7 @@
 // Zero idle LLM tokens: monitors live agent status, enforces concurrency, detects rate limits
 // via `hc read`, opens fallback tabs in the same worktree, generates reports, and runs cleanup.
 
-import { agents, panes, terminals, spaces, hc, shared, setShared, notify, playSound } from "herdr";
+import { exec, agents, panes, terminals, spaces, hc, shared, setShared, notify, playSound } from "herdr";
 import {
   KEY_PILOT_INBOX, KEY_PILOT_STATUS, KEY_PILOT_LEADER, KEY_PILOT_ACTIVE_KEYS,
   collectActiveDedupeKeys,
@@ -15,7 +15,7 @@ import { buildRepoCatalog, resolveQaCommandTemplate } from "./machines.js";
 import { pollStrategyRun, getStrategyRun } from "./strategy.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
 import { cleanupBatch } from "./cleanup.js";
-import { computeStatusSummary, drainInboxIntoBatch } from "./supervisor-model.js";
+import { setupHandoff, observedStatus, canAutoClean, computeStatusSummary, drainInboxIntoBatch } from "./supervisor-model.js";
 
 const LEASE_MS = 15000;
 const COPY_ID = `pilot-${Math.random().toString(36).slice(2, 8)}`;
@@ -74,7 +74,27 @@ export async function drainInbox() {
 }
 
 /** Synchronize running tasks against Herdr's native agents/panes/terminals lists. */
-function syncLiveTaskStatuses(batch) {
+async function gitHead(task) {
+  const cwd = task.runtime.worktreePath;
+  if (!cwd) return "";
+  const on = task.machine && task.machine !== "local" ? task.machine : undefined;
+  const res = await exec("git", ["rev-parse", "--verify", "HEAD"], { cwd, on }).catch(() => null);
+  return res?.code === 0 ? res.stdout.trim() : "";
+}
+
+async function hasNewChanges(task) {
+  const { initialHead, worktreePath: cwd } = task.runtime;
+  if (!initialHead || !cwd) return false;
+  const on = task.machine && task.machine !== "local" ? task.machine : undefined;
+  const head = await gitHead(task);
+  if (!head || head === initialHead) return false;
+  const ancestor = await exec("git", ["merge-base", "--is-ancestor", initialHead, head], { cwd, on }).catch(() => null);
+  if (ancestor?.code !== 0) return false;
+  const diff = await exec("git", ["diff", "--quiet", initialHead, head, "--"], { cwd, on }).catch(() => null);
+  return diff?.code === 1;
+}
+
+async function syncLiveTaskStatuses(batch) {
   let changed = false;
   const liveAgents = agents() ?? [];
   const livePanes = panes() ?? [];
@@ -84,6 +104,23 @@ function syncLiveTaskStatuses(batch) {
   for (const task of batch.tasks ?? []) {
     if (task.status !== "running" && task.status !== "blocked") continue;
     const rt = task.runtime ?? {};
+    if (rt.pendingSetup) {
+      const target = setupHandoff(rt, shared("powermods-core.jobs") ?? [], liveSpaces);
+      if (!target) continue;
+      changed = true;
+      rt.pendingSetup = null;
+      if (target.error) {
+        task.status = "failed";
+        rt.lastError = target.error;
+        rt.endedAt = new Date().toISOString();
+        continue;
+      }
+      rt.spaceId = target.spaceId;
+      rt.tabId = target.tabId;
+      rt.terminalAddress = "";
+      rt.launchedAt = new Date().toISOString();
+      if (task.kind === "impl") rt.initialHead = await gitHead(task) || rt.initialHead;
+    }
     const addr = rt.terminalAddress;
     const prevTabs = new Set(Array.isArray(rt.previousTabIds) ? rt.previousTabIds : []);
     let ag = addr ? liveAgents.find((a) => a.address === addr) : null;
@@ -109,8 +146,45 @@ function syncLiveTaskStatuses(batch) {
     }
 
     const term = rt.terminalAddress ? liveTerms.find((t) => t.address === rt.terminalAddress) : null;
-    const nativeStatus = ag?.status || pane?.status || term?.status || "";
+    let nativeStatus = ag?.status || pane?.status || term?.status || "";
     const spaceGone = Boolean(rt.spaceId && !liveSpaces.some((s) => s.id === rt.spaceId));
+
+    if (batch.executionMode !== "orchestrator") {
+      const missing = !ag && !pane && !term && Boolean(addr || spaceGone || rt.launchedAt);
+      nativeStatus = observedStatus(rt, nativeStatus, missing);
+      if (nativeStatus === "working" && rt.workingLaunch !== rt.launchedAt) {
+        rt.workingLaunch = rt.launchedAt;
+        changed = true;
+      }
+      if (nativeStatus === "working" && rt.lastError) {
+        rt.lastError = "";
+        changed = true;
+      }
+      if (nativeStatus === "failed") {
+        task.status = "failed";
+        rt.lastError = "Terminal disappeared before completion could be verified.";
+        rt.endedAt = new Date().toISOString();
+        notifiedBlocked.delete(task.id);
+        changed = true;
+        continue;
+      }
+      if (nativeStatus === "unverified") {
+        if (rt.lastError !== "No agent activity observed. Check the terminal.") changed = true;
+        rt.lastError = "No agent activity observed. Check the terminal.";
+        nativeStatus = "blocked";
+      }
+      if (nativeStatus === "done" && task.kind === "impl") {
+        if (await hasNewChanges(task)) {
+          rt.deliveryVerified = true;
+        } else {
+          nativeStatus = "blocked";
+          const message = "No new commit verified. Review the worktree and resume the agent.";
+          if (rt.lastError !== message) changed = true;
+          rt.lastError = message;
+        }
+      }
+      if (!nativeStatus) continue;
+    }
 
     if (nativeStatus === "blocked" && task.status !== "blocked") {
       task.status = "blocked";
@@ -134,13 +208,13 @@ function syncLiveTaskStatuses(batch) {
       rt.endedAt = new Date().toISOString();
       notifiedBlocked.delete(task.id);
       changed = true;
-    } else if (rt.terminalAddress && !ag && !pane && !term) {
+    } else if (batch.executionMode === "orchestrator" && rt.terminalAddress && !ag && !pane && !term) {
       // Previously bound terminal exited cleanly or closed.
       task.status = "done";
       rt.endedAt = new Date().toISOString();
       notifiedBlocked.delete(task.id);
       changed = true;
-    } else if (spaceGone && rt.launchedAt && Date.now() - new Date(rt.launchedAt).getTime() > 60000) {
+    } else if (batch.executionMode === "orchestrator" && spaceGone && rt.launchedAt && Date.now() - new Date(rt.launchedAt).getTime() > 60000) {
       // Target space itself was closed after launch grace period.
       task.status = "done";
       rt.endedAt = new Date().toISOString();
@@ -250,7 +324,7 @@ export async function tickSupervisor({ waitMs = null } = {}) {
         continue;
       }
       if (batch.status !== "running") continue;
-      let changed = syncLiveTaskStatuses(batch);
+      let changed = await syncLiveTaskStatuses(batch);
       if (batch.executionMode !== "orchestrator") {
         const fbChanged = await checkRateLimitsAndFallback(batch, waitMs);
         changed = changed || fbChanged;
@@ -262,7 +336,7 @@ export async function tickSupervisor({ waitMs = null } = {}) {
         await generateBatchReport(batch);
         await saveBatch(batch);
         await startAiSummaryRun(batch).catch(() => {});
-        if (shared("pilot.autoCleanup") !== false) {
+        if (shared("pilot.autoCleanup") !== false && canAutoClean(batch)) {
           await cleanupBatch(batch, { trigger: "auto" }).catch(() => {});
         }
         anyChanged = true;
@@ -303,6 +377,10 @@ export async function tickSupervisor({ waitMs = null } = {}) {
     for (const { batch, task } of toLaunch) {
       try {
         await launchTask({ batch, task, repoCatalog, select: false, waitMs });
+        if (task.kind === "impl") {
+          task.runtime.initialHead = await gitHead(task);
+          task.runtime.deliveryVerified = false;
+        }
       } catch (e) {
         task.status = "failed";
         task.runtime.lastError = String(e?.message ?? e);

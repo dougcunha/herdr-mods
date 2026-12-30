@@ -115,7 +115,7 @@ export function renderStatusChip(t, summary, onClick) {
     .child(div().text_size(11).font_medium().text_color(tone === "idle" ? t.muted : color).truncate().child(label));
 }
 
-export function renderSidebar(t, { batches, selectedId, showArchived = false, onToggleArchived, onSelect, onNewBatch, onSweep }) {
+export function renderSidebar(t, { batches, selectedId, historyIds = new Set(), historyArchived, busy, confirming, onMark, onHistory, showArchived = false, onToggleArchived, onSelect, onNewBatch, onSweep }) {
   const sorted = sortBatchesForSidebar(batches);
   const groups = [
     { key: "running", label: "Running", items: sorted.filter((b) => b.status === "running" || b.status === "paused") },
@@ -124,7 +124,18 @@ export function renderSidebar(t, { batches, selectedId, showArchived = false, on
   ];
   const archivedItems = sorted.filter((b) => b.status === "done" && Boolean(b.archived));
 
+  const selectAll = (items, key) => {
+    const eligible = items.filter(b => !b.isStaging);
+    const all = eligible.every(b => historyIds.has(b.id));
+    return pill(t, all ? "Clear all" : "Select all", t.accent, {
+      id: "select-all-" + key,
+      onClick: (cx) => onMark(eligible, cx),
+      tip: "Toggle all batches in this section",
+    });
+  };
+  const count = historyIds.size;
   const renderBatchCard = (b) => {
+    const checked = historyIds.has(b.id);
     const c = batchCounts(b);
     const active = b.id === selectedId;
     const timeRange = formatBatchTimeRange(b);
@@ -141,6 +152,16 @@ export function renderSidebar(t, { batches, selectedId, showArchived = false, on
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); onSelect(b.id, cx); })
       .child(h_flex().gap(6).items_center()
+        .when(b.status === "done" && !b.isStaging, (e) => e.child(
+          h_flex().id("mark-" + b.id).size(16).flex_none().rounded(4)
+            .border_1().border_color(checked ? t.accent : t.dim)
+            .bg(checked ? t.accent : t.background).items_center().justify_center()
+            .hover(s => s.border_color(t.accent))
+            .tooltip((checked ? "Deselect " : "Select ") + batchCode(b))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); onMark([b], cx); })
+            .when(checked, x => x.child(div().text_size(12).font_medium().text_color(t.background).child("✓"))),
+        ))
         .child(pill(t, batchCode(b), b.archived ? t.muted : t.accent))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
           .child(b.title || b.id))
@@ -163,11 +184,28 @@ export function renderSidebar(t, { batches, selectedId, showArchived = false, on
         .child(div().flex_1().font_medium().text_size(14).child("Pilot"))
         .child(btn(t, "new-batch", "New", onNewBatch, { kind: "primary", icon: "plus", tip: "Create a new batch" })))
       .child(btn(t, "sweep-merged", "Sweep merged", onSweep, { icon: "trash", tip: "Clean merged Pilot-created worktrees across all completed batches" })))
+    .when(count > 0, e => e.child(v_flex().flex_none().p(10).gap(6).bg(tint(t.accent, "10"))
+      .child(h_flex().items_center().gap(4)
+        .child(div().flex_1().text_size(12).font_medium().text_color(t.foreground)
+          .child(count + " selected · " + (historyArchived ? "Archived" : "Done")))
+        .when(!busy, row => row.child(pill(t, "Clear", t.accent, { id: "clear-history", onClick: cx => onMark([], cx) }))))
+      .when(busy, box => box.child(div().text_size(12).text_color(t.muted).child("Updating history…")))
+      .when(!busy && confirming, box => box
+        .child(div().text_size(12).whitespace_normal().text_color(t.foreground)
+          .child("Permanently delete selected batches and reports? Git worktrees and branches stay intact."))
+        .child(h_flex().gap(6)
+          .child(btn(t, "cancel-history", "Cancel", cx => onHistory("cancel", cx)))
+          .child(btn(t, "confirm-history", "Delete " + count, cx => onHistory("delete", cx), { kind: "danger" }))))
+      .when(!busy && !confirming, box => box.child(h_flex().gap(6)
+        .child(btn(t, "move-history", historyArchived ? "Restore" : "Archive", cx => onHistory(historyArchived ? "restore" : "archive", cx), { icon: historyArchived ? "archive-restore" : "archive" }))
+        .child(btn(t, "delete-history", "Delete", cx => onHistory("delete", cx), { kind: "danger", icon: "trash" }))))
+    ))
     .child(v_flex().id("pilot-sidebar-list").flex_1().min_h(0).p(8).gap(10).overflow_y_scrollbar()
       .children(groups.map((g) => v_flex().gap(4)
         .child(h_flex().px(6).gap(6).items_center()
           .child(div().text_size(11).font_medium().text_color(t.dim).child(g.label.toUpperCase()))
-          .child(div().text_size(11).text_color(t.dim).child(String(g.items.length))))
+          .child(div().text_size(11).text_color(t.dim).child(String(g.items.length)))
+          .when(g.key === "done" && g.items.length > 0, row => row.child(div().flex_1()).child(selectAll(g.items, g.key))))
         .when(!g.items.length, (e) => e.child(div().px(8).py(2).text_size(11).text_color(t.dim).child("None")))
         .children(g.items.map(renderBatchCard))))
       .when(archivedItems.length > 0, (e) => e.child(v_flex().gap(4)
@@ -177,7 +215,8 @@ export function renderSidebar(t, { batches, selectedId, showArchived = false, on
           .on_click((_e, cx) => { cx.stop_propagation(); onToggleArchived?.(cx); })
           .child(svg(iconPath(showArchived ? "chevron-down" : "chevron-right")).size(11).text_color(t.dim))
           .child(div().text_size(11).font_medium().text_color(t.dim).child("ARCHIVED"))
-          .child(div().text_size(11).text_color(t.dim).child(String(archivedItems.length))))
+          .child(div().text_size(11).text_color(t.dim).child(String(archivedItems.length)))
+          .when(showArchived, row => row.child(div().flex_1()).child(selectAll(archivedItems, "archived"))))
         .when(showArchived, (el) => el.children(archivedItems.map(renderBatchCard))))));
 }
 
@@ -247,7 +286,7 @@ export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting
   return null;
 }
 
-export function renderActionBar(t, batch, { strategyRunning, strategyMode, confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
+export function renderActionBar(t, batch, { strategyRunning, strategyMode, confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onRunAgain, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
   const counts = batchCounts(batch);
   const noTasks = counts.total === 0;
   const timeRange = formatBatchTimeRange(batch);
@@ -302,6 +341,7 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, confi
         .child(div().text_size(11).text_color(t.dim).child(timeRange.short)),
     ))
     .child(div().flex_1())
+    .when(batch.tasks.length > 0, (e) => e.child(btn(t, "run-again", "Run again", onRunAgain, { kind: "primary", tip: "Copy all tasks into a new draft for review" })))
     .child(btn(t, "clean-merged", "Clean merged", onCleanMerged, { icon: "trash", tip: "Remove clean, merged Pilot-created worktrees and local branches" }))
     .when(!batch.archived, (e) => e.child(
       btn(t, "archive-batch", "Archive", onArchive, { icon: "archive", tip: "Move this completed batch to Archived while keeping its report" }),
@@ -540,7 +580,7 @@ export function renderTaskEditor(t, task, batch, ctx) {
         .when(!task.runtime?.lastError, (x) => x.child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child("Task is running or finished (read-only).")))
         .when(Boolean(task.runtime?.spaceId), (x) => x.child(btn(t, `focus-${task.id}`, "Focus", (cx) => ctx.onFocusTask(task, cx))))
         .when(Boolean(task.runtime?.spaceId) && ["running", "blocked", "failed", "rate_limited"].includes(task.status), (x) => x.child(btn(t, `fb-btn-${task.id}`, "Fallback", (cx) => ctx.onManualFallback(task, cx), { tip: "Switch to next fallback profile in the same worktree" })))
-        .when(task.status === "rate_limited" || task.status === "failed", (x) => x.child(btn(t, `retry-${task.id}`, "Retry", (cx) => ctx.onRetryTask(task, cx), { kind: "primary" })))
+        .when(task.status === "done" || task.status === "rate_limited" || task.status === "failed", (x) => x.child(btn(t, `retry-${task.id}`, "Retry", (cx) => ctx.onRetryTask(task, cx), { kind: "primary" })))
         .when(task.status === "running" || task.status === "blocked", (x) => x.child(btn(t, `cancel-${task.id}`, "Cancel", (cx) => ctx.onCancelTask(task, cx), { kind: "danger" }))),
     ));
 }

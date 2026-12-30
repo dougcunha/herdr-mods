@@ -92,3 +92,31 @@ export function drainInboxIntoBatch({ stagingBatch, allBatches = [], inbox = [],
   }
   return { added, skipped, addedCount: added.length };
 }
+
+/** Only bind the tab requested for this launch, never Core's setup shell. */
+export function setupHandoff(rt, jobs, spaces, now = Date.now()) {
+  const pending = rt.pendingSetup;
+  const job = jobs.find(j => pending.jobId && j.id === pending.jobId);
+  if (job?.state === "failed") return { error: job.error || "Worktree setup failed." };
+  const spaceId = job?.spaceId || rt.spaceId;
+  const tabs = spaces.find(s => s.id === spaceId)?.tabs ?? [];
+  const matches = tabs.filter(t => t.name === pending.tabName && !rt.previousTabIds?.includes(t.id));
+  if (matches.length === 1) return { spaceId, tabId: matches[0].id };
+  if (job?.state === "setup" || (!job && tabs.some(t => t.name === "setup"))) return null;
+  if (now - (job?.ended || Date.parse(rt.launchedAt)) < 60000) return null;
+  return { error: "Could not identify the agent tab after worktree setup." };
+}
+
+/** Native done may describe the shell before the agent has even started. */
+export function observedStatus(rt, status, missing, now = Date.now()) {
+  const expired = now - Date.parse(rt.launchedAt || rt.startedAt) >= 60000;
+  if (missing) return expired ? "failed" : "";
+  if (status !== "done") return status;
+  if (rt.workingLaunch === rt.launchedAt && rt.launchedAt) return "done";
+  return expired ? "unverified" : "";
+}
+
+export function canAutoClean(batch) {
+  return batch.tasks.every(t => t.status === "done" &&
+    (t.kind !== "impl" || t.runtime?.deliveryVerified === true));
+}

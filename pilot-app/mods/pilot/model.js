@@ -230,6 +230,32 @@ export function createBatch({ id = makeId("b"), code = "", title = null, isStagi
   };
 }
 
+/** Copy configuration only. A retry never rewrites the source report. */
+export function rerunDraft(source, code, only = null) {
+  const draft = createBatch({ code, title: "Rerun " + batchCode(source), autoMergePr: source.autoMergePr });
+  const tasks = only ? [only] : source.tasks;
+  const ids = new Map(tasks.map(t => [t.id, makeId("t")]));
+  const waves = source.waves.filter(w => !only || w.id === only.waveId);
+  draft.waves = waves.map((w, i) => createWave({ index: i + 1, title: w.title, pauseAfter: !only && w.pauseAfter }));
+  draft.tasks = tasks.map(t => {
+    const copy = JSON.parse(JSON.stringify(t));
+    copy.id = ids.get(t.id);
+    copy.waveId = draft.waves[waves.findIndex(w => w.id === t.waveId)].id;
+    copy.status = "pending";
+    copy.runtime = emptyRuntime();
+    const wt = copy.worktree;
+    if (wt.mode === "share") {
+      wt.shareWithTaskId = ids.get(wt.shareWithTaskId) || "";
+      if (!wt.shareWithTaskId) wt.mode = "new";
+    }
+    if (wt.mode === "new" && wt.branch && t.runtime?.cleanup?.branchDeleted !== true) {
+      wt.branch += "-" + draft.code.toLowerCase();
+    }
+    return copy;
+  });
+  return draft;
+}
+
 function normGithubRepo(raw) {
   return String(raw ?? "")
     .trim()
@@ -381,6 +407,21 @@ export function isTaskEditable(task) {
 
 export function isBatchArchived(batch) {
   return Boolean(batch?.archived);
+}
+
+export function historySelection(batches, ids, archived) {
+  return batches.filter(b => b.status === "done" && !b.isStaging &&
+    Boolean(b.archived) === archived && ids.has(b.id));
+}
+
+export function toggleHistorySelection(selected, items) {
+  const next = new Set(selected);
+  const remove = items.every(b => next.has(b.id));
+  for (const b of items) {
+    if (remove) next.delete(b.id);
+    else next.add(b.id);
+  }
+  return next;
 }
 
 export function canArchiveBatch(batch) {

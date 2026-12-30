@@ -3,7 +3,7 @@
 
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
 import * as fs from "fs/promises";
-import { KEY_PILOT_REV, KEY_PILOT_ACTIVE_KEYS, SCHEMA_VERSION, batchIndexEntry, collectActiveDedupeKeys, createBatch, nextBatchCode } from "./model.js";
+import { KEY_PILOT_REV, KEY_PILOT_ACTIVE_KEYS, SCHEMA_VERSION, historySelection, archiveBatch, unarchiveBatch, batchIndexEntry, collectActiveDedupeKeys, createBatch, nextBatchCode } from "./model.js";
 
 const MOD = "pilot";
 const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -91,6 +91,47 @@ export async function saveBatch(batch, { touch = true, syncShared = true } = {})
     bumpRev();
   }
   return batch;
+}
+
+// Recheck the exact selection on disk and publish one index revision per operation.
+export async function updateHistory(ids, archived, action) {
+  if (!ids.size || !["delete", archived ? "restore" : "archive"].includes(action)) {
+    throw new Error("Invalid history action.");
+  }
+  const idx = await loadIndex();
+  const targets = [];
+  for (const entry of historySelection(idx.batches, ids, archived)) {
+    const batch = await loadBatch(entry.id);
+    if (batch?.id === entry.id) targets.push(batch);
+  }
+  if (historySelection(targets, ids, archived).length !== ids.size) {
+    throw new Error("The selection changed. Review the list and try again.");
+  }
+  const updated = new Map();
+  try {
+    if (action !== "delete") {
+      for (const batch of targets) {
+        if (archived) unarchiveBatch(batch);
+        else archiveBatch(batch);
+        await writeJson(batchPath(batch.id), batch);
+        updated.set(batch.id, batchIndexEntry(batch));
+      }
+    }
+    const latest = await loadIndex();
+    latest.batches = action === "delete"
+      ? latest.batches.filter(b => !ids.has(b.id))
+      : latest.batches.map(b => updated.get(b.id) || b);
+    await saveIndex(latest);
+    if (action === "delete") {
+      let remaining = 0;
+      for (const id of ids) {
+        try { await fs.unlink(batchPath(id)); } catch { remaining++; }
+      }
+      if (remaining) throw new Error("Removed from history, but " + remaining + " batch files could not be deleted.");
+    }
+  } finally {
+    bumpRev();
+  }
 }
 
 export async function deleteBatch(batchId) {

@@ -7,12 +7,12 @@ import { settings, theme, props, shared, setShared, checking, openOverlay, close
 import { worktrees } from "./core.js";
 import {
   KEY_PILOT_INBOX, KEY_PILOT_STATUS, KEY_PILOT_FOCUS, KEY_PILOT_REV, KEY_PILOT_REPORT_RUN,
-  createBatch, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
+  createBatch, rerunDraft, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
   renderPresetCommand, suggestBranch, lockField, unlockField, batchCounts, isTaskEditable, isTaskEligibleForAutoMerge,
   batchCode, nextBatchCode, normalizeBatchCode,
-  isBatchArchived, archiveBatch, unarchiveBatch,
+  isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection,
 } from "./model.js";
-import { loadBatch, saveBatch, deleteBatch, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
+import { loadBatch, saveBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
 import { buildRepoCatalog, discoverMachines, resolveQaCommandTemplate } from "./machines.js";
 import { getJiraTargets, fetchJiraIssues } from "./jira-picker.js";
 import { buildIssueDetailDialogProps } from "./jira-picker-model.js";
@@ -106,6 +106,10 @@ export default class Pilot extends View {
     this.reportView = "summary";
     this.reportMarkdownSource = false;
     this.showArchived = false;
+    this.historyIds = new Set();
+    this.historyArchived = false;
+    this.historyBusy = false;
+    this.confirmHistoryDelete = false;
     this.confirmDeleteBatchId = null;
     this.seenRev = shared(KEY_PILOT_REV) ?? 0;
     this.reloading = false;
@@ -179,7 +183,19 @@ export default class Pilot extends View {
       for (;;) {
         const c = await nextCommand();
         if (kitOff()) continue;
-        if (c === "demo") {
+        if (c === "demo" || c === "demo-history" || c === "demo-report" || c === "demo-strategy") {
+          this.historyIds.clear();
+          this.confirmHistoryDelete = false;
+        }
+        if (c === "demo-history") {
+          this.demo = true;
+          this.batches = demoBatches();
+          this.selectedId = this.batches[1].id;
+          this.tab = "tasks";
+          this.historyArchived = false;
+          this.historyIds = new Set(this.batches.filter(b => b.status === "done").map(b => b.id));
+          scx.notify();
+        } else if (c === "demo") {
           this.demo = !this.demo;
           if (this.demo) {
             this.batches = demoBatches();
@@ -238,6 +254,11 @@ export default class Pilot extends View {
       await drainInbox();
       const { batches } = await syncActiveKeysFromDisk();
       this.batches = batches;
+      const valid = historySelection(batches, this.historyIds, this.historyArchived);
+      if (valid.length !== this.historyIds.size) {
+        this.historyIds = new Set(valid.map(b => b.id));
+        this.confirmHistoryDelete = false;
+      }
       this.qaCommandTemplate = await resolveQaCommandTemplate().catch(() => this.qaCommandTemplate || "");
       const focus = shared(KEY_PILOT_FOCUS);
       if (focus?.batchId && this.batches.some((b) => b.id === focus.batchId)) {
@@ -511,6 +532,74 @@ export default class Pilot extends View {
     });
   }
 
+  changeHistory(action, cx) {
+    if (this.historyBusy) return;
+    if (action === "cancel") {
+      this.confirmHistoryDelete = false;
+      cx.notify();
+      return;
+    }
+    const archived = this.historyArchived;
+    const targets = historySelection(this.batches, this.historyIds, archived);
+    const ids = new Set(targets.map(b => b.id));
+    if (!ids.size || ids.size !== this.historyIds.size) {
+      this.historyIds.clear();
+      this.confirmHistoryDelete = false;
+      cx.notify();
+      return;
+    }
+    if (action === "delete" && !this.confirmHistoryDelete) {
+      this.confirmHistoryDelete = true;
+      cx.notify();
+      return;
+    }
+    this.historyBusy = true;
+    this.confirmHistoryDelete = false;
+    this.confirmDeleteBatchId = null;
+    cx.notify();
+    cx.spawn(async (scx) => {
+      try {
+        if (!this.demo) await updateHistory(ids, archived, action);
+        if (action === "delete") this.batches = this.batches.filter(b => !ids.has(b.id));
+        else for (const b of targets) {
+          if (archived) unarchiveBatch(b);
+          else archiveBatch(b);
+        }
+        if (ids.has(this.selectedId) && action !== "restore") {
+          this.selectedId = this.pickFallbackBatchId();
+          this.expandedTaskId = null;
+          this.tab = "tasks";
+          if (this.currentBatch()?.archived) this.showArchived = true;
+        }
+        const verb = { archive: "Archived", restore: "Restored", delete: "Deleted" }[action];
+        notify({ title: verb + " " + ids.size + (ids.size === 1 ? " batch" : " batches"), level: "success", timeout: 3000 });
+      } catch (error) {
+        notify({ title: "Check batch history", body: String(error), level: "error", timeout: 6000 });
+      } finally {
+        this.historyIds.clear();
+        this.historyBusy = false;
+        await this.reload(scx);
+        scx.notify();
+      }
+    });
+  }
+
+  openRerun(batch, cx, task = null) {
+    cx.spawn(async (scx) => {
+      try {
+        const draft = rerunDraft(batch, nextBatchCode(this.batches), task);
+        if (this.demo) this.batches.unshift(draft);
+        else { await saveBatch(draft); await this.reload(scx); }
+        this.selectedId = draft.id;
+        this.expandedTaskId = null;
+        this.tab = "tasks";
+      } catch (e) {
+        notify({ title: "Could not create rerun", body: String(e), level: "error" });
+      }
+      scx.notify();
+    });
+  }
+
   startBatch(batch, cx, mode = "deterministic") {
     this.flushExpandedInputs(cx, { persist: false });
     if (!batch || !batch.tasks.length) {
@@ -713,6 +802,7 @@ export default class Pilot extends View {
       },
       onFocusTask: (task) => focusTarget({ address: task.runtime?.terminalAddress, spaceId: task.runtime?.spaceId }),
       onRetryTask: (task, cx) => {
+        if (batch.status === "done" || task.status === "done") return this.openRerun(batch, cx, task);
         task.status = "pending";
         task.runtime.lastError = "";
         this.persist(batch, cx);
@@ -810,11 +900,34 @@ export default class Pilot extends View {
           })
           : null;
 
+    if (this.historyIds.size && !this.historyBusy &&
+        historySelection(this.batches, this.historyIds, this.historyArchived).length !== this.historyIds.size) {
+      this.historyIds.clear();
+      this.confirmHistoryDelete = false;
+    }
     const sidebar = renderSidebar(t, {
       batches: this.batches,
       selectedId: this.selectedId,
+      historyIds: this.historyIds,
+      historyArchived: this.historyArchived,
+      busy: this.historyBusy,
+      confirming: this.confirmHistoryDelete,
+      onMark: (items, cx) => {
+        if (this.historyBusy) return;
+        const archived = Boolean(items[0]?.archived);
+        const current = archived === this.historyArchived ? this.historyIds : new Set();
+        this.historyIds = items.length ? toggleHistorySelection(current, items) : new Set();
+        this.historyArchived = archived;
+        this.confirmHistoryDelete = false;
+        this.confirmDeleteBatchId = null;
+        cx.notify();
+      },
+      onHistory: (action, cx) => this.changeHistory(action, cx),
       showArchived: this.showArchived,
       onToggleArchived: (cx) => {
+        if (this.historyBusy) return;
+        if (this.historyArchived) this.historyIds.clear();
+        this.confirmHistoryDelete = false;
         this.showArchived = !this.showArchived;
         cx.notify();
       },
@@ -917,6 +1030,7 @@ export default class Pilot extends View {
             onAiFast: (cx) => this.runStrategy(batch, "fast", cx),
             onAiDeep: (cx) => this.runStrategy(batch, "deep", cx),
             onOrchestrator: (cx) => this.startBatch(batch, cx, "orchestrator"),
+            onRunAgain: (cx) => this.openRerun(batch, cx),
             onStart: (cx) => this.startBatch(batch, cx, "deterministic"),
             onCleanMerged: (cx) => cx.spawn(async (scx) => {
               const res = await cleanupBatch(batch, { trigger: "manual" });

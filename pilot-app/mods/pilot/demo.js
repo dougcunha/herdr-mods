@@ -86,5 +86,8 @@ export function demoBatches() {
   done.report.aiSummary = "- Completed APP-190 (3 commits, PR #412 merged).\n- Auto-fallback switched claude → codex after HTTP 429.\n- Cleanup removed the worktree and deleted local branch `agent/APP-190-structured-logger`.";
   done.report.aiSummaryStatus = "done";
 
-  return [running, staging, done];
+  const release = createBatch({ id: "demo_release", code: "API", title: "API updates" });
+  release.status = "done";
+  addTaskToBatch(release, { title: "Refresh API documentation" }).status = "done";
+  return [running, staging, done, release];
 }
