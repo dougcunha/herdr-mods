@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "generation": 1,
+  "feature": "05-agent-sessions-chat",
+  "workspace": "D:\\MyProjects\\herdr-mods-agent-chat",
+  "level": "sdd-egm",
+  "phase": "concept",
+  "status": "paused",
+  "safe_to_stop": true,
+  "owner_session": "01a2bf6d-a163-7231-aa96-e3b45369cedc",
+  "mode": "monitored",
+  "decision_log": null,
+  "objective": "Expose Chat and Terminal with preferences and fallback behavior. Preserve access to earlier chats through common navigation before retiring the separate list.",
+  "constraints": [
+    "Planning only. Preserve existing sessions and worktree changes.",
+    "Use the dependency order in workflow.md."
+  ],
+  "sources": {
+    "workflow": "workflow.md",
+    "brief": null,
+    "prd": null,
+    "techspec": null,
+    "tasks": null,
+    "review": null,
+    "design_review": null,
+    "qa": null,
+    "snapshot": null
+  },
+  "review_status": null,
+  "qa_status": null,
+  "approved_sources": [],
+  "decisions_to_read": [
+    "DEC-01",
+    "DEC-02",
+    "DEC-03"
+  ],
+  "git_base": "e89ba901fed5bcebb32ef045d18cc6a1a6a24b4a",
+  "worktree_evidence": "workflow.md#Worktree",
+  "active_work": [],
+  "pending_hil": null,
+  "blockers": [],
+  "correction_round": 0,
+  "rounds_without_progress": 0,
+  "next_action": {
+    "kind": "run",
+    "instruction": "Start sdd-explore-concept after the preceding slice has a reviewed product draft.",
+    "read": [
+      {
+        "path": "tasks/prd-05-agent-sessions-chat/workflow.md",
+        "section": "Human decisions and approved scope"
+      }
+    ]
+  }
+}

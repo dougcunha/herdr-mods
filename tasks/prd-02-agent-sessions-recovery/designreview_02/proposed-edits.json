@@ -1,0 +1,110 @@
+[
+  {
+    "id": "DR02-01a",
+    "where": "Terms: Claimant",
+    "old": "- Claimant: a Codex terminal that can be the owner of a candidate: it is on the same machine and folder, it has no bound ID, and the session is a candidate for it under FR-03.",
+    "new": "- Claimant: a Codex terminal that can have started a session: it is on the same machine and folder as the session, its agent runs, and the session started after the limit of FR-03 for that terminal. A terminal with a bound ID is also a claimant of every newer session, because the person can start a new conversation in it."
+  },
+  {
+    "id": "DR02-03a, DR02-04a",
+    "where": "Terms: Waiting terminal, Hold",
+    "old": "- Waiting terminal: a terminal for which discovery binds nothing until the person chooses.",
+    "new": "- Waiting terminal: a terminal for which discovery binds nothing now. It has one of 2 states. Needs a choice: it stays until the person or verified evidence settles it. Waits for a cause: the cause can end by itself, and the scanner then applies FR-04 again. FR-16 lists the causes of each state.\n- Hold: the existing mark on a terminal that stops its automatic restart. Today a hook sets it when it could not record a flag that limits the agent, for example a permission mode, so that the agent does not restart with more permissions."
+  },
+  {
+    "id": "DR02-01b, DR02-02a, DR02-11a",
+    "where": "OBJ-01",
+    "old": "a waiting terminal or a refusal with 1 remaining terminal in the folder; a restart of the Core daemon while 2 Codex agents run.",
+    "new": "a waiting terminal or a refusal with 1 remaining terminal in the folder; a new conversation in a bound terminal while a second terminal of the folder has sent no prompt; a restart of an unconfirmed binding, which stays unconfirmed; a refusal that survives a change of the session management setting in both directions; a restart of the Core daemon while 2 Codex agents run."
+  },
+  {
+    "id": "DR02-10a",
+    "where": "OBJ-03",
+    "prefix": "| OBJ-03 |",
+    "new": "| OBJ-03 | Recovery works without Agent Chat and without the registry. | With Agent Chat off, discovery, restart and choice work. With session management off, or on a computer that lacks a prerequisite of the Core daemon, the same rules run in the Agent Resume block without the registry (FR-14, FR-15). Accepted cost of the daemon host: while the Core daemon has its prerequisites and is not available for a time, inference and automatic restart stop until it returns, and the panel says why. |"
+  },
+  {
+    "id": "DR02-02b, DR02-13",
+    "where": "FR-01",
+    "prefix": "| FR-01 |",
+    "new": "| FR-01 | Report each observed binding with its evidence class. | A hook report that carries the source marker of FR-02: class (b). A restart that Agent Resume typed with the ID of a verified binding: class (a), because Agent Resume knows what it typed. A restart of an unconfirmed binding stays unconfirmed, and so does the command that it leaves on the agent process: the scanner knows the restarts that Agent Resume typed and never counts them as a choice of the person. A command of the agent process that names an ID that did not come from an inference, which the person typed or which Continue of Session Hub started: class (c), a deliberate choice of the person. The scanner reads the ID from the command with flags and their values skipped, and it does not tell the 2 origins apart. A session ID that the provider printed on the screen of that terminal (FR-08): class (b), a report of the provider from inside the execution. On Linux and macOS, a session file that the agent process holds open: class (b), and it settles a terminal that waits with 2 or more candidates. A Codex match by folder and start time: unconfirmed, never verified. No ID: a terminal without an ID. A refresh of `resume.pid` never changes the class of a binding. |"
+  },
+  {
+    "id": "DR02-05",
+    "where": "FR-02",
+    "old": "An installed hook of an older version keeps working and produces unconfirmed bindings.",
+    "new": "An installed hook of an older version keeps working and produces unconfirmed bindings. This rule covers the labels that a hook wrote. A binding that the scanner decided (a restart, a command, a screen read, a choice) needs no marker: its class is kept in `resume.state`, and also in the registry when session management is on."
+  },
+  {
+    "id": "DR02-08",
+    "where": "FR-03",
+    "old": "For a terminal without an ID, the candidates are the interactive Codex sessions of the same machine and folder that started after the agent of that terminal was first seen. When that time is not known, the limit is the creation time of the terminal.",
+    "new": "For a terminal without an ID, the candidates are the interactive Codex sessions of the same machine and folder that started after the start of the agent of that terminal. The scanner knows that start only when it observed it: it saw the terminal before the agent ran. A session that started up to 5 s before the observed start still counts. When the scanner did not observe the start, the limit is the creation time of the terminal."
+  },
+  {
+    "id": "DR02-01c",
+    "where": "FR-04",
+    "prefix": "| FR-04 |",
+    "new": "| FR-04 | Infer only when one answer remains. | The scanner binds a session by inference only when the session is the only candidate of a terminal and that terminal is its only claimant. This rule covers a terminal without an ID and the move of a bound terminal to a newer session that the registry has never recorded. In effect the scanner infers only while 1 Codex terminal of the folder can have started the session. With 2 or more candidates, or 2 or more claimants, no terminal gets the session: a claimant without an ID waits, and a claimant with a verified binding becomes unconfirmed, because the scanner cannot tell which terminal started the new conversation. A move leaves the older conversation in history. A binding by inference is unconfirmed and never becomes verified by itself. |"
+  },
+  {
+    "id": "DR02-04b",
+    "where": "FR-05",
+    "old": "Versions before this slice do not restart a waiting terminal automatically either: the waiting state uses the hold that those versions obey. A hold that a limiting flag caused and a waiting state live together: a choice never removes a flag hold, and a hook event never removes a waiting state.",
+    "new": "Versions before this slice do not restart a waiting terminal automatically either: the scanner sets the hold on it. The hold then has 2 possible causes, a limiting flag and a waiting state. They are recorded apart, and a choice never removes the flag cause. An older installed hook can remove the hold at one of its events. If that event reported an ID, the waiting state ends under FR-16. If it did not, the scanner sets the hold again at its next pass. Accepted limit: between those 2 moments, a version before this slice can restart that terminal."
+  },
+  {
+    "id": "DR02-03b",
+    "where": "FR-06",
+    "old": "or 2 terminals hold the same ID; then they wait.",
+    "new": "or 2 terminals hold the same ID; then each of them needs a choice (FR-16)."
+  },
+  {
+    "id": "DR02-06",
+    "where": "FR-07",
+    "old": "It opens from `Choose session` on the card of a waiting or unconfirmed terminal and from Resume on a waiting terminal.",
+    "new": "It opens from `Choose session` on the card of every Codex terminal of this machine, also one with a verified binding, so that the person can change an earlier choice, and from Resume on a waiting terminal. A new choice replaces the binding."
+  },
+  {
+    "id": "DR02-09",
+    "where": "FR-11",
+    "old": "A restart by a bound ID of a terminal of another machine stays as before this slice: this computer types it, and the existing attempt mark on the terminal keeps a second computer from typing it again.",
+    "new": "A restart by a bound ID of a terminal of another machine stays as before this slice: this computer types it under the rules that exist today, which are a bound ID in the label, the auto resume setting, the hold, and the attempt mark that keeps a second computer from typing it again. The registry of this computer holds no conversation of another machine, so from FR-06 only the notification for an unconfirmed ID applies there: no grant and no owner check."
+  },
+  {
+    "id": "DR02-07, DR02-11b",
+    "where": "FR-14",
+    "prefix": "| FR-14 |",
+    "new": "| FR-14 | Apply the same rules without the registry, and lose nothing when the setting changes. | With session management off, the scanner runs in the Agent Resume block, and FR-01 to FR-05, FR-07 to FR-10 and FR-16 apply. Refusals and waiting states are kept in labels of the terminal in both modes, so a change of the setting in either direction loses none. Without the registry, a session that a live terminal holds has an owner, and the claim memory of Codex IDs gives the other owners: it is shared by all windows, survives a restart of the app, and keeps an ID for 30 days after a terminal last held it. When session management turns on, each claimed ID is an input of the import of FR-13 and stays owned until the registry accounts for it. When it turns off, the Codex conversations that the registry records with an owner enter the claim memory. Absent without the registry: grants (FR-06 restarts without one), owners that only the registry learns afterward, the import of FR-13 and the journal of FR-17. Known limit: with session management off, a conversation that moved to Structured execution is protected only by the claim memory. After a rollback to the version before this slice, the only guarantee is that a waiting terminal is not restarted automatically, within the limit of FR-05. That version does not know refusals, and its Resume button can still type the \"last session\" command. |"
+  },
+  {
+    "id": "DR02-10b",
+    "where": "FR-15",
+    "old": "When a prerequisite of the daemon is missing (no shown Core block, or no Node.js 22), FR-06 applies and the panel names the missing prerequisite.",
+    "new": "When a prerequisite of the daemon host is missing on this computer (no Node.js 22, or no Core block in the shown layout), session management counts as off for recovery: the scanner runs in the Agent Resume block under FR-14, and the panel names what the registry needs. When the daemon has its prerequisites and is not available for a time (it starts, or it stopped after an error), FR-06 applies: no inference and no automatic restart until it returns."
+  },
+  {
+    "id": "DR02-03c, DR02-14a",
+    "where": "FR-16",
+    "prefix": "| FR-16 |",
+    "new": "| FR-16 | Say why a terminal waits or did not restart, and what ends each state. | Needs a choice: a refusal on this terminal, or 2 terminals with the same ID. This state ends only by a choice, by `Confirm`, or by verified evidence for that terminal (a hook report with the marker, a screen read, a command that names an ID, an open session file). Waits for a cause: 2 or more candidates or claimants; no session found, which covers a Codex before its first prompt; the reader cannot cover the dates of FR-03; the conversation is open in another place; restart grant refused; grants suspended; Core daemon not available; the agent runs and its hook does not report; the hook is not installed; shell not ready. This state ends when its cause ends, and FR-04 then applies again; the person can also end it with `Choose session`. In both states there is no \"last session\" command and no automatic restart. Each cause has its own card text and next step, and a terminal of another machine has its own text and no action. The identity state reads `unconfirmed` and the choice state reads `choose a session`, as text and apart from the run state of the card. The indicator counts the terminals that need a choice, and those that wait with 2 or more candidates or claimants, apart from the session count. |"
+  },
+  {
+    "id": "DR02-14b",
+    "where": "Constraints, first bullet",
+    "old": "It depends on the registry PRD for grants, evidence classes, import accounting, the suspension of grants and the journal limits.",
+    "new": "It depends on the registry PRD for grants, evidence classes, import accounting and the suspension of grants."
+  },
+  {
+    "id": "DR02-15a",
+    "where": "Constraints, context probe bullet",
+    "old": "- The Core context probe already matches Codex terminals to session files for the context meter of Agent Cards. In the Core daemon, recovery and the probe use one header reader and one candidate policy, so that the meter of a terminal with a bound ID shows that session.",
+    "new": "- The Core context probe already matches Codex terminals to session files for the context meter of Agent Cards, by a rule of its own (the latest written session). Required result: for a terminal with a bound ID, the meter that the daemon serves shows the bound session. How the probe and recovery share code is for the TechSpec."
+  },
+  {
+    "id": "DR02-15b",
+    "where": "Constraints, tests bullet",
+    "old": "- The matching rule, the classification and the restart eligibility are tested as code without the Herdr API, for every scenario of OBJ-01, before other work of this slice builds on them.",
+    "new": "- The matching rule, the classification and the restart eligibility have automated tests for every scenario of OBJ-01, and those tests run without the Herdr app."
+  }
+]

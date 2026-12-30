@@ -1,0 +1,98 @@
+[
+  {
+    "id": "DR03-07a",
+    "where": "Problem and context, provider table, Codex row",
+    "old": "| Codex | Agent Resume reads the first line of the Codex session files and matches by folder and start time | An inference. The session file has no terminal or process field |",
+    "new": "| Codex | Agent Resume reads the first line of the Codex session files and matches by folder and start time. Codex has no hook here because it runs its hooks in a shared background daemon, which has the environment of the terminal that started the daemon and not of the session | An inference. The session file has no terminal or process field |"
+  },
+  {
+    "id": "DR03-04",
+    "where": "Terms: Evidence class",
+    "old": "Class (b): the provider reported the ID from inside that execution. Class (c): the person confirmed the binding among the candidates.",
+    "new": "Class (b): the provider showed the ID from inside that execution, by a hook report, on the screen of the terminal, or by the session file that its process holds open. Class (c): the person chose the ID for that terminal, among the candidates or by a command that names it. This PRD widens (b) and (c) beyond the wording of the registry PRD, which must take these definitions before the joint approval of the PRDs."
+  },
+  {
+    "id": "DR03-01a",
+    "where": "Terms: Claimant",
+    "old": "its agent runs, and the session started after the limit of FR-03 for that terminal.",
+    "new": "its agent runs, or ran until the terminal lost its shell, and the session is inside the limits of FR-03 for that terminal."
+  },
+  {
+    "id": "DR03-02a",
+    "where": "Terms: Waiting terminal",
+    "old": "- Waiting terminal: a terminal for which discovery binds nothing now. It has one of 2 states.",
+    "new": "- Waiting terminal: a terminal that discovery holds back. A terminal without an ID that meets the conditions of FR-05 for the \"last session\" command is not a waiting terminal. A waiting terminal has one of 2 states."
+  },
+  {
+    "id": "DR03-12",
+    "where": "Terms: Host",
+    "old": "Host: the process that runs the scanner.",
+    "new": "Scanner host: the process that runs the scanner, which is the Core daemon or the Agent Resume block. In this PRD \"host\" always means that process, not the machine that the registry PRD calls a host."
+  },
+  {
+    "id": "DR03-01b",
+    "where": "OBJ-01",
+    "old": "a reboot with both;",
+    "new": "a reboot with both, also when neither has an ID;"
+  },
+  {
+    "id": "DR03-09a",
+    "where": "OBJ-01",
+    "old": "a restart of an unconfirmed binding, which stays unconfirmed;",
+    "new": "a restart of an unconfirmed binding, which stays unconfirmed; a command that names an ID, followed by a new conversation in the same process;"
+  },
+  {
+    "id": "DR03-09b",
+    "where": "FR-01",
+    "old": "The scanner reads the ID from the command with flags and their values skipped, and it does not tell the 2 origins apart.",
+    "new": "The scanner reads the ID from the command with flags and their values skipped, and it does not tell the 2 origins apart. The ID of a command is evidence once, for the first conversation of that process: it never overrides a refusal, a later choice, a later hook report or screen read, or a move that FR-04 made."
+  },
+  {
+    "id": "DR03-05",
+    "where": "FR-02",
+    "old": "needs no marker: its class is kept in `resume.state`, and also in the registry when session management is on.",
+    "new": "needs no marker: `resume.state` keeps whether it is verified or unconfirmed, and the registry and the journal keep its class when session management is on. Without the registry the class is not kept."
+  },
+  {
+    "id": "DR03-01c",
+    "where": "FR-03",
+    "old": "When the scanner did not observe the start, the limit is the creation time of the terminal.",
+    "new": "When the scanner did not observe the start, the limit is the creation time of the terminal. For a terminal that lost its shell, the same start limit applies, and a session that started after the scanner last saw the agent of that terminal run is not a candidate, because that terminal cannot have started it."
+  },
+  {
+    "id": "DR03-06a",
+    "where": "FR-09",
+    "old": "Both actions are apart from Forget and have a tooltip that states the result.",
+    "new": "Both actions are apart from Forget and have a tooltip that states the result. A refusal belongs to one terminal and one session. The labels of the terminal hold it; the registry store keeps only the journal entry of it. Forget and the exit of the agent keep the refusals of the terminal. A refusal ends when the person chooses that session again, when an agent of another provider starts in the terminal, or when the terminal closes."
+  },
+  {
+    "id": "DR03-08",
+    "where": "FR-14",
+    "prefix": "| FR-14 |",
+    "new": "| FR-14 | Stay safe without the registry, and lose no refusal when the setting changes. | With session management off, the scanner runs in the Agent Resume block, and FR-01 to FR-05, FR-07 to FR-10 and FR-16 apply. Refusals and waiting states live in labels of the terminal in both modes, so a change of the setting in either direction loses none. Without the registry, the only owners that the scanner knows are the sessions that live terminals hold and the claim memory as it is before this slice: in one window, for 2 days. This slice does not make that memory durable and does not copy owners between it and the registry. Absent without the registry: grants (FR-06 restarts without one), every owner that only the registry knows, the import of FR-13, the evidence class and the journal of FR-17. Known limit: with session management off, a conversation that moved to Structured execution is protected only by that claim memory, as before this slice. When session management turns on, the import of FR-13 reads the labels: a binding whose state label says verified enters as verified, with the label as its source. After a rollback to the version before this slice, the only guarantee is that a waiting terminal is not restarted automatically, within the limit of FR-05. That version does not know refusals, and its Resume button can still type the \"last session\" command. |"
+  },
+  {
+    "id": "DR03-02b, DR03-03, DR03-11",
+    "where": "FR-16",
+    "prefix": "| FR-16 |",
+    "new": "| FR-16 | Say why a terminal waits or did not restart, and what ends each state. | Needs a choice: a refusal on this terminal, or 2 terminals with the same ID. This state ends only by a choice, by `Confirm`, or by verified evidence for that terminal (a hook report with the marker, a screen read, a command that names an ID, an open session file). Waits for a cause: 2 or more candidates or claimants; no session found, which covers a Codex before its first prompt; the reader cannot cover the dates of FR-03; the conversation is open in another place; restart grant refused; grants suspended; Core daemon not available; shell not ready. This state ends when its cause ends, and FR-04 then applies again; for Codex the person can also end it with `Choose session`. In both states there is no \"last session\" command and no automatic restart. A waiting terminal of Claude Code, Antigravity or OpenCode has no candidates and no `Choose session`: its card states the step that ends the state, which is to start or resume the agent in that terminal so that its hook reports, or Forget, and Resume shows that text. A terminal without an ID of those providers shows one of 2 hook notices, and it waits only when it does not meet the conditions of FR-05. Hook not installed: the configuration of the provider on this machine does not name the hook of Agent Resume. Hook does not report: the configuration names it, the agent has run for 1 minute or more, for Antigravity after its first prompt, and no report came. Each cause has its own card text and next step, and a terminal of another machine has its own text and no action. The identity state reads `unconfirmed` and the choice state reads `choose a session`, as text and apart from the run state of the card. The indicator counts the terminals that need a choice, and those that wait with 2 or more candidates or claimants, apart from the session count. |"
+  },
+  {
+    "id": "DR03-06b",
+    "where": "FR-17",
+    "old": "This slice owns 2 records that the registry store keeps and that the registry PRD does not define: the refusals and the binding journal.",
+    "new": "This slice owns the binding journal, a record that the registry store keeps and that the registry PRD does not define. A refusal has a journal entry; the refusal itself lives in the labels of its terminal (FR-09)."
+  },
+  {
+    "id": "DR03-06c",
+    "where": "Constraints, registry store bullet",
+    "old": "- This slice adds 2 kinds of record to the registry store, the refusals and the binding journal (FR-17).",
+    "new": "- This slice adds 1 kind of record to the registry store, the binding journal (FR-17)."
+  },
+  {
+    "id": "DR03-07b",
+    "where": "Assumptions and sources, new A3",
+    "old": "- Fact checked: the first message of a Codex conversation",
+    "new": "- A3, assumption to validate before the TechSpec: with the shared daemon of Codex turned off (Codex 0.180.0 lists the feature `daemon_auto_start`), a Codex hook runs inside the terminal of its session and can report its ID. Not checked. If A3 holds, Codex gets class (b) evidence like the other providers. The inference of FR-03 and FR-04, the screen read of FR-08 and the claim memory then serve only a Codex that runs with that daemon, and the TechSpec starts from the hook.\n- Fact checked: the first message of a Codex conversation"
+  }
+]

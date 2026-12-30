@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "generation": 2,
+  "feature": "03-agent-sessions-execution",
+  "workspace": "D:\\MyProjects\\herdr-mods-agent-chat",
+  "level": "sdd-egm",
+  "phase": "concept",
+  "status": "paused",
+  "safe_to_stop": true,
+  "owner_session": "01a2bf6d-a163-7231-aa96-e3b45369cedc",
+  "mode": "monitored",
+  "decision_log": null,
+  "objective": "Coordinate creation, exclusive ownership, handoff, cancellation and termination. Handle locks, provider capabilities, remote limits and failures without duplicate sends.",
+  "constraints": [
+    "Planning only. Preserve existing sessions and worktree changes.",
+    "Use the dependency order in workflow.md."
+  ],
+  "sources": {
+    "workflow": "workflow.md",
+    "brief": null,
+    "prd": null,
+    "techspec": null,
+    "tasks": null,
+    "review": null,
+    "design_review": null,
+    "qa": null,
+    "snapshot": "context-snapshot.md"
+  },
+  "review_status": null,
+  "qa_status": null,
+  "approved_sources": [],
+  "decisions_to_read": [
+    "DEC-01",
+    "DEC-02",
+    "DEC-03"
+  ],
+  "git_base": "e89ba901fed5bcebb32ef045d18cc6a1a6a24b4a",
+  "worktree_evidence": "workflow.md#Worktree",
+  "active_work": [],
+  "pending_hil": null,
+  "blockers": [],
+  "correction_round": 0,
+  "rounds_without_progress": 0,
+  "next_action": {
+    "kind": "run",
+    "instruction": "Slices 01 and 02 have reviewed product drafts (both ACCEPTED WITH PENDING ITEMS). Start sdd-explore-concept for this slice (phase concept). Before the interview, list the facts about external tools that the design rests on and test the ones that a short experiment settles. The coordinator may run from D:\\MyProjects\\herdr-mods, where the SDD skills are installed: write only by absolute path inside the workspace.",
+    "read": [
+      {
+        "path": "tasks/prd-03-agent-sessions-execution/workflow.md",
+        "section": "Human decisions and approved scope"
+      },
+      {
+        "path": "tasks/prd-03-agent-sessions-execution/context-snapshot.md",
+        "section": "Next step brief"
+      },
+      {
+        "path": "tasks/prd-02-agent-sessions-recovery/prd.md",
+        "section": "Constraints and dependencies"
+      },
+      {
+        "path": "tasks/prd-01-agent-sessions-registry/prd.md",
+        "section": "Functional requirements"
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "generation": 32,
+  "feature": "02-agent-sessions-recovery",
+  "workspace": "D:\\MyProjects\\herdr-mods-agent-chat",
+  "level": "sdd-egm",
+  "phase": "product",
+  "status": "awaiting-hil",
+  "safe_to_stop": true,
+  "owner_session": "session_012VwvuqtFeZAdmBYj81zyja",
+  "mode": "monitored",
+  "decision_log": null,
+  "objective": "Let Agent Resume discover and recover sessions without false matches, including when Agent Chat is disabled. Own recent-session discovery and restart behavior.",
+  "constraints": [
+    "Planning only. Preserve existing sessions and worktree changes.",
+    "Use the dependency order in workflow.md.",
+    "The coordinator session runs from D:\\MyProjects\\herdr-mods; write only by absolute path inside the workspace.",
+    "A binding is verified only by a hook report, and only a verified binding restarts automatically (DEC-15, DEC-17, DEC-18).",
+    "One scanner in the Agent Resume block; every fact about a binding is in the labels of its terminal (DEC-16, DEC-18)."
+  ],
+  "sources": {
+    "workflow": "workflow.md",
+    "brief": "brief.md",
+    "prd": "prd.md",
+    "techspec": null,
+    "tasks": null,
+    "review": null,
+    "design_review": "designreview_06/designreview.md",
+    "qa": null,
+    "snapshot": "context-snapshot.md"
+  },
+  "review_status": null,
+  "qa_status": null,
+  "approved_sources": [
+    {
+      "path": "brief.md",
+      "sha256": "f7b39fbfaa74f0c3053426ae58b4e87e8000997a277c714953d5a5a5a13278f1",
+      "decision_id": "DEC-08"
+    }
+  ],
+  "decisions_to_read": [
+    "DEC-01",
+    "DEC-02",
+    "DEC-08",
+    "DEC-15",
+    "DEC-16",
+    "DEC-17",
+    "DEC-18",
+    "DEC-20"
+  ],
+  "git_base": "e89ba901fed5bcebb32ef045d18cc6a1a6a24b4a",
+  "worktree_evidence": "workflow.md#Worktree",
+  "active_work": [],
+  "pending_hil": {
+    "gate": "HIL 1 (joint, 5 slices)",
+    "question": "Approve the product of PRD 02 together with the PRDs of the other slices, or correct requirements. Not askable until the PRDs of slices 03 to 05 are written and reviewed and PRD 01 has the 4 changes of its REC-02.",
+    "affected": [
+      "prd.md",
+      "designreview_06/designreview.md#Accepted pending items"
+    ]
+  },
+  "blockers": [],
+  "correction_round": 0,
+  "rounds_without_progress": 0,
+  "next_action": {
+    "kind": "await-decision",
+    "instruction": "Product review of PRD 02 is closed: ACCEPTED WITH PENDING ITEMS (DEC-20), prd.md sha256 18426231.... The approved brief is overridden where DEC-15 to DEC-20 say so. Do not review this PRD again in this cycle. The joint HIL 1 waits for slices 03 to 05 and for the update of PRD 01: continue the run with /sdd-orchestrate-flow --prd 03-agent-sessions-execution (Elephant Phase). At the joint HIL 1, present the final review state, the comprehension paraphrase and the accepted pending items.",
+    "read": [
+      {
+        "path": "tasks/prd-02-agent-sessions-recovery/workflow.md",
+        "section": "Human decisions"
+      },
+      {
+        "path": "tasks/prd-02-agent-sessions-recovery/designreview_06/designreview.md",
+        "section": "Accepted pending items"
+      },
+      {
+        "path": "tasks/prd-03-agent-sessions-execution/context-snapshot.md",
+        "section": "Next step brief"
+      }
+    ]
+  }
+}

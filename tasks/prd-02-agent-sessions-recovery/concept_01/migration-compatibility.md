@@ -1,0 +1,40 @@
+# Lens migration-compatibility — concept_01
+
+## Findings
+
+### A "waiting" Codex terminal is a label state that today's restart reads as "resume the last session"
+- Severity: Blocker
+- Challenge: With 2 or more candidates the scanner "binds nothing" (brief, step 4), and `Not this session` removes the binding (BD-11). On the labels, both are `resume.agent=codex` with an empty `resume.session`. For that state, `autoResume` returns true when `autoLast` is on (the default) and only 1 labeled live terminal of that agent is in the folder (`agent-resume-app/mods/agent-resume/main.js:42-44`, `resume.js:62`). `resumeCommand` then types `codex resume --last` (`resume.js:19-20,151`). This is the incident shape: the other terminal closed after a transfer, so the count is 1, and `--last` opens the session that has another owner or that was refused. The label contract of the brief (`resume.state` = `verified` or `inferred`) has no value that says "do not resume". An old block copy, a block with session management off and a rolled-back version all take this path.
+- Alternative or requirement: Define a label state for "waiting for the person" that the current code already obeys, for example set `resume.hold` with a reason (`main.js:41`), and keep it until the person confirms. State that `last session` (BD-14) never applies to Codex when the registry has candidates, owners or refusals. Add the waiting and refused cases with 1 remaining terminal to the test of the hypothesis.
+
+### `resume.state` is not tied to the ID it describes, and the other writers of the labels do not know it
+- Severity: Major
+- Challenge: The hooks and the plugin rewrite `resume.session` without any state label (`hooks/herdr-agent-resume.ps1:255,266`, `hooks/herdr-agent-resume.sh:70,138`, `hooks/opencode-tui.js:87-88`). `LABELS`, which `forget` clears, does not list it (`resume.js:25,172-175`). `recordWithoutHook` does not write it (`resume.js:188`). So a `verified` left by one binding stays beside the next ID on the same terminal (Codex exits, then Claude starts; `/new`; an old writer changes the ID). A stale `inferred` also downgrades a hook ID. The installed copies do not all update with the repository: the OpenCode plugin is a copy outside the mod folder (`SETUP-PROMPT.md`, "Agent hooks of `agent-resume`"), and remote machines run their own hooks. Slice 03 is told to trust this label (brief, step 5), which would accept a wrong ID as verified.
+- Alternative or requirement: Make the state self-validating, for example `resume.state=verified:<sessionId>`, and have every reader treat a mismatch or an absent value as unverified. Add the label to `LABELS` and to all hook clear paths. Say what an absent `resume.state` means for a hook label, a Codex label and an old remote hook.
+
+### "Daemon is the only writer" does not hold with mixed versions and two hosts
+- Severity: Major
+- Challenge: The block writes `resume.session` today (`main.js:133-135`, `resume.js:188`), and the brief keeps a block scan path for session management off. The daemon and the block ship in different mod folders that update one by one, and the setup prompt can keep a folder that the person changed (`SETUP-PROMPT.md`, rule 3). Possible pairs: new Core with old Agent Resume (2 writers, and the old `matchCodex` overwrites the registry result), or new Agent Resume with old Core (no scanner, if the block assumes the daemon has it). Attach checks only `protocol === 1` (`daemon.js`, `attachIfHealthy`), and a stale or mismatched daemon stays alive for other windows. Staleness watches only `daemon-server.mjs` and `context-probe.mjs` (`daemon-server.mjs`, `watchFiles`), so a change of a copied scanner module does not retire the daemon.
+- Alternative or requirement: Require an explicit capability handshake (a route or a scanner version in `routes`/health). The block stops scanning only when the daemon reports an active scanner, and takes over again when it does not. Add the new modules to `watchFiles` and to a copy check like `tools/sync-core-client.mjs --check`. State the behavior for old Agent Resume with new Core, and the order of the update.
+
+### The daemon scanner loses the person's settings and the off switch
+- Severity: Major
+- Challenge: The scanner depends on `shared()` values: `agent-resume.config` (`enabled`, `noHook`, `autoLast`, `keepPermissions`; `resume.js:57-74`) and `herdr-mods.disabled`, which stops all timed work of the mod (`main.js:33,58`). The daemon is a Node process without the mod API. As proposed, a person who turned Agent Resume off, or set `noHook` to false, still gets labels written after the upgrade. The kit rule requires that an off mod skips timed work (`AGENTS.md`, "On and off").
+- Alternative or requirement: Decide how the settings and the off list reach the daemon (sent by the Core block with the heartbeat, or read from `shared.json`), which value wins between windows, and which daemon work stops when Agent Resume is off.
+
+### BD-08 pid equality does not prove that a hook wrote the legacy label
+- Severity: Major
+- Challenge: The mod itself rewrites `resume.pid` to the live shell for any labeled terminal that has an agent status (`scanner.js:21-28,122-128`), whatever wrote `resume.session`. `recordWithoutHook` also writes `resume.pid=info.pid`, with an ID taken from the command or empty (`resume.js:185-189`), for Claude Code, Antigravity and OpenCode. So at the first import, an ID that survived a reboot and a manual start without a hook, followed by `/new`, has a matching pid and enters as verified. This is wider than the accepted "wrong old label of a hook". In the other direction, an upgrade followed by a first start after a reboot finds no matching pid, so nothing is verified, which defeats the reason of BD-08.
+- Alternative or requirement: Define the import rule against these two writers: for example, verified only when a new hook event confirms the ID, or when the old label has a marker that only a hook writes. State what a label with a non-matching pid becomes, and return to the owner if the accepted risk of BD-08 changes.
+
+### Upgrade and rollback of the claims, refusals and existing Codex labels are not defined
+- Severity: Major
+- Challenge: At the upgrade, the in-memory claims vanish (`scanner.js:43,94-100`). A Codex session that was moved to Structured before the upgrade has an owner only if the registry imports it, and BD-05 covers only the sources that are "expected". Existing Codex labels can already be wrong (the incident), and the brief does not say if BD-06 restarts such an inferred legacy ID directly or computes candidates again. On rollback, or with session management off, refusals and owners stay only in the registry: the block path picks the newest free session of the folder again (`codex.js:64-99`), including a refused one.
+- Alternative or requirement: State the one-time import order (registry owners first, then legacy labels, then grants), how 2 terminals with the same legacy ID are handled, and that a legacy Codex ID is checked against owners before a restart. Say what the person loses with session management off or after a rollback, and mirror the minimum (hold or refused ID) in labels so the old path cannot re-pick it.
+
+### Two other readers still guess when the label is empty
+- Severity: Minor
+- Challenge: "11 readers do not change" assumes that they follow the label. Without an ID, Agent Cards does its own Codex and Claude match by folder and start time (`agent-cards-app/mods/agent-cards/context.js:383-390,412` onwards), and `waiting.js` of Agent Cards, Agent Wall and Kanban falls back past `resume.session` (`waiting.js:107-114`). A terminal that the registry holds as waiting can show the context or question of another session. The Daily Log also persists an inferred ID as a key (`powermods-core-app/mods/powermods-core/daily-recorder.js:55-80`), and a later correction does not remove that record.
+- Alternative or requirement: List these fallbacks as known limits of this slice, or make them respect the waiting state.
+
+End of report.
