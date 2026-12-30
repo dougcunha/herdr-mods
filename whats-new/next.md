@@ -1,0 +1,1 @@
+- **issues:** **Group: Status** and **Group: Version** now show a tree, as **Group: Epic** does. Each status or version is a root row with its issues inside. Click the row to collapse or expand it.

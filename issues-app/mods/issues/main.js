@@ -85,9 +85,10 @@ const keyText = (i) => (isGithub(i) ? `${i.repo}${i.key}` : i.key);
 // (the list, the page dialog), so shared (UI state, not a setting of the hub).
 const detailsOpen = () => shared("issues.detailsOpen") !== false;
 const keepDetails = (open) => setShared("issues.detailsOpen", open);
-// Collapsed parent issues in the tree (keyed by site|repo|key): shared across copies and persisted.
+// Collapsed parents in the tree: issues (keyed by site|repo|key) and the status and version nodes
+// (keyed by their own key, the same in every space). Shared across copies and persisted.
 const COLLAPSED = "issues.collapsed";
-const foldKey = (i) => `${i.site}|${i.repo ?? ""}|${i.key}`;
+const foldKey = (i) => i.node ? i.key : `${i.site}|${i.repo ?? ""}|${i.key}`;
 const collapsedSet = () => { const v = shared(COLLAPSED); return new Set(Array.isArray(v) ? v : []); };
 const saveCollapsed = (set) => { const list = [...set].slice(-200); setShared(COLLAPSED, list.length ? list : null); };
 // Story points without a long tail (2.5, not 2.5000001).
@@ -714,11 +715,15 @@ class SpaceIssues extends View {
   foldAll(collapse, cx) {
     const searching = Boolean(this.query.trim());
     const set = searching ? this.searchCollapsed : collapsedSet();
+    const { nodes } = this.items();
     if (collapse) {
-      const byKey = new Map(this.issues.map((x) => [x.key, x]));
-      for (const x of this.issues) {
-        const p = x.fields.parent?.key;
-        if (p && byKey.has(p)) set.add(foldKey(byKey.get(p)));
+      if (nodes.length) for (const n of nodes) set.add(foldKey(n));
+      else {
+        const byKey = new Map(this.issues.map((x) => [x.key, x]));
+        for (const x of this.issues) {
+          const p = x.fields.parent?.key;
+          if (p && byKey.has(p)) set.add(foldKey(byKey.get(p)));
+        }
       }
       if (this.cursor) {
         const parentOf = new Map();
@@ -728,7 +733,7 @@ class SpaceIssues extends View {
         this.cursor = cur;
       }
     } else {
-      for (const x of this.issues) set.delete(foldKey(x));
+      for (const x of nodes.length ? nodes : this.issues) set.delete(foldKey(x));
     }
     if (!searching) saveCollapsed(set);
     cx.notify();
@@ -736,7 +741,7 @@ class SpaceIssues extends View {
 
   treeKey(dir, cx) {
     if (!this.cursor) return false;
-    const cur = this.items().items.find((it) => it.key === `issue-${this.cursor}`);
+    const cur = this.items().items.find((it) => it.key === `issue-${this.cursor}` || (it.node && it.key === this.cursor));
     if (!cur) return false;
     if (dir === "left") {
       if (cur.hasKids && !cur.collapsed) { this.keys = true; this.toggle(cur.issue, cx); return true; }
@@ -803,15 +808,20 @@ class SpaceIssues extends View {
       for (const g of groups) {
         if (left <= 0) break;
         const shown = g.rows.slice(0, left); left -= shown.length;
-        if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total), released: g.released, date: g.date } });
+        // A status or a version: a root node of the tree. `issue` is what the cursor and toggle() take.
+        if (g.node) items.push({ key: g.node.key, node: true, issue: g.node, group: g, hasKids: true, collapsed: g.collapsed, parent: null });
+        else if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total) } });
         items.push(...shown.map((r) => ({ key: `issue-${r.issue.key}`, data: this.data.get(r.issue.key), issue: r.issue, depth: r.depth, hasKids: r.hasKids, collapsed: r.collapsed, hidden: r.hidden, parent: r.parent })));
       }
-      const flat = groups.flatMap((g) => g.rows.map((r) => r.issue));
-      const tree = groups.some((g) => g.rows.some((r) => r.hasKids));
-      const allCollapsed = tree && groups.every((g) => g.rows.every((r) => !r.hasKids || r.collapsed));
+      const total = groups.reduce((n, g) => n + g.rows.length, 0);
+      // What the arrow keys step through: the issues and the root nodes, each with a `key`.
+      const flat = items.filter((x) => x.node || x.key.startsWith("issue-")).map((x) => x.issue);
+      const nodes = groups.filter((g) => g.node).map((g) => g.node);
+      const tree = nodes.length > 0 || groups.some((g) => g.rows.some((r) => r.hasKids));
+      const allCollapsed = tree && groups.every((g) => (g.node ? g.collapsed : g.rows.every((r) => !r.hasKids || r.collapsed)));
       // The key column fits the longest key shown: "#172" needs far less than "ACME0010-1156".
       const longest = items.reduce((n, i) => Math.max(n, i.data?.key.length ?? 0), 0);
-      this.cache = { k, items, flat: flat.slice(0, SHOWN), total: flat.length, reopenedCount, tree, allCollapsed, keyW: Math.min(110, Math.max(36, Math.ceil(longest * 6.6) + 8)) };
+      this.cache = { k, items, flat, nodes, total, reopenedCount, tree, allCollapsed, keyW: Math.min(110, Math.max(36, Math.ceil(longest * 6.6) + 8)) };
     }
     return this.cache;
   }
@@ -827,19 +837,23 @@ class SpaceIssues extends View {
   }
 
   move(step, cx) {
-    const { items, flat } = this.items();
+    const { items, flat: all } = this.items();
+    // With a page open the keys go from page to page, and a node has no page.
+    const flat = this.open ? all.filter((i) => !i.node) : all;
     if (!flat.length) return;
     const at = flat.findIndex((i) => i.key === this.cursor);
     // The keys move the highlight and Enter opens the page.
     const next = flat[Math.max(0, Math.min(flat.length - 1, at < 0 ? 0 : at + step))];
-    this.cursor = next.key; this.keys = true; this.prefetch(next, cx);
-    const idx = items.findIndex((i) => i.data?.key === this.cursor);
+    this.cursor = next.key; this.keys = true; if (!next.node) this.prefetch(next, cx);
+    const idx = items.findIndex((i) => (i.node ? i.key : i.data?.key) === this.cursor);
     if (idx >= 0) this.listScroll.scroll_to_item(idx === 1 && items[0]?.group && step < 0 ? 0 : idx);
     this.scheduleScrollCheck(cx);
     cx.notify();
   }
 
   enter(cx) {
+    const node = this.items().nodes.find((n) => n.key === this.cursor);
+    if (node) { this.keys = true; this.toggle(node, cx); return; }
     const i = this.issues.find((x) => x.key === this.cursor);
     if (i) { this.pick(i, cx); this.keys = true; } // opened with the keys: keep the highlight
   }
@@ -916,6 +930,27 @@ class SpaceIssues extends View {
     } catch (e) {
       notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
     }
+  }
+
+  // The root node of a status or a version: a click anywhere on it folds its issues.
+  nodeRow(item, s) {
+    const t = s.t, g = item.group;
+    // A fix version: when it ships, or that it is out already.
+    const due = g.date && !g.released ? dueText(g.date) : null;
+    const mark = g.category === undefined ? icon("version", g.released ? t.ansi2 : t.ansi5)
+      : div().w(14).flex_none().flex().justify_center()
+        .child(div().size(8).rounded(4).bg(g.category === "done" ? t.ansi2 : g.category === "indeterminate" ? t.accent : t.dim));
+    return h_flex().id(item.key).h(fs.row).flex_none().pl(10).pr(10).gap(8).items_center().rounded(6).cursor_pointer().hover((x) => x.bg(t.hover))
+      .when(s.keys && s.cursor === item.key, (e) => e.bg(t.selected))
+      .tooltip(g.collapsed ? `Expand (${g.total})` : "Collapse")
+      .on_click((_e, cx) => { this.handle.focus(); this.toggle(item.issue, cx); })
+      .child(h_flex().flex_none().gap(4).items_center()
+        .child(div().w(16).h(20).flex_none().flex().items_center().justify_center().child(icon(g.collapsed ? "chevron-right" : "chevron-down", t.dim, 12)))
+        .child(mark))
+      .child(div().min_w(0).truncate().font_medium().child(g.label))
+      .child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(fs.tiny).text_color(t.dim).child(String(g.total)))
+      .when(Boolean(due), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(due.late ? t.ansi1 : due.soon ? t.ansi3 : t.muted).child(due.text)))
+      .when(Boolean(g.released), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(t.muted).child("released")));
   }
 
   // One row from its item and the styles `render` picked once (`s`). Built once per
@@ -1797,14 +1832,8 @@ class SpaceIssues extends View {
     const empty = this.signIn ? `Jira doesn't accept the sign-in for ${this.signIn}.` : this.error || (this.loading ? "Loading issues…" : unlinked ? "No issues linked to this space: link a Jira project or a GitHub repository." : repoUi && this.repoMiss ? (this.repoMiss.length ? `No Jira component matches ${this.repoMiss.join(", ")}. Set the components of this repository (cog → Repository components…), or press Reload there if the component is new.` : "This space has no git repository, so there is no component to look for.") : repoUi && !this.issues.length && this.repoNames.length ? `No open issues for the Jira component ${this.repoNames.join(", ")}.` : this.issues.length ? (this.filter === "mentioned" && this.mentionsLoading ? "Loading…" : this.reopened ? "No reopened issues match the current filters." : "Nothing matches.") : this.sprint === "current" ? "No open issues in an open sprint." : this.sprint === "next" ? "No open issues in a future sprint." : "No open issues.");
     const source = this.projects.map((p) => (isGithub(p) ? `GitHub ${p.repo}` : p.key)).join(", ")
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
-    const heading = (g) => {
-      // A fix version: when it ships, or that it is out already.
-      const due = g.date && !g.released ? dueText(g.date) : null;
-      return h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-        .child(div().min_w(0).truncate().font_medium().child(g.label)).child(div().flex_none().child(g.count))
-        .when(Boolean(due), (e) => e.child(div().flex_none().text_color(due.late ? t.ansi1 : due.soon ? t.ansi3 : t.muted).child(due.text)))
-        .when(Boolean(g.released), (e) => e.child(div().flex_none().text_color(t.muted).child("released")));
-    };
+    const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
+      .child(div().font_medium().child(g.label)).child(div().child(g.count));
     const pilotActive = isPilotEnabled(shared("herdr-mods.disabled"));
     const pilotKeys = pilotActive ? this.pilotKeys() : [];
     const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns(), selectMode: pilotActive && this.selectMode, selectedKeys: this.selectedKeys, pilotActive, pilotKeys };
@@ -1824,7 +1853,7 @@ class SpaceIssues extends View {
     const list = v_flex().flex_1().min_w(0).min_h(0).relative()
       .when(items.length > 0, (e) => e.child(v_flex().id("issue-list").w_full().flex_1().min_h(0).px(6).pb(6).overflow_y_scrollbar().track_scroll(this.listScroll)
         .on_scroll_wheel((_e, cx) => this.scheduleScrollCheck(cx))
-        .children(items.map((i) => (i.group ? heading(i.group) : this.row(i, s).id(i.key)
+        .children(items.map((i) => (i.node ? this.nodeRow(i, s) : i.group ? heading(i.group) : this.row(i, s).id(i.key)
           .on_click((_e, cx) => {
             const x = issue(i.data.key);
             if (!x) return;

@@ -57,7 +57,7 @@ test("epic grouping sorts roots and children by rank descending", () => {
   assert.deepEqual(highKeys, ["WIN-2", "WIN-10", "WIN-100", "WIN-9"]);
 });
 
-test("status grouping orders by category, flattens rows, excludes parentOnly, and sorts inside groups", () => {
+test("status grouping orders by category, puts the issues under root nodes, excludes parentOnly, and sorts inside groups", () => {
   const groups = rows(sample, () => true, "priority", () => false, {
     groupBy: "status",
     sortBy: "key",
@@ -66,7 +66,8 @@ test("status grouping orders by category, flattens rows, excludes parentOnly, an
   assert.deepEqual(groups.map((g) => g.label), ["In Progress", "Open", "To Do"]);
   for (const g of groups) {
     for (const r of g.rows) {
-      assert.equal(r.depth, 0);
+      assert.equal(r.depth, 1);
+      assert.equal(r.parent, g.node.key);
       assert.equal(r.hasKids, false);
       assert.equal(r.issue.parentOnly, false);
     }
@@ -98,6 +99,18 @@ const versioned = (key, versions, extra = {}) => ({ ...mk(key, extra), versions 
 const v = (name, date = null, released = false) => ({ name, date, released });
 const byVersion = (list, keep = () => true) => rows(list, keep, "priority", () => false, { groupBy: "version", sortBy: "key", sortDir: "asc" });
 const shape = (groups) => groups.map((g) => [g.label, g.rows.map((r) => r.issue.key)]);
+
+test("a collapsed status or version node keeps its total and hides only its own issues", () => {
+  const list = [versioned("A-1", [v("1.0")]), versioned("A-2", [v("1.0")]), versioned("A-3", [], { status: "Done", cat: "done" })];
+  for (const [groupBy, key] of [["status", "node-status-In Progress"], ["version", "node-version-1.0"]]) {
+    const [first, second] = rows(list, () => true, "priority", (i) => i.key === key, { groupBy });
+    assert.equal(first.collapsed, true);
+    assert.equal(first.total, 2);
+    assert.deepEqual(first.rows, []);
+    assert.equal(second.collapsed, false);
+    assert.deepEqual(second.rows.map((r) => r.issue.key), ["A-3"]);
+  }
+});
 
 test("version grouping puts the next release first and issues without a version last", () => {
   const groups = byVersion([

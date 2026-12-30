@@ -76,10 +76,21 @@ function compareVersion(a, b) {
 // or as a flat list (`"none"`), optionally sorted inside each group (`sortBy`, `sortDir`).
 // `isCollapsed(issue)` (optional): when true for a parent, its descendants are omitted
 // and the parent row reports `hidden` (the number of hidden descendants).
+// A group by status or by version is a root node with its issues one level down: `isCollapsed`
+// gets its `node` ({ node: true, key }) too, and a collapsed group has no rows.
 export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) {
   const { groupBy = "epic", sortBy = null, sortDir = null } = opts ?? {};
   const indexOf = new Map(issues.map((i, idx) => [i.key, idx]));
   const cmp = makeComparator(sortBy, sortDir, indexOf);
+  const rooted = ({ list, ...group }) => {
+    if (cmp) list.sort(cmp);
+    const node = { node: true, key: `node-${group.id}` };
+    const collapsed = Boolean(isCollapsed(node));
+    return {
+      ...group, node, collapsed, total: list.length,
+      rows: collapsed ? [] : list.map((i) => ({ issue: i, depth: 1, hasKids: false, collapsed: false, hidden: 0, parent: node.key })),
+    };
+  };
 
   if (groupBy === "none") {
     const list = issues.filter((i) => !i.parentOnly && keep(i));
@@ -113,15 +124,7 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
       if (ac !== bc) return ac - bc;
       return a.name.localeCompare(b.name);
     });
-    return ordered.map((b) => {
-      if (cmp) b.list.sort(cmp);
-      return {
-        id: `status-${b.name}`,
-        label: b.name,
-        total: b.list.length,
-        rows: b.list.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
-      };
-    });
+    return ordered.map((b) => rooted({ id: `status-${b.name}`, label: b.name, category: b.category, list: b.list }));
   }
 
   if (groupBy === "version") {
@@ -140,14 +143,7 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
       const at = Math.min(...versionsOf(i).map((v) => place.get(v.name)));
       (buckets[at] ?? without).list.push(i);
     }
-    return [...buckets, without].filter((b) => b.list.length).map(({ list: own, ...group }) => {
-      if (cmp) own.sort(cmp);
-      return {
-        ...group,
-        total: own.length,
-        rows: own.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
-      };
-    });
+    return [...buckets, without].filter((b) => b.list.length).map(rooted);
   }
 
   const byKey = new Map(issues.map((i) => [i.key, i]));
