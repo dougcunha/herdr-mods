@@ -421,6 +421,8 @@ function slim(i, site, sprintField, pointsFields = [], rankField = null) {
     sprint: sprintField ? sprintOf(f[sprintField]) : null,
     // Story points for the list row. Null: not estimated, or a site without a Story Points field.
     points: pts,
+    // For the groups by fix version (`fields.fixVersions` has only the names, for the filter).
+    versions: (f.fixVersions ?? []).filter((v) => v.name).map((v) => ({ name: v.name, released: Boolean(v.released), date: v.releaseDate ?? null })),
     // For the filters: Assigned to me and Created by me.
     assignees: f.assignee ? [f.assignee.accountId] : [], author: f.reporter?.accountId ?? null,
     blocked: (f.issuelinks ?? []).some((l) => l.type?.inward === "is blocked by" && l.inwardIssue

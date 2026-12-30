@@ -94,6 +94,45 @@ test("none grouping produces a flat list without header, excludes parentOnly, an
   assert.deepEqual(byKey[0].rows.map((r) => r.issue.key), ["#2", "#10", "WIN-2", "WIN-9", "WIN-100"]);
 });
 
+const versioned = (key, versions, extra = {}) => ({ ...mk(key, extra), versions });
+const v = (name, date = null, released = false) => ({ name, date, released });
+const byVersion = (list, keep = () => true) => rows(list, keep, "priority", () => false, { groupBy: "version", sortBy: "key", sortDir: "asc" });
+const shape = (groups) => groups.map((g) => [g.label, g.rows.map((r) => r.issue.key)]);
+
+test("version grouping puts the next release first and issues without a version last", () => {
+  const groups = byVersion([
+    versioned("A-1", []),
+    versioned("A-2", [v("1.0", "2026-01-01", true)]),
+    versioned("A-3", [v("2.10")]),
+    versioned("A-4", [v("2.9")]),
+    versioned("A-5", [v("3.0", "2026-03-01")]),
+    versioned("A-7", [v("2.0", "2026-02-01")]),
+    versioned("A-6", [v("2.0", "2026-02-01")]),
+    versioned("A-8", [v("2.0", "2026-02-01")], { parentOnly: true }),
+  ]);
+  assert.deepEqual(shape(groups), [
+    ["2.0", ["A-6", "A-7"]], ["3.0", ["A-5"]], ["2.9", ["A-4"]], ["2.10", ["A-3"]], ["1.0", ["A-2"]], ["No fix version", ["A-1"]],
+  ]);
+  assert.equal(groups[0].total, 2);
+  assert.equal(groups[0].date, "2026-02-01");
+  assert.equal(groups[4].released, true);
+});
+
+test("version grouping shows an issue with several versions once, under the one that ships first", () => {
+  const groups = byVersion([
+    versioned("A-1", [v("1.0", "2026-01-01", true), v("3.0", "2026-03-01"), v("2.0", "2026-02-01")]),
+    versioned("A-2", [v("3.0", "2026-03-01")]),
+  ]);
+  assert.deepEqual(shape(groups), [["2.0", ["A-1"]], ["3.0", ["A-2"]]]);
+});
+
+test("version grouping reads a stored list with only the names, honors the filter and accepts GitHub issues", () => {
+  const old = mk("A-1");
+  old.fields.fixVersions = ["2.0"];
+  assert.deepEqual(shape(byVersion([old, mk("#2"), mk("A-3")], (i) => i.key !== "A-3")), [["2.0", ["A-1"]], ["No fix version", ["#2"]]]);
+  assert.deepEqual(byVersion([]), []);
+});
+
 test("issues without a rank stay last when descending", () => {
   const list = [mk("A-1"), mk("A-2", { rank: "0|1:" }), mk("A-3", { rank: "0|2:" })];
   const [group] = rows(list, () => true, "priority", () => false, { groupBy: "none", sortBy: "rank", sortDir: "desc" });
