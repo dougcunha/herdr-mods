@@ -1,0 +1,1 @@
+- **issues:** The filters have clearer names: **Assigned to me**, **Reported by me** (was **Created**) and **Updated 7d** (was **Recent**). Point at a filter to read what it does.

@@ -1902,17 +1902,28 @@ class SpaceIssues extends View {
       .text_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? t.foreground : t.muted)
       .when(this.reopened, (e) => e.font_medium())
       .hover((s) => s.bg(this.reopened ? tint(t.ansi3, "38") : t.hover))
-      .tooltip("Show only reopened Jira issues (works with All, Assigned, Created, Watching, Recent, Sprint and Repo). Configure extra statuses in PowerMods → Settings → Issues.")
+      .tooltip("Show only reopened Jira issues (works with the filters, Sprint and Repo). Configure extra statuses in PowerMods → Settings → Issues.")
       .on_click((_e, cx) => this.pickReopened(cx))
       .child("Reopened")
       .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
     // Keep list presentation separate from issue filters.
     const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
     const sortLabel = (id, label) => (curSort === id ? `${label} ${curDir === "asc" ? "↑" : "↓"}` : label);
-    const scope = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
+    // Short names in a narrow list; the tips say the same in both.
+    const short = this.width < 520;
+    const filters = [
+      [null, "All", "All open issues of the list"],
+      ["assigned", short ? "Assigned" : "Assigned to me", "Issues with you as the assignee"],
+      watching
+        ? ["created", short ? "Reported" : "Reported by me", "Issues with you as the reporter"]
+        : ["created", short ? "Created" : "Created by me", "Issues that you reported (Jira) or opened (GitHub)"],
+      watching ? ["mentioned", "Watching", "Issues that you watch in Jira"] : ["mentioned", "Mentioned", "Issues that mention you (GitHub) or that you watch (Jira)"],
+      ["recent", short ? "7 days" : "Updated 7d", "Issues that anyone changed in the last 7 days"],
+    ];
+    const scope = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", filters, this.filter, (id, cx) => {
       this.filter = id;
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
-    }, t, true, this.width < 440))
+    }, t, false, short))
       .when(watching, (e) => e
         .child(chip(t, "sprint-current", "Sprint", this.sprint === "current", (cx) => this.pickSprint("current", cx)))
         .child(chip(t, "sprint-next", "Next sprint", this.sprint === "next", (cx) => this.pickSprint("next", cx)))

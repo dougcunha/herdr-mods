@@ -557,12 +557,13 @@ export function chip(t, id, label, on, onClick) {
 export function segmented(id, options, current, pick, t, withAll = true, compact = false) {
   const all = withAll ? [[null, "All"], ...options] : options;
   return h_flex().id(id).flex_none().self_start().h(28).rounded(8).overflow_hidden().border_1().border_color(t.border)
-    .children(all.map(([value, label], n) => {
+    .children(all.map(([value, label, tip], n) => {
       const on = current === value;
       return div().id(`${id}-${value ?? "all"}`).h_full().px(compact ? 5 : 12).flex().items_center().text_size(compact ? 11 : 12).cursor_pointer()
         .when(n > 0, (e) => e.border_l(1).border_color(t.border))
         .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_medium())
         .hover((s) => s.bg(on ? tint(t.accent, "33") : t.hover))
+        .when(Boolean(tip), (e) => e.tooltip(tip))
         .on_click((_e, cx) => { pick(value, cx); cx.notify(); }).child(label);
     }));
 }
