@@ -1189,6 +1189,6 @@ export default class Pilot extends View {
           .on_mouse_down("left", (event, cx) => {
             cx.stop_propagation();
             this.drag = { ...event.position, width, height };
-          }).child("◢"))));
+          }).child(svg(iconPath("resize")).size(22)))));
   }
 }
