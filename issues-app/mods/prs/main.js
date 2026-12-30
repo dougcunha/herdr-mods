@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // Pull requests of the shown space's GitHub repository (linked with Link space, else the
 // space folder's remote), grouped by what each waits on, with a page per pull request
 // and "Review with agent". A selected pull request's page takes the list's place (the
@@ -685,7 +686,9 @@ export default class PullRequests extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.keys = false; this.listScroll.scroll_to_item(0); this.scheduleScrollCheck(cx); cx.notify(); })
           .child("↑ Top")))
       .when(!items.length, (e) => e.child(v_flex().p(12).gap(8).items_start()
-        .child(div().text_color(this.error ? t.ansi1 : t.dim).child(empty))
+        .child(!this.error && (this.loading || (hasPRs && this.filter === "mentioned" && this.mentionsLoading))
+          ? loadingRow(t, "prs", empty)
+          : div().text_color(this.error ? t.ansi1 : t.dim).child(empty))
         .when(this.unlinked, (e) => e.child(toggle("link-empty", "Link this space", false, () => openLinkDialog("prs"))))));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
     const search = div().min_w(0).px(8).py(3).rounded(6).border_1().border_color(t.input).text_size(fs.meta)

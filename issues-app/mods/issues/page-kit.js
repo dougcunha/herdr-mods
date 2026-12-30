@@ -94,7 +94,7 @@ export function kit(t) {
 export function pageLayout(p) {
   const t = p.t;
   const header = v_flex().flex_none().gap(8).px(16).pt(12).pb(10).border_b_1().border_color(t.border)
-    .child(h_flex().gap(6).items_center().pr(28).child(p.nav ?? div()).child(div().flex_1()).children(p.actions))
+    .child(h_flex().flex_wrap().gap(6).items_center().pr(28).child(p.nav ?? div()).child(div().flex_1()).children(p.actions))
     .child(h_flex().gap(8).items_baseline().min_w(0)
       .child(div().min_w(0).font_medium().text_size(fs.title + 5).line_height(1.3).child(p.title))
       .child(div().flex_none().text_size(fs.title + 3).text_color(t.dim).child(p.key))

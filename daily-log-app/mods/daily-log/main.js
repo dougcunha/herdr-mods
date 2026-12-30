@@ -56,6 +56,7 @@ export default class DailyLog extends View {
   init(_props, cx) {
     this.start = dayStart(Date.now());
     this.data = new Map(); // day start → { json, at, error }
+    this.readProgress = new Map();
     this.loading = new Set(); // day starts being read
     this.tried = new Map(); // day start → the time of the last read, good or failed (for the stale check)
     this.rec = {}; // the recorder of powermods-core: session id → { tab, space, terminal, ... }
@@ -134,17 +135,42 @@ export default class DailyLog extends View {
     const entry = { parts: new Map(old?.parts ?? []), at: old?.at ?? null };
     const list = [{ name: null, unavailable: false }, ...otherMachines()];
     let left = list.length;
+    const pending = new Map(list.map(m => [m.name, false]));
+    const update = () => {
+      const reading = [...pending.values()].filter(Boolean).length;
+      const done = list.length - left;
+      const names = [...pending.keys()].map(name => name ?? "This computer");
+      this.readProgress.set(start, {
+        pct: 8 + 92 * (done + reading * 0.25) / list.length,
+        detail: (list.length > 1 ? done + "/" + list.length + " · " : "") + names.join(", "),
+        active: reading === left ? 1 : 0,
+        stages: [
+          "Check machines and tools · " + (done + reading) + "/" + list.length,
+          "Read agent sessions and Git commits · " + reading + " active",
+        ],
+      });
+    };
+    update();
     for (const m of list) {
       cx.spawn(async (cx) => {
         try {
           if (m.unavailable) throw new Error("not reachable");
-          entry.parts.set(m.name, { json: await collect(m.name, start, end, today, knownFolders(m.name)), error: null });
+          entry.parts.set(m.name, { json: await collect(m.name, start, end, today, knownFolders(m.name), () => {
+            pending.set(m.name, true);
+            update();
+            cx.notify();
+          }), error: null });
         } catch (e) {
           // A failed read keeps the last data of that machine and shows why.
           entry.parts.set(m.name, { json: entry.parts.get(m.name)?.json ?? null, error: String(e?.message ?? e) });
         }
         this.data.set(start, entry);
-        if (--left === 0) { entry.at = Date.now(); this.loading.delete(start); }
+        pending.delete(m.name);
+        if (--left === 0) {
+          entry.at = Date.now();
+          this.loading.delete(start);
+          this.readProgress.delete(start);
+        } else update();
         cx.notify();
       });
     }
@@ -244,6 +270,7 @@ export default class DailyLog extends View {
     const saved = this.demo ? { summary: DEMO_NOTES, meta: "summary by Claude (haiku), example", path: null } : this.saved.get(start) ?? null;
     return {
       start, end, isToday, day,
+      progress: this.readProgress.get(start),
       loading: !this.demo && this.loading.has(start),
       error: fails.find((f) => f.machine === null)?.error ? `Could not read the day: ${fails.find((f) => f.machine === null).error}` : null,
       machineErrors: fails.filter((f) => f.machine !== null),

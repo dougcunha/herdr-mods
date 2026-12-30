@@ -3,7 +3,7 @@
 //
 //   node tools/sync-core-client.mjs [--check]
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,5 +48,27 @@ for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board|handoff
   if (check) { console.log("differs:", file); bad++; continue; }
   writeFileSync(file, picker);
 }
+const clients = [
+  ["loading.js", "loading.svg"],
+];
+const synced = new Set();
+for (const entry of globSync("*-app/mods/*/*.js", { cwd: root })) {
+  const code = readFileSync(join(root, entry), "utf8");
+  for (const assets of clients) {
+    const key = join(dirname(entry), assets[0]);
+    if (synced.has(key) || !code.includes('from "./' + assets[0] + '"')) continue;
+    synced.add(key);
+    for (const asset of assets) {
+      const source = readFileSync(join(root, "powermods-core-app/client", asset), "utf8");
+      const file = join(root, dirname(entry), asset);
+      let current;
+      try { current = readFileSync(file, "utf8"); } catch { /* missing */ }
+      if (current === source) continue;
+      if (check) { console.log("differs:", file); bad++; continue; }
+      writeFileSync(file, source);
+    }
+  }
+}
+
 if (check && bad) process.exit(1);
 if (check) console.log("All copies match.");

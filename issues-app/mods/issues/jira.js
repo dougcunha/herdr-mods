@@ -7,7 +7,7 @@ import { call, cleanSite, validSite } from "./jira-client.js";
 import { componentJql } from "./components.js";
 
 const CAP = 500;
-const FIELDS = ["summary", "status", "priority", "issuetype", "components", "assignee", "reporter", "labels", "parent", "updated", "issuelinks"];
+const FIELDS = ["summary", "status", "priority", "issuetype", "components", "fixVersions", "assignee", "reporter", "labels", "parent", "updated", "issuelinks"];
 const REOPENED_RE = /re-?open|reabert/i;
 const quoteJql = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -67,7 +67,7 @@ export { myself } from "./jira-client.js";
 
 // The fields of a site (id and name, custom ones too), read once per site and kept for the session.
 const fieldLists = new Map();
-function fieldList(site) {
+export function fieldList(site) {
   if (!fieldLists.has(site)) fieldLists.set(site, call(site, "/rest/api/3/field").catch((e) => { fieldLists.delete(site); throw e; }));
   return fieldLists.get(site);
 }
@@ -215,7 +215,7 @@ export async function issue(site, key, extra = []) {
     else if (it.field === "priority") events.push({ who, at, text: `set the priority to ${it.toString}` });
   }
   page.events = events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-20);
-  page.sub = (page.fields.subtasks ?? []).map((s) => ({ key: s.key, summary: s.fields?.summary ?? "", done: s.fields?.status?.statusCategory?.key === "done" }));
+  page.sub = (page.fields.subtasks ?? []).map((s) => ({ key: s.key, summary: s.fields?.summary ?? "", status: s.fields?.status?.name, assignee: s.fields?.assignee?.displayName, done: s.fields?.status?.statusCategory?.key === "done" }));
   // Issue links: "blocks", "is blocked by", "relates to", … with the other issue's state.
   page.relations = (page.fields.issuelinks ?? []).map((l) => {
     const other = l.outwardIssue ?? l.inwardIssue, label = l.outwardIssue ? l.type?.outward : l.type?.inward;
@@ -427,6 +427,8 @@ function slim(i, site, sprintField, pointsFields = [], rankField = null) {
       && l.inwardIssue.fields?.status?.statusCategory?.key !== "done"),
     fields: {
       summary: f.summary, updated: f.updated, labels: f.labels ?? [],
+      components: (f.components ?? []).map(c => c.name).filter(Boolean),
+      fixVersions: (f.fixVersions ?? []).map(v => v.name).filter(Boolean),
       status: f.status && { name: f.status.name, statusCategory: { key: f.status.statusCategory?.key } },
       priority: f.priority && { name: f.priority.name },
       issuetype: f.issuetype && { name: f.issuetype.name },

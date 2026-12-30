@@ -5,7 +5,8 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, openOverlay, notify, home, nextCommand, closeOverlay, window } from "herdr";
 import { Discovery, progressUpdates } from "./refresh.js";
 import { findRepos, analyze, mapLimit, pending, pointersOnly, resetPointerSteps, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
-import { icon, mono, pill, searchBox, busy, filterChip, iconButton, button, smallButton, tint, dialogKeys } from "./ui.js";
+import { loadingPanel, loadingRow } from "./loading.js";
+import { icon, mono, pill, searchBox, filterChip, iconButton, button, smallButton, tint, dialogKeys } from "./ui.js";
 import { WtTab, WT_STR } from "./wt-view.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
@@ -328,6 +329,7 @@ export default class GitDash extends View {
           r.root = entry.root;
           this.repos.set(entry.path, r);
           this.progress.done += 1;
+          this.progress.last = r.name;
           progress();
         });
         if (gen !== this.gen) return;
@@ -933,11 +935,18 @@ export default class GitDash extends View {
     const where = this.roots.map(nativePath).join(", ");
     if (this.scanError && !this.repos.size) return this.emptyState(t, this.scanError, where, true);
     if (!this.updated && !this.loading) return this.refreshState(t);
-    if (this.scanning && !this.repos.size) return busy(t, this.s("scanning"), where);
+    const { done, total, last } = this.progress;
+    const pct = this.scanning ? 8 : 20 + 80 * done / Math.max(1, total);
+    const detail = this.scanning || !this.repos.size ? where : this.s("analyzing", this.progress) + " · " + (last || where);
+    if (this.loading && !this.repos.size) {
+      return loadingPanel(t, "git-dash", this.s("title"), detail, {
+        pct, active: this.scanning ? 0 : 1,
+        stages: [this.s("scanning"), this.scanning ? this.s("tabRepos") : this.s("analyzing", this.progress)],
+      });
+    }
     if (!this.repos.size && !this.loading) {
       return this.emptyState(t, this.s("none"), this.s("noneHint", { root: where, depth: this.depth }), true);
     }
-    if (!this.repos.size) return busy(t, this.s("analyzing", this.progress), where);
 
     const hide = shared("git-dash.hidePointers") === true;
     const repos = [...this.repos.values()];
@@ -971,7 +980,8 @@ export default class GitDash extends View {
     }
 
     return v_flex().flex_1().min_h(0)
-      .child(this.summary(t, all))
+      .when(this.loading, e => e.child(loadingRow(t, "git-dash", detail, { pct }).px(14).py(6)))
+      .when(!this.loading, e => e.child(this.summary(t, all)))
       .child(v_flex().flex_none().px(12).pt(6).pb(8).gap(8)
         .child(searchBox(t, "gd-query", this.query, {
           right: q ? `${shown.length}/${pools[this.filter].length}` : "",

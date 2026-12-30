@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // Popup menu of applicable Issue Actions and Sequences for a single issue.
 // Opened from the issue page header ("Actions" button) or from RowMenu ("Actions…").
 
@@ -328,7 +329,7 @@ export class ActionsMenu extends View {
           openActionsConfigDialog(p.mod ?? "issues", this.space(), "defaults");
         }, { kind: "link", small: true }))))
       .when(Boolean(run), (e) => { const el = this.renderRunStatus(t, run); return el ? e.child(el) : e; })
-      .when(this.loading, (e) => e.child(div().px(6).py(8).text_color(t.dim).child("Checking issue fields and skills…")))
+      .when(this.loading, (e) => e.child(loadingRow(t, "issues", "Checking issue fields and skills…").px(6).py(8)))
       .when(!this.loading && this.rows.length === 0 && !this.error, (e) => e.child(v_flex().px(6).py(6).gap(6)
         .child(div().text_color(t.dim).child("No issue actions apply to this issue."))
         .when(this.missingSkills.length > 0, (e2) => e2.child(div().text_size(fs.tiny).text_color(t.ansi3)

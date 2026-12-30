@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // The views of the mod: the master-detail panel (Dock panel, pane or dialog) and the status bar item.
 
 import { div, svg } from "gpui-kit";
@@ -22,9 +23,7 @@ function dialogKeys(el, handle, m) {
 
 function message(t, title, hint, { detail = null, buttons = [], spin = false, s } = {}) {
   return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
-    .child(h_flex().gap(8).items_center()
-      .when(spin, (e) => e.child(svg(ICON("spinner")).size(16).spin(900).text_color(t.accent)))
-      .child(div().text_size(14).font_medium().child(title)))
+    .child(spin ? loadingRow(t, "skill-bundles", title) : div().text_size(14).font_medium().child(title))
     .when(Boolean(hint), (e) => e.child(div().max_w(420).text_center().text_size(12).text_color(t.muted).child(hint)))
     .when(Boolean(detail), (e) => e.child(div().max_w(480).w_full().p(10).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .text_size(11).font_family(MONO(s)).text_color(t.ansi1).child(detail)))
@@ -499,8 +498,7 @@ function catalogSourceBar(t, m) {
       .child(h_flex().gap(6).items_center()
         .child(field(t, m.repoInput, "bundles", (cx) => m.a.cloneRepo(cx)))
         .child(button(t, "sb-clone-repo", str.listSkills, (cx) => m.a.cloneRepo(cx), { kind: "primary", disabled: m.repoBusy })))
-      .when(m.repoBusy, (x) => x.child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
-        .child(svg(ICON("spinner")).size(12).spin(900)).child(str.loading)))
+      .when(m.repoBusy, (x) => x.child(loadingRow(t, "skill-bundles", str.loading)))
       .when(Boolean(m.repoError), (x) => x.child(div().text_size(11).text_color(t.ansi1).child(m.repoError)))));
 }
 
@@ -600,8 +598,7 @@ function catalogListColumn(t, m, s) {
       .text_size(11).text_color(t.ansi1).child(m.cat.error ?? m.str.cloneFailed)))
     .child(div().flex_1().min_h(0).min_w(0).overflow_hidden()
       .child(v_flex().id("sb-cat-list").size_full().min_h(0).min_w(0).overflow_y_scrollbar()
-        .when(idx.state === "loading" && idx.items.length === 0, (e) => e.child(h_flex().p(16).gap(8).items_center()
-          .child(svg(ICON("spinner")).size(14).spin(900)).child(div().text_size(12).child(m.str.loading))))
+        .when(idx.state === "loading" && idx.items.length === 0, (e) => e.child(loadingRow(t, "skill-bundles", m.str.loading).p(16)))
         .when(idx.state === "ready" && m.filteredCatalog.length === 0, (e) => e.child(v_flex().p(16).gap(8)
           .child(div().text_size(12).text_color(t.dim).child(m.cf.bundle === "orphans" ? m.str.noOrphans : m.str.noMatches))
           .child(button(t, "sb-cat-empty-clear", m.str.clearFilters, (cx) => m.a.clearFilters("catalog", cx)))))

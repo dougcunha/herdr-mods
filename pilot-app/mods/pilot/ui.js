@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // Pure GPUI rendering helpers for Pilot dialog, pickers, and `pilot-status` chip.
 
 import { div, svg } from "gpui-kit";
@@ -646,9 +647,7 @@ export function renderBranchPickerModal(t, { picker, query, searchInput, onPick,
               .child(div().text_size(11).text_color(t.dim).child("Uses origin/main or origin/master for features; origin/production* only for hotfixes"))),
         ))
         .when(picker.loading, (e) => e.child(
-          h_flex().p(16).gap(8).items_center().justify_center()
-            .child(svg(SPINNER).size(14).text_color(t.accent).spin(900))
-            .child(div().text_size(12).text_color(t.muted).child("Loading branches from PowerMods Core…")),
+          loadingRow(t, MOD, "Loading branches from PowerMods Core…").p(16).justify_center(),
         ))
         .when(Boolean(picker.error) && !picker.loading, (e) => e.child(
           div().p(14).text_size(12).text_color(t.ansi1).child(picker.error),
@@ -710,9 +709,7 @@ export function renderJiraPickerModal(t, { picker, query, searchInput, existingK
         )))
       .child(v_flex().id("jira-picker-list").w_full().h(380).p(8).gap(4).overflow_y_scrollbar()
         .when(picker.loading, (e) => e.child(
-          h_flex().p(16).gap(8).items_center().justify_center()
-            .child(svg(SPINNER).size(14).text_color(t.accent).spin(900))
-            .child(div().text_size(12).text_color(t.muted).child("Loading issues from Jira…")),
+          loadingRow(t, MOD, "Loading issues from Jira…").p(16).justify_center(),
         ))
         .when(Boolean(picker.error) && !picker.loading, (e) => e.child(
           div().p(14).text_size(12).text_color(t.ansi1).child(picker.error),

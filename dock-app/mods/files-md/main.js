@@ -1,3 +1,4 @@
+import { loadingRow } from "./loading.js";
 // A lazy file browser for the focused pane's folder, with bounded read-only previews:
 // Markdown is rendered (with a Source toggle), code is highlighted, an image is drawn (Fit or 100%).
 // The right-click menu can also open an image in the image-viewer mod, beside the terminal.
@@ -1257,7 +1258,8 @@ export default class Files extends View {
               .children(Array.from({ length: this.marks }, (_, i) => div().absolute().left(0).top(i * MARK).size(1)));
           })()
         : this.picture ? this.imageView(t)
-        : this.code ? v_flex().id("files-code").flex_1().min_h(0).on_size_change(size => { this.codeHeight = unzoomed(size.height); }).child(Editor.new(this.code).flex_1().min_h(0)) : div().p(12).text_color(t.dim).child(this.fileError || (isImage(this.file) ? "Loading image…" : "Loading file…")));
+        : this.code ? v_flex().id("files-code").flex_1().min_h(0).on_size_change(size => { this.codeHeight = unzoomed(size.height); }).child(Editor.new(this.code).flex_1().min_h(0)) : this.fileError ? div().p(12).text_color(t.dim).child(this.fileError)
+          : loadingRow(t, "files-md", isImage(this.file) ? "Loading image…" : "Loading file…").p(12));
   }
   render(cx) {
     if (kitOff()) { this.suspend(); return offView(); }

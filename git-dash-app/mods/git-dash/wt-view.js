@@ -5,7 +5,8 @@ import { run, panes, spaces, shared, setShared } from "herdr";
 import { candidates, findMains, readGroup, rereadGroup, rowActions, runActionSteps, showStep, dirty, isOld } from "./wt.js";
 import { progressUpdates } from "./refresh.js";
 import { samePath, mapLimit } from "./git.js";
-import { icon, mono, pill, searchBox, busy, filterChip, smallButton, tint } from "./ui.js";
+import { loadingPanel } from "./loading.js";
+import { icon, mono, pill, searchBox, filterChip, smallButton, tint } from "./ui.js";
 
 // The last result, for every copy: a dialog of the Dock is a new copy each time, and shows it at once.
 const KEY_CACHE = "git-dash.worktrees";
@@ -314,7 +315,13 @@ export class WtTab {
     const groups = [...this.groups.values()].sort((a, b) => a.name.localeCompare(b.name));
     const rows = groups.flatMap((g) => g.rows.map((w) => ({ g, w })));
     if (!rows.length) {
-      if (this.loading) return busy(t, this.progress.total ? this.s("wtScanning", this.progress) : this.s("wtReading"));
+      if (this.loading) {
+        const { done, total } = this.progress;
+        const detail = total && done < total ? this.s("wtScanning", this.progress) : this.s("wtReading");
+        return loadingPanel(t, "git-dash", this.s("tabWorktrees"), detail, {
+          pct: total ? 15 + 70 * done / total : 8,
+        });
+      }
       if (!this.paths().length && !this.host.roots.length) return emptyState(this.s("wtNoFolders"), this.s("wtNoFoldersHint"));
       if (!this.updated && !this.fresh) return this.host.refreshState(t);
       return this.host.refreshState(t, this.s("wtNone"), this.s("wtNoneHint"));
