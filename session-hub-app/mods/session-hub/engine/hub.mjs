@@ -3,14 +3,15 @@
 //   search:  { dir, filter }             -> { rows, total, agents, tags, machines: { "<name>": read_at } }
 //   text:    { dir, key }                -> { texts }
 //   mark:    { dir, key, patch }         -> { mark }
+//   folder:  { dir, path }               -> { exists }      a folder of this computer
 //   export:  { dir, key }                -> { file }        for the handoff of a session that its machine cannot give
 // It prints one line of JSON. On a problem that line is { error } and the exit code is 1.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { conversation, exportSession, keyOf, knownOf, loadMarks, open, search, setMark, store } from "./index.mjs";
+import { conversation, exportSession, keptKeys, keyOf, knownOf, loadMarks, open, search, setMark, store } from "./index.mjs";
 import { scan } from "./scan.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -71,13 +72,14 @@ async function scanRemote(machine, known) {
 export async function run(action, request) {
   const { dir } = request;
   if (action === "mark") return { mark: setMark(dir, request.key, request.patch) };
+  if (action === "folder") return { exists: statSync(request.path, { throwIfNoEntry: false })?.isDirectory() ?? false };
   const db = open(dir);
   try {
     switch (action) {
       case "refresh": {
         const known = knownOf(db, request.machine);
         const found = request.machine ? await scanRemote(request.machine, known) : await scan({ known, home: request.home });
-        const keep = new Set([...Object.keys(loadMarks(dir)), ...savedHandoffs(dir).keys()]);
+        const keep = new Set([...keptKeys(loadMarks(dir)), ...savedHandoffs(dir).keys()]);
         return { ...store(db, request.machine, found, keep), errors: found.errors };
       }
       case "search": {

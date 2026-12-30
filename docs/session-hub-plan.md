@@ -61,8 +61,12 @@ otherwise.
 ### Continue
 
 - Asks for the place each time: the current space, the space of the folder, or
-  a new space. The folder is always the source folder: Claude Code finds a
-  session by its folder. Another folder needs a handoff.
+  a new space. The folder is the source folder.
+- When the source folder is gone, Continue asks for another folder and keeps it
+  in `marks.json` (`folder`). Tested on 2026-12-30: Claude Code 2.1.358 resumes
+  an id from any folder, Codex 0.180.0 needs `-C <folder>` (else it asks), and
+  OpenCode asks for a directory on its own screen. Antigravity is not tested.
+  Before this date, the plan said that another folder needs a handoff.
 - A session that runs in a Herdr terminal: ask first (go to the terminal, or
   open anyway).
 - Uses the source account and the agent arguments of PowerMods.

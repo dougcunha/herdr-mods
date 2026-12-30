@@ -1,8 +1,9 @@
 // Opens a session again (Continue): the command of its agent, with its account, in its folder.
 
-import { knownAgents, run, shared, spaces, terminals } from "herdr";
+import { exec, knownAgents, panes, run, shared, spaces, terminals } from "herdr";
 import { buildAgentLaunch, detectAccounts } from "./accounts.js";
 import { globalAgentArgs } from "./core.js";
+import { engine } from "./engine.js";
 import { homeOf, native, spacesOf } from "./places.js";
 import { AGENTS } from "./settings.js";
 
@@ -21,6 +22,21 @@ export function placesOf(row) {
   return { here: here && (here.machine ?? null) === row.machine ? here : null, folder: spacesOf(row.cwd, row.machine)[0] ?? null };
 }
 
+/** false when a folder is not on its machine. A machine that cannot say it counts as true: the start shows the problem. */
+export async function folderExists(path, machine) {
+  if (!machine) return (await engine("folder", { path })).exists;
+  const r = await exec("sh", ["-c", '[ -d "$1" ]', "sh", path], { on: machine, timeout: 15000 }).catch(() => null);
+  return r?.code !== 1;
+}
+
+/** The folder where the shown space works now, or "" when the space is on another machine. */
+export function shownFolder(machine) {
+  const space = shownSpace();
+  if (!space || (space.machine ?? null) !== machine) return "";
+  const tabs = new Set(space.tabs.map((t) => t.id));
+  return panes().find((p) => p.terminal && p.cwd && tabs.has(p.tab))?.cwd ?? "";
+}
+
 async function agentOf(row) {
   const spec = AGENTS[row.agent];
   const kept = shared("issues.agents")?.[row.machine ?? "local"]?.list ?? (row.machine ? null : shared("repo-launcher.agents")?.list);
@@ -37,8 +53,10 @@ export async function continueSession(row, place) {
     account = (await detectAccounts(row.machine, home)).find((a) => a.agent === agent.key && a.label === row.account);
     if (!account) throw new Error(`The account ${row.account} of this session is not there any more.`);
   }
-  const { argv } = await buildAgentLaunch(agent, AGENTS[row.agent].resume(row.id), null, account, row.machine, home, globalAgentArgs(agent.key));
-  const folder = native(row.cwd), name = String(row.name || row.title || agent.name).replace(/\s+/g, " ").slice(0, 40);
+  const spec = AGENTS[row.agent], folder = native(row.cwd);
+  const args = [...spec.resume(row.id), ...(row.moved ? spec.moved?.(folder) ?? [] : [])];
+  const { argv } = await buildAgentLaunch(agent, args, null, account, row.machine, home, globalAgentArgs(agent.key));
+  const name = String(row.name || row.title || agent.name).replace(/\s+/g, " ").slice(0, 40);
   const space = place === "new" ? null : placesOf(row)[place];
   if (place !== "new" && !space) throw new Error("That space is closed. Pick another place.");
   if (!space) { run("space.new", { folder, machine: row.machine ?? "", tab: name, argv }); return; }

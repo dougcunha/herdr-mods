@@ -7,10 +7,10 @@ import { withDialog, openOverlay } from "./resizable-dialog.js";
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, ScrollHandle } from "gpui-base";
-import { appHome, checking, closeOverlay, machines, nextCommand, props, readTextFile, run, settings, theme } from "herdr";
+import { appHome, checking, closeOverlay, machines, nextCommand, pickFolder, props, readTextFile, run, settings, theme } from "herdr";
 import { engine } from "./engine.js";
-import { AGENTS, MOD, modOff } from "./settings.js";
-import { continueSession, liveTerminal, placesOf } from "./continue.js";
+import { AGENTS, MOD, modOff, slash } from "./settings.js";
+import { continueSession, folderExists, liveTerminal, placesOf, shownFolder } from "./continue.js";
 import { ago, baseName, button, chip, count, iconButton, input, notice, tint } from "./ui.js";
 import { DEMO } from "./demo.js";
 
@@ -45,7 +45,8 @@ class SessionHub extends View {
     this.selected = null; // the key of the shown session
     this.texts = null; this.from = 0;
     this.reading = new Set(); this.problems = {}; // by machine name, "" for this computer
-    this.error = ""; this.asking = null; // "place": where Continue opens; "live": the session runs now
+    this.error = ""; this.asking = null; // "place": where Continue opens; "live": the session runs now; "folder": its folder is gone
+    this.movedTo = null; // the folder that the person chose in place of the one that is gone
     this.handoffMod = false; this.demo = false;
 
     this.query = InputState.new({ placeholder: "Search sessions and messages" });
@@ -53,6 +54,8 @@ class SessionHub extends View {
     this.nameInput = InputState.new({ placeholder: "Name of this session" });
     this.nameInput.on("submit", (_e, cx) => this.saveName(cx));
     this.nameInput.on("blur", (_e, cx) => this.saveName(cx));
+    this.folderInput = InputState.new({ placeholder: "Full path of the folder" });
+    this.folderInput.on("submit", (_e, cx) => this.useFolder(cx));
     this.tagInput = InputState.new({ placeholder: "Add a tag" });
     this.tagInput.on("submit", (_e, cx) => this.addTag(cx));
 
@@ -76,6 +79,7 @@ class SessionHub extends View {
         else if (c === "down" || c === "up") this.move(c === "down" ? 1 : -1, cx);
         else if (c === "favorite") this.mark({ favorite: !this.row()?.favorite }, cx);
         else if (c === "continue") this.askContinue(cx);
+        else if (c === "use-folder") this.useFolder(cx);
         else if (c.startsWith("open-")) this.open(c.slice(5), cx);
         else if (c === "handoff") this.handoff(cx);
         else if (c.startsWith("find-")) { this.query.set_value(c.slice(5).replaceAll("+", " ")); this.searchSoon(cx); }
@@ -150,7 +154,7 @@ class SessionHub extends View {
   select(key, cx) {
     if (key === this.selected) return;
     this.editing = false; this.showDetail = false;
-    this.selected = key; this.texts = null; this.from = 0; this.asking = null;
+    this.selected = key; this.texts = null; this.from = 0; this.asking = null; this.movedTo = null;
     const row = this.row();
     this.nameInput.set_value(row?.name ?? "");
     this.tagInput.set_value("");
@@ -227,17 +231,68 @@ class SessionHub extends View {
   askContinue(cx) {
     const row = this.row();
     if (!row || !this.canContinue(row)) return;
-    this.asking = this.asking ? null : liveTerminal(row) ? "live" : "place";
+    this.error = ""; this.movedTo = null;
+    if (this.asking) this.asking = null;
+    else if (liveTerminal(row)) this.asking = "live";
+    else this.askPlace(cx);
     cx.notify();
   }
+
+  /** Asks where to open the session. When its folder is gone, asks for another folder first. */
+  askPlace(cx) {
+    const row = this.row();
+    if (!row) return;
+    if (this.demo) { this.asking = "place"; cx.notify(); return; }
+    cx.spawn(async (cx) => {
+      try {
+        const there = await folderExists(row.cwd, row.machine);
+        if (row.key !== this.selected) return;
+        if (!there) this.folderInput.set_value(slash(shownFolder(row.machine)));
+        this.asking = there ? "place" : "folder";
+      } catch (e) { this.error = message(e); }
+      cx.notify();
+    });
+  }
+
+  /** Takes the typed folder in place of the one that is gone, then asks for the place. */
+  useFolder(cx) {
+    const row = this.row(), folder = slash(this.folderInput.value().trim()).replace(/^[A-Za-z]:$/, "$&/");
+    if (!row || !folder || this.asking !== "folder") return;
+    cx.spawn(async (cx) => {
+      try {
+        if (!/^(\/|[A-Za-z]:(\/|$))/.test(folder)) throw new Error("Type the full path of the folder.");
+        const there = await folderExists(folder, row.machine);
+        if (row.key !== this.selected || this.asking !== "folder") return;
+        if (!there) throw new Error(`This folder does not exist: ${folder}`);
+        this.movedTo = folder; this.asking = "place"; this.error = "";
+      } catch (e) { this.error = message(e); }
+      cx.notify();
+    });
+  }
+
+  browse(cx) {
+    cx.spawn(async (cx) => {
+      const dir = await pickFolder({ prompt: "Continue in this folder" }).catch(() => null);
+      if (dir) { this.folderInput.set_value(slash(dir)); this.useFolder(cx); }
+      cx.notify();
+    });
+  }
+
+  /** The session as Continue opens it: in its own folder, or in the chosen one. */
+  target(row) { return this.movedTo ? { ...row, cwd: this.movedTo, moved: true } : row; }
 
   open(place, cx) {
     const row = this.row();
     if (!row || this.demo) return;
     cx.spawn(async (cx) => {
       try {
-        await continueSession(row, place);
-        this.asking = null;
+        const target = this.target(row);
+        await continueSession(target, place);
+        this.asking = null; this.movedTo = null;
+        if (target !== row) {
+          await engine("mark", { key: row.key, patch: { folder: target.cwd } });
+          Object.assign(row, { cwd: target.cwd, moved: true });
+        }
         this.close();
       } catch (e) { this.error = message(e); }
       cx.notify();
@@ -440,8 +495,9 @@ class SessionHub extends View {
           .when(Boolean(why), (e) => e.child(div().text_size(12).text_color(t.blocked).child(why))))
         .when(this.asking === "live", (e) => e.child(notice(t, "This session runs in a terminal now. Opening it twice can mix its history.", h_flex().gap(6).flex_wrap()
           .child(button(t, "d-go", "Go to the terminal", () => this.goTo(r)))
-          .child(button(t, "d-anyway", "Open anyway…", (cx) => { this.asking = "place"; cx.notify(); })))))
-        .when(this.asking === "place", (e) => e.child(this.places(t, r)))
+          .child(button(t, "d-anyway", "Open anyway…", (cx) => this.askPlace(cx))))))
+        .when(this.asking === "folder", (e) => e.child(this.missingFolder(t, r)))
+        .when(this.asking === "place", (e) => e.child(this.places(t, this.target(r))))
         .when(Boolean(this.error), (e) => e.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
         .when(this.editing, (e) => e.child(h_flex().flex_none().gap(6).items_center().flex_wrap()
           .child(input(t, Input.new(this.nameInput)).w(230))
@@ -450,10 +506,19 @@ class SessionHub extends View {
       .child(this.conversation(t, r));
   }
 
+  missingFolder(t, r) {
+    return v_flex().flex_none().gap(8)
+      .child(notice(t, "The folder of this session does not exist any more. Choose another folder to continue there.", div()))
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(input(t, Input.new(this.folderInput)).flex_1().min_w(200))
+        .when(!r.machine, (e) => e.child(button(t, "m-browse", "Browse…", (cx) => this.browse(cx), { symbol: "folder" })))
+        .child(button(t, "m-use", "Use this folder", (cx) => this.useFolder(cx), { primary: true })));
+  }
+
   places(t, r) {
     const { here, folder } = placesOf(r);
     return h_flex().gap(6).items_center().flex_wrap()
-      .child(div().text_size(11.5).text_color(t.muted).child("Open in"))
+      .child(div().text_size(11.5).text_color(t.muted).child(this.movedTo ? `Move to ${this.movedTo} and open in` : "Open in"))
       .when(Boolean(folder), (e) => e.child(button(t, "p-folder", `The space ${folder?.name}`, (cx) => this.open("folder", cx))))
       .when(Boolean(here) && here?.id !== folder?.id, (e) => e.child(button(t, "p-here", `This space (${here?.name})`, (cx) => this.open("here", cx))))
       .child(button(t, "p-new", "A new space", (cx) => this.open("new", cx)));

@@ -1,7 +1,8 @@
 // The index of the sessions of all machines (index.db, SQLite) and the marks of the person (marks.json).
 // The index can be made again at any time. The marks cannot, so they are in a file of their own.
 //
-// marks.json = { version: 1, marks: { "<machine>|<agent>|<id>": { favorite?, name?, tags? } } }
+// marks.json = { version: 1, marks: { "<machine>|<agent>|<id>": { favorite?, name?, tags?, folder? } } }
+// folder: where the person moved the session, because its own folder is gone.
 // The machine is "" for this computer.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -53,6 +54,7 @@ export function setMark(dir, key, patch) {
   if (String(now.name ?? "").trim()) next.name = String(now.name).trim().slice(0, 120);
   const tags = cleanTags(now.tags);
   if (tags.length) next.tags = tags;
+  if (String(now.folder ?? "").trim()) next.folder = String(now.folder).trim();
   if (Object.keys(next).length) marks[key] = next; else delete marks[key];
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "marks.json");
@@ -60,6 +62,9 @@ export function setMark(dir, key, patch) {
   renameSync(`${file}.tmp`, file);
   return next;
 }
+
+/** The keys of the sessions that stay after the agent deleted them. A moved folder alone keeps nothing. */
+export const keptKeys = (marks) => Object.keys(marks).filter((k) => marks[k].favorite || marks[k].name || marks[k].tags?.length);
 
 // ---- index
 
@@ -111,6 +116,9 @@ export function ftsQuery(text) {
   return (String(text ?? "").match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => `"${w}"*`).join(" ");
 }
 
+/** Codex on Windows can write a folder as \\?\D:\repo. */
+const plainFolder = (path) => path?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "") ?? null;
+
 const plain = (text) => String(text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /**
@@ -128,7 +136,7 @@ export function search(db, marks, handoffs, filter = {}) {
   for (const r of all) {
     const mark = marks[r.key] ?? {};
     const row = {
-      ...r, machine: r.machine || null, headless: Boolean(r.headless), deleted: Boolean(r.deleted),
+      ...r, cwd: mark.folder ?? plainFolder(r.cwd), moved: Boolean(mark.folder), machine: r.machine || null, headless: Boolean(r.headless), deleted: Boolean(r.deleted),
       favorite: mark.favorite === true, name: mark.name ?? null, tags: mark.tags ?? [], handoffs: handoffs.get(r.key) ?? 0, hit: hits.get(r.key) ?? null,
     };
     if (row.headless && !filter.headless) continue;

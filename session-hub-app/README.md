@@ -45,6 +45,11 @@ agent arguments of PowerMods. It asks for the place: the space of the folder,
 the shown space, or a new space. When the session runs in a terminal now, it
 offers to go there first.
 
+When the folder of the session does not exist any more (for example, a removed
+worktree), **Continue…** asks for another folder and opens the session there. The
+hub remembers that folder for the session. The files of the agent do not change.
+OpenCode asks for the folder again on its own screen.
+
 **Handoff…** opens [Handoff](../handoff-app/README.md) for the session: another
 agent, folder, worktree or machine. **Save as handoff** is there too. The button
 shows when `handoff` is installed.
@@ -65,7 +70,8 @@ search. Nothing runs while the hub is closed.
 - `~/.config/herdr-app/data/session-hub/index.db`: the text of the prompts and
   replies of all your sessions, not encrypted. Delete it at any time: the next
   read makes it again, without the sessions that the agents deleted.
-- `marks.json` in the same folder: your favorites, names and tags.
+- `marks.json` in the same folder: your favorites, names and tags, and the new folder
+  of a moved session.
 - Nothing goes to the network, except between your own machines.
 
 ## Limits

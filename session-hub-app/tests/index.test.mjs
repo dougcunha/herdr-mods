@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { scan } from "../mods/session-hub/engine/scan.mjs";
-import { ftsQuery, keyOf, knownOf, loadMarks, open, search, setMark, store } from "../mods/session-hub/engine/index.mjs";
+import { ftsQuery, keptKeys, keyOf, knownOf, loadMarks, open, search, setMark, store } from "../mods/session-hub/engine/index.mjs";
 import { run } from "../mods/session-hub/engine/hub.mjs";
 
 function folder(t) {
@@ -128,6 +128,26 @@ test("the filters: headless is hidden, the counts of the agents ignore the agent
 });
 
 // ---- marks
+
+test("a moved session shows its new folder, and the move alone does not keep a deleted session", async (t) => {
+  const { dir, db } = index(t);
+  store(db, null, answer([row("one"), row("two", { cwd: "\\\\?\\D:\\repo" })]), NONE);
+  const key = keyOf(null, "claude", "one");
+  setMark(dir, key, { folder: "D:/other" });
+  const rows = Object.fromEntries(search(db, loadMarks(dir), new Map()).rows.map((r) => [r.id, [r.cwd, r.moved]]));
+  assert.deepEqual(rows, { one: ["D:/other", true], two: ["D:\\repo", false] });
+  assert.deepEqual(keptKeys(loadMarks(dir)), []);
+  setMark(dir, key, { favorite: true });
+  assert.equal(loadMarks(dir)[key].folder, "D:/other", "another mark keeps the folder");
+  assert.deepEqual(keptKeys(loadMarks(dir)), [key]);
+});
+
+test("folder: only a folder that is there exists", async (t) => {
+  const dir = folder(t);
+  put(join(dir, "file"), "x");
+  const exists = async (path) => (await run("folder", { dir, path })).exists;
+  assert.deepEqual([await exists(dir), await exists(join(dir, "gone")), await exists(join(dir, "file"))], [true, false, false]);
+});
 
 test("marks: clean tags, an empty mark goes, and a damaged file is not overwritten", (t) => {
   const dir = folder(t);

@@ -52,7 +52,7 @@ A Handoff that the person chose to keep; it stays until the person deletes it, a
 _Avoid_: Backup, archive
 
 **Continue** (Session Hub):
-Opening the same Agent Session again in its source folder; a new session that starts from a document is a Handoff.
+Opening the same Agent Session again in its source folder, or in a folder that the person chooses when the source folder is gone; a new session that starts from a document is a Handoff.
 _Avoid_: Restore, reopen
 
 **Favorite** (Session Hub):

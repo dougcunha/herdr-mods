@@ -1,1 +1,2 @@
 - **issues:** The filters have clearer names: **Assigned to me**, **Reported by me** (was **Created**) and **Updated 7d** (was **Recent**). Point at a filter to read what it does.
+- **session-hub:** **Continue…** checks that the folder of the session exists. If the folder is gone (for example, a removed worktree), you choose another folder and the session opens there.
