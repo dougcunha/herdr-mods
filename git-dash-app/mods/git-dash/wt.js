@@ -1,6 +1,6 @@
 // The Worktrees tab of Git Dash: every linked worktree of the repositories of
 // Git Dash and Repo Launcher, with its state and its actions.
-import { exec, shared } from "herdr";
+import { exec, home, shared } from "herdr";
 import { findBase, listWorktrees, samePath, mapLimit, isProtected } from "./git.js";
 import { worktrees } from "./core.js";
 
@@ -106,12 +106,14 @@ async function readWorktree(g, w) {
       const upBranch = row.upstream.slice(row.upstream.indexOf("/") + 1);
       const ownUpstream = upBranch && upBranch !== g.base.local && !isProtected(upBranch) ? row.upstream : "";
       if (branch && row.baseAhead === 0 && branch !== g.base.local && !isProtected(branch)) row.merged = await hasHistory(g.main, branch, ownUpstream);
-      if (row.merged && ownUpstream && row.hasAb) {
-        const up = await git(w.path, ["merge-base", "--is-ancestor", "@{upstream}", g.base.ref]);
-        row.remoteMerged = up.code === 0;
-        const sha = await git(w.path, ["rev-parse", "@{upstream}"]);
+      if (row.merged && (!row.upstream || (ownUpstream && row.hasAb))) {
+        row.remoteName = row.upstream || `origin/${branch}`;
+        const sha = await git(w.path, ["rev-parse", "--verify", `refs/remotes/${row.remoteName}`]);
         row.remoteSha = sha.code === 0 ? sha.stdout.trim() : "";
-        if (!row.remoteSha) row.remoteMerged = false;
+        if (row.remoteSha) {
+          const up = await git(w.path, ["merge-base", "--is-ancestor", row.remoteSha, g.base.ref]);
+          row.remoteMerged = up.code === 0;
+        }
       }
     }
   } catch (e) {
@@ -140,8 +142,36 @@ export async function readGroup({ main, list }) {
     g.mainBusy = true;
   }
   g.rows = [];
-  for (const w of list.slice(1)) g.rows.push(await readWorktree(g, w));
+  for (const w of list.slice(1)) {
+    const [row, bytes] = await Promise.all([
+      readWorktree(g, w),
+      w.prunable ? null : folderBytes(w.path).catch(() => null),
+    ]);
+    g.rows.push({ ...row, bytes });
+  }
   return g;
+}
+
+// Include ignored and hidden files, without descending into junctions or symlinks.
+const PS_SIZE = `
+$ErrorActionPreference = 'Stop'
+$options = [IO.EnumerationOptions]::new()
+$options.RecurseSubdirectories = $true
+$options.IgnoreInaccessible = $false
+$options.AttributesToSkip = [IO.FileAttributes]::ReparsePoint
+$root = [IO.DirectoryInfo]::new([Environment]::CurrentDirectory)
+[long]$bytes = 0
+foreach ($file in $root.EnumerateFiles('*', $options)) { $bytes += $file.Length }
+$bytes
+`;
+
+async function folderBytes(cwd) {
+  const win = /^[A-Za-z]:[\\/]/.test(home());
+  const result = win
+    ? await exec("pwsh", ["-NoProfile", "-NonInteractive", "-Command", PS_SIZE], { cwd })
+    : await exec("du", ["-sk", "."], { cwd });
+  const count = result.stdout.trim().split(/\s+/)[0];
+  return result.code === 0 && /^\d+$/.test(count) ? Number(count) * (win ? 1 : 1024) : null;
 }
 
 /** Reads one main checkout again (after an action). Null when it has no linked worktree now. */
@@ -186,13 +216,18 @@ export function rowActions(g, w) {
   if (w.branch && !isProtected(w.branch) && !w.locked && !dirty(w)) {
     if (w.merged && g.base) {
       const steps = [gitStep(w.main, "merge-base", "--is-ancestor", `${HEADS}${w.branch}`, g.target), removeStep(w)];
-      if (w.remoteMerged) {
-        const [remote, ...rest] = w.upstream.split("/");
-        // --force-with-lease stops the delete when the remote branch moved after the last fetch.
-        steps.push(gitStep(w.main, "push", remote, "--delete", rest.join("/"), `--force-with-lease=${HEADS}${rest.join("/")}:${w.remoteSha}`));
+      const deleteLocal = gitStep(w.main, "branch", "-D", "--", w.branch);
+      out[0].withLocal = { id: "removeDelete", tone: "danger", warn: "warnSpace", steps: [...steps, deleteLocal] };
+      const remoteName = w.remoteName || w.upstream;
+      if (w.remoteMerged && w.remoteSha && remoteName) {
+        const [remote, ...rest] = remoteName.split("/");
+        const ref = HEADS + rest.join("/");
+        const remoteSteps = [steps[0], gitStep(w.main, "merge-base", "--is-ancestor", w.remoteSha, g.base.ref),
+          removeStep(w), gitStep(w.main, "push", `--force-with-lease=${ref}:${w.remoteSha}`, "--", remote, `:${ref}`)];
+        out[0].withRemote = { id: "removeDeleteRemote", remoteName, tone: "danger", warn: "warnSpace", steps: remoteSteps };
+        out[0].withBoth = { id: "removeDeleteBoth", tone: "danger", warn: "warnSpace", steps: [...remoteSteps, deleteLocal] };
+        out.push(out[0].withBoth);
       }
-      steps.push(gitStep(w.main, "branch", "-D", w.branch));
-      out.push({ id: w.remoteMerged ? "removeDeleteBoth" : "removeDelete", tone: "danger", warn: "warnSpace", steps });
     } else {
       out.push({ id: "removeDelete", tone: "danger", warn: w.baseAhead ? "warnUnmerged" : "warnSpace", steps: [removeStep(w), gitStep(w.main, "branch", "-D", w.branch)] });
     }

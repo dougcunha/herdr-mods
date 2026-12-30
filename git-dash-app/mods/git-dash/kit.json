@@ -1,6 +1,6 @@
 {
   "app": "git-dash-app",
-  "description": "The pending work of every Git repository under your base folders, with a pointer-only filter and one-click submodule pointer resets, and a Worktrees tab that lists every open worktree of your repositories to merge, open a PR or remove it.",
+  "description": "The pending work of every Git repository under your base folders, with a pointer-only filter and one-click submodule pointer resets, and a Worktrees tab that shows folder sizes and totals, with options to remove merged worktrees and their local or remote branches.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-dash-app",
   "settings": [
     {

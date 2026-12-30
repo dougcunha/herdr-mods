@@ -4,7 +4,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, openOverlay, shared, setShared } from "herdr";
 import { READ, menuFor, menuHeight } from "./git.js";
-import { refsArgs, mergedRefsArgs, defaultBranchTarget, computeMergedMap, parseRefs, parseRemotes, parseWorktrees, samePath, ago } from "./refs.js";
+import { refsArgs, mergedRefsArgs, defaultBranchTarget, computeMergedMap, parseRefs, parseRemotes, parseWorktrees, samePath, ago, removalRemote } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
 import { sectionHeader, remoteGroupHeader } from "./ui.js";
@@ -200,6 +200,11 @@ export class Branches {
     const ctx = this.ctx();
     if (!ctx) return;
     let menuTarget = target;
+    if (target.kind === "worktree") {
+      const branch = this.data?.local.find((b) => b.name === target.worktree.branch);
+      const mergedInto = branch?.mergedInto?.[0];
+      if (mergedInto && target.worktree.head) menuTarget = { ...target, mergedInto, remoteRef: removalRemote(branch, this.data.remote) };
+    }
     if ((target.kind === "branch" || target.kind === "remote") && this.data) {
       this.picked = pruneBranchSelection(this.picked, this.data);
       const sel = selectedBranches(this.picked, this.data);

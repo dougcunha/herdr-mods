@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces, window } from "herdr";
 import { dialogFor, dialogHeight, doneText } from "./git.js";
 import { describeError, errorDialogHeight } from "./errors.js";
-import { samePath } from "./refs.js";
+import { samePath, isFixedBranch } from "./refs.js";
 import { executeAction } from "./execute.js";
 import { worktrees } from "./core.js";
 
@@ -57,7 +57,32 @@ export async function perform(action, values, ctx, { toast = true, quiet = false
 async function viaCore(action, values, ctx, { quiet }) {
   const wt = worktrees();
   if (action.type === "removeWorktree") {
+    const { branch, head, mergedInto, remoteRef } = action;
+    const git = (...args) => exec("git", args, { cwd: ctx.root, on: ctx.on });
+    if (values.deleteLocal || values.deleteRemote) {
+      if (!branch || !head || !mergedInto || isFixedBranch(branch)) throw new Error("Cannot delete this branch.");
+      const target = mergedInto === "HEAD" ? "HEAD" : mergedInto === ctx.current || !mergedInto.startsWith("origin/")
+        ? `refs/heads/${mergedInto}` : `refs/remotes/${mergedInto}`;
+      const ref = await git("rev-parse", "--verify", `refs/heads/${branch}`);
+      if (ref.code !== 0 || ref.stdout.trim() !== head ||
+          (await git("merge-base", "--is-ancestor", head, target)).code !== 0)
+        throw new Error("The branch changed or is no longer merged. Refresh and try again.");
+      if (values.deleteRemote && (!remoteRef?.hash || remoteRef.name !== `${remoteRef.remote}/${branch}` ||
+          (await git("merge-base", "--is-ancestor", remoteRef.hash, target)).code !== 0))
+        throw new Error("The remote branch is missing or has unmerged commits. Refresh and try again.");
+    }
     await wt.remove({ repo: ctx.root, path: action.path, on: ctx.on ?? null, force: Boolean(values.force), branch: action.branch });
+    if (values.deleteRemote) {
+      const ref = `refs/heads/${branch}`;
+      const pushed = await git("push", `--force-with-lease=${ref}:${remoteRef.hash}`, "--", remoteRef.remote, `:${ref}`);
+      if (pushed.code !== 0) throw new Error(`Worktree removed. Could not delete ${remoteRef.name}. Local branch kept. ${pushed.stderr}`);
+    }
+    if (values.deleteLocal) {
+      const ref = await git("rev-parse", "--verify", `refs/heads/${branch}`);
+      if (ref.code !== 0 || ref.stdout.trim() !== head) throw new Error("Worktree removed. The branch changed and was left alone.");
+      const deleted = await git("branch", "-D", "--", branch);
+      if (deleted.code !== 0) throw new Error(`Worktree removed. Could not delete the local branch. ${deleted.stderr}`);
+    }
     if (!quiet) notify({ title: doneText(action, values), level: "success", timeout: 3000 });
     return { ok: true };
   }
