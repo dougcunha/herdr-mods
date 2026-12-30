@@ -22,7 +22,7 @@ import { actionOf, chordOf, bindKey } from "./keys.js";
 import { readField, writeField, sameFolder, normFolder } from "./fields.js";
 import {
   MOD, REPO, CHECK_EVERY, icon, channel, stateMatchesChannel, buildUpdateTask,
-  download, downloadNotes, downloadReadme, noteVersions, installedVersion, readRecord,
+  download, downloadNotes, downloadNotesIndex, downloadReadme, noteVersions, compareVersions, canReturnToStable, installedVersion, readRecord,
   writePrompt, state, setState, updateAvailable,
 } from "./setup.js";
 import { scanMods, checkChanges, checkThird, thirdStatus, installedThird } from "./mods.js";
@@ -141,11 +141,11 @@ export default class ModsUpdate extends View {
     if (staleChannel) {
       // Clear channel-scoped state immediately so numbers from the previous branch never flash.
       setState({ channel: ch, remote: null, checkedAt: 0, startedAt: Date.now(), error: null, skipped: null, notified: null, newsSeen: null });
-      if (this.dialog) this.notes.clear();
+      if (this.dialog) this.clearNotes();
     } else {
       setState({ channel: ch, startedAt: Date.now() });
       // In the dialog, a forced check also downloads the release notes again.
-      if (this.dialog && force) this.notes.clear();
+      if (this.dialog && force) this.clearNotes();
     }
     this.checking = true;
     this.checkingChannel = ch;
@@ -173,12 +173,32 @@ export default class ModsUpdate extends View {
     });
   }
 
+  clearNotes() {
+    this.notes.clear();
+    this.notesIndex = null;
+  }
+
   /** Downloads the release notes that the "What's new" tab shows and that are not loaded yet. */
   loadNotes(cx) {
     const ch = channel();
     const s = state();
-    if (this.local == null || !stateMatchesChannel(s, ch)) return;
-    const wanted = noteVersions(this.local, s.remote).filter((n) => !this.notes.has(n));
+    if (this.local == null || s.remote == null || !stateMatchesChannel(s, ch)) return;
+    // The list of versions is read again for each new version on GitHub.
+    const key = `${ch} ${s.remote}`;
+    if (this.notesIndex?.key !== key) {
+      if (this.indexLoading === key) return;
+      this.indexLoading = key;
+      cx.spawn(async (cx) => {
+        const list = await downloadNotesIndex(ch);
+        if (this.indexLoading !== key) return;
+        this.indexLoading = null;
+        this.notesIndex = { key, list };
+        this.loadNotes(cx);
+        cx.notify();
+      });
+      return;
+    }
+    const wanted = noteVersions(this.local, s.remote, this.notesIndex.list).filter((n) => !this.notes.has(n));
     if (!wanted.length) return;
     for (const n of wanted) this.notes.set(n, { loading: true });
     cx.notify();
@@ -227,6 +247,8 @@ export default class ModsUpdate extends View {
     this.launchError = null;
     this.tab = null; // "mods", "news" or "update"; set when the local version is known
     this.notes = new Map(); // version -> { loading } | { text } (null text: no file) | { error }
+    this.notesIndex = null; // { key: "<channel> <version on GitHub>", list }: the versions that have notes
+    this.indexLoading = null; // the key of the list that loads now
     // Mods tab
     this.mods = null; // scanMods() result; null until read
     this.record = null; // the setup record
@@ -303,7 +325,8 @@ export default class ModsUpdate extends View {
       // which a shell or a terminal can change. The agent reads the file.
       // A third-party mod: the agent does only the section of the prompt for 1 mod.
       const third = this.thirdUpdate;
-      const task = buildUpdateTask({ path, version, repo: REPO, channel: ch, third });
+      const from = !third && canReturnToStable(version, this.local ?? 0, ch) ? this.local : null;
+      const task = buildUpdateTask({ path, version, repo: REPO, channel: ch, third, from });
       const spaceName = third ? `Update ${third}` : ch === "main" ? "Mods update" : `Mods update (${ch})`;
       const before = new Set(panes().map((p) => p.terminal).filter(Boolean));
       try {
@@ -650,7 +673,7 @@ export default class ModsUpdate extends View {
     if (ch !== this.seenChannel) {
       this.seenChannel = ch;
       if (this.dialog) {
-        this.notes.clear();
+        this.clearNotes();
         this.readme = null;
         cx.spawn(async (cx) => this.check(cx, true));
       } else if (window()?.visible !== false) {
@@ -696,7 +719,8 @@ export default class ModsUpdate extends View {
     const thirdTip = third.length ? ` Third-party updates: ${third.join(", ")} (Mods page).` : "";
     const err = matched ? s.error : null;
     const tip = (err ? `Could not check GitHub (${ch}): ${err}` : `Herdr mods: setup version ${local || "none recorded"}. Channel: ${ch}. Click to open PowerMods.`) + thirdTip;
-    const label = local ? (isBeta ? `${ch} v${local}` : `mods v${local}`) : (isBeta ? `mods (${ch})` : "mods");
+    // The block is 130 px wide: a beta version is long and shows alone.
+    const label = local ? (local.includes("-") ? local : `mods v${local}`) : (isBeta ? `mods (${ch})` : "mods");
     return bar.child(button.text_color(t.dim)
       .hover((st) => st.bg(t.hover).text_color(t.foreground))
       .tooltip(tip)
@@ -712,12 +736,14 @@ export default class ModsUpdate extends View {
     const remote = matched ? s.remote : null, err = matched ? s.error : null;
     const local = this.local ?? 0, tab = this.shownTab(), { width } = frame(this.size);
     const update = this.local != null && updateAvailable(local, ch), thirds = this.thirdUpdates().length;
+    const back = this.local != null && canReturnToStable(remote, local, ch);
     const yours = local ? `You have version ${local}` : "No setup run recorded";
     const status = (this.checking || !matched) && remote == null ? { icon: "clock", color: t.muted, title: isBeta ? `Checking ${ch}…` : "Checking GitHub…", text: yours }
       : remote == null ? { icon: "alert", color: t.blocked, title: isBeta ? `Could not check ${ch}` : "Could not check GitHub", text: err ?? yours }
-      : update ? { icon: "download", color: t.accent, title: isBeta ? `Beta v${remote} is available` : `Version ${remote} is available`, text: yours }
-      : remote > local ? { icon: "info", color: t.muted, title: isBeta ? `Beta v${remote} skipped` : `Version ${remote} skipped`, text: yours }
-      : { icon: "shield", color: t.ansi2, title: isBeta ? `Up to date · ${ch}` : "Up to date", text: local > remote ? `${ch} is v${remote} · installed v${local}` : `Version ${remote}` };
+      : update ? { icon: "download", color: t.accent, title: `Version ${remote} is available`, text: yours }
+      : back ? { icon: "info", color: t.muted, title: "Ahead of stable", text: `Stable is v${remote} · installed v${local}` }
+      : compareVersions(remote, local) > 0 ? { icon: "info", color: t.muted, title: `Version ${remote} skipped`, text: yours }
+      : { icon: "shield", color: t.ansi2, title: isBeta ? `Up to date · ${ch}` : "Up to date", text: compareVersions(local, remote) > 0 ? `${ch} is v${remote} · installed v${local}` : `Version ${remote}` };
 
     const badges = {
       mods: thirds ? { text: `↑${thirds}`, color: t.accent } : null,
@@ -742,7 +768,7 @@ export default class ModsUpdate extends View {
       : tab === "settings" ? renderSettings(t, this, width)
       : tab === "worktrees" ? renderWorktrees(t, this)
       : tab === "news" ? renderNews(t, this)
-      : tab === "update" ? renderUpdate(t, this, width, update)
+      : tab === "update" ? renderUpdate(t, this, width, update, back ? remote : null)
       : renderMods(t, this, width);
 
     return div().id("mods-hub-dialog").size_full().bg(t.popover).text_color(t.foreground).text_size(13)
@@ -763,7 +789,7 @@ export default class ModsUpdate extends View {
         version: local ? `Version ${local}${isBeta ? ` · ${ch}` : ""}` : (isBeta ? `Channel: ${ch}` : "Mods for Herdr"),
         pages, head, body,
         status: {
-          ...status, update, checking: this.checking,
+          ...status, update, back, checking: this.checking,
           onCheck: (cx) => { this.check(cx, true); if (tab === "mods") this.loadMods(cx); },
           onUpdate: (cx) => { this.thirdUpdate = null; this.selectTab("update", cx); },
           onSkip: (cx) => this.skip(cx),

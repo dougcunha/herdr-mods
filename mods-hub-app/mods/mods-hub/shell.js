@@ -45,6 +45,7 @@ function statusCard(t, rail, s) {
         .child(div().text_size(12).font_medium().child(s.title))
         .child(div().text_size(11).text_color(t.dim).child(s.text))))
     .when(s.update, (el) => el.child(textButton(t, "mu-go", "Update mods", s.onUpdate, { tone: "solid", icon: "download", full: true })))
+    .when(Boolean(s.back), (el) => el.child(textButton(t, "mu-back", "Return to stable", s.onUpdate, { icon: "download", full: true, tooltip: "Leave the beta now, or keep it: the next stable release updates it" })))
     .child(h_flex().w_full().gap(6)
       .child(div().flex_1().min_w(0).child(textButton(t, "mu-check", s.checking ? "Checking…" : "Check now", s.onCheck, { icon: "refresh", busy: s.checking, full: true })))
       .when(s.update, (el) => el.child(textButton(t, "mu-skip", "Skip", s.onSkip, { tooltip: "Hide this version until a newer one comes" }))));

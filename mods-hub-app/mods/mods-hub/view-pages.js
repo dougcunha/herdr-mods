@@ -26,7 +26,8 @@ export function renderNews(t, view) {
   const ch = channel(), s = state(), matched = stateMatchesChannel(s, ch);
   const remote = matched ? s.remote : null, page = div().w_full().flex_1();
   if (view.local == null || (remote == null && (view.checking || !matched))) return page.child(emptyState(t, "sparkles", "Checking GitHub…"));
-  const versions = noteVersions(view.local, remote);
+  if (remote != null && view.notesIndex?.key !== `${ch} ${remote}`) return page.child(emptyState(t, "sparkles", "Loading the release notes…"));
+  const versions = noteVersions(view.local, remote, view.notesIndex?.list);
   if (!versions.length) return page.child(emptyState(t, "alert", "Could not check GitHub, so the release notes are not known.", t.blocked));
   const parts = versions.map((n) => {
     const note = view.notes.get(n);
@@ -38,8 +39,11 @@ export function renderNews(t, view) {
   return textPage(t, `mu-notes-${versions.join("-")}`, parts.join("\n\n"));
 }
 
-/** The Update page: what the agent does, and 1 card for each installed agent. `width`: the width of the body. */
-export function renderUpdate(t, view, width, update) {
+/**
+ * The Update page: what the agent does, and 1 card for each installed agent. `width`: the width of the body.
+ * `back`: the stable version that a person with a newer beta can go back to, or null.
+ */
+export function renderUpdate(t, view, width, update, back = null) {
   const third = view.thirdUpdate, agents = view.agents;
   const ch = channel(), isBeta = ch !== "main", recBranch = view.record?.branch;
   const channelNote = third ? ""
@@ -52,6 +56,8 @@ export function renderUpdate(t, view, width, update) {
   const text = third
     ? `The agent that you choose updates only the third-party mod ${third}, with the rules of SETUP-PROMPT.md: `
       + "it backs up the folder, asks you before it replaces a file that you changed, applies the kit's patches again and records the new version."
+    : back ? `You have the beta ${view.local}. The agent that you choose goes back to the stable version ${back}: it makes a backup, installs the stable mods `
+      + "and removes the mods that only the beta has. Your data stays, but an older mod may not read data that the beta wrote. You can also do nothing: the next stable release updates this beta."
     : "The agent that you choose gets the prompt of SETUP-PROMPT.md in a new space. It installs the new mods and updates the ones "
       + `that you did not change. It asks you before it replaces a file that exists.${channelNote}${switchNote}`;
   const page = v_flex().id("mu-update").w_full().flex_1().min_h(0).gap(14).overflow_y_scrollbar()
@@ -61,6 +67,7 @@ export function renderUpdate(t, view, width, update) {
       .when(Boolean(third), (el) => el.child(textButton(t, "mu-third-cancel", "Update the kit instead", (cx) => { view.thirdUpdate = null; cx.notify(); })))
       .when(!third, (el) => el.child(textButton(t, "mu-channel-settings", isBeta ? "Channel: beta" : "Channel: main", (cx) => view.openSettings("mods-hub", cx), { icon: "sliders", tooltip: "Change update channel in Settings → Kit" }))))
     .child(div().flex_none().text_size(13).font_medium().child(third ? `Choose an agent to update ${third}`
+      : back ? `Choose an agent to return to version ${back}`
       : update ? "Choose an agent to update the mods" : "Choose an agent to run the setup again"));
   if (agents == null) return page.child(h_flex().gap(8).items_center().text_size(12).text_color(t.dim).child(spinner(13, t.dim)).child("Looking for installed agents…"));
   if (!agents.length) return page.child(div().text_size(12).text_color(t.dim).child("No installed agent found. Herdr lists the agents of programs.json that have a \"run\" entry."));

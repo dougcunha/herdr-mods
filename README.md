@@ -105,6 +105,8 @@ When **Update mods** appears in the status bar, open it to review **What’s new
 
 The agent compares installed files with the previous version, asks about local edits, and backs up files before replacing them. You can browse past [release notes](whats-new/) in this repository.
 
+Stable versions look like `1.1.0`, hotfixes like `1.0.1` and betas like `1.2.0-beta.1`. To get betas, open **PowerMods → Settings → Kit** and set **Update channel** to **Beta**. If you go back to **Stable**, wait for the next stable version or click **Return to stable**.
+
 ## License and credits
 
 [MIT](LICENSE) © Douglas Cunha.

@@ -1,8 +1,10 @@
-<!-- herdr-mods-setup-version: 311 -->
+<!-- herdr-mods-setup-version: 312 -->
+<!-- herdr-mods-version: 1.1.0-beta.1 -->
 # Set up or update my Herdr mods
 
-The first line of this file holds the version of the prompt. The `mods-hub`
-mod (called `mods-update` before version 5) reads it. When the version in the repository is newer than the version of
+The second line of this file holds the version of the kit. The first line is
+fixed: a `mods-hub` from before version 1.0.0 reads it. The `mods-hub`
+mod (called `mods-update` before version 5) reads the version. When the version in the repository is newer than the version of
 your last run, it shows a button in the status bar that starts an agent with
 this prompt.
 
@@ -35,7 +37,7 @@ You will install, or update, my Herdr app mods. The Herdr app is already install
 
 1. Read `~/.config/herdr-app/AGENTS.md` before anything else and follow its rules.
 2. Before you copy a mod, read its files. Tell me if it runs programs (`exec`, `hc`), uses the network or reads files outside its own folder. On an update, read only what changed, and tell me if the change adds one of those.
-3. Never overwrite a file that I changed. A file may be replaced only if it is missing or if it equals an OLDER version from the repository (see "Update an installed item"). If a name is taken by something that is not from the repository, stop and ask me.
+3. Never overwrite a file that I changed. A file may be replaced only if it is missing or if it equals another version from the repository, on any branch (see "Update an installed item"). If a name is taken by something that is not from the repository, stop and ask me.
 4. Do not edit the layouts or mods that Herdr ships. They are read-only.
 5. When you create a mod folder, write `mod.json` BEFORE `main.js`. Without `mod.json`, Herdr docks a stray copy of the mod into the layout. When you update a folder that exists, copy `main.js` LAST, so a half-copied mod never runs.
 6. After each mod, run `herdr-app check <mod folder>`. Run the check with `Start-Process` and a time limit, because a direct call has hung the shell.
@@ -54,7 +56,7 @@ You will install, or update, my Herdr app mods. The Herdr app is already install
 2. Run `gh auth status`. If I am not logged in, ask me to run `! gh auth login`. Do not continue with the CI mod without it.
 3. Run `herdr-app status` and note the Herdr version. If it is newer than 0.1.16, tell me. The `main-dock` layout and its tab bar are checked against version 0.1.16 and can be out of date.
 4. Make a FULL clone (not `--depth 1`, you need the history) of `https://github.com/dougcunha/herdr-mods` into a temporary folder OUTSIDE `~/.config/herdr-app`. If the task names a branch other than `main` (for example `beta`), clone that branch (`git clone -b <branch> https://github.com/dougcunha/herdr-mods`). Note both the commit you got (`git rev-parse HEAD`) and the branch (`git rev-parse --abbrev-ref HEAD`).
-5. Read `~/.config/herdr-app/data/herdr-mods-setup.json`. It is the record that the last run of this prompt left: `{ "repo", "branch", "commit", "version", "date", "items": { "<name>": "<source folder in the repo>" } }`. If it exists and its `branch` differs from the cloned branch, tell me that we are switching channels (for example `main` → `beta`). Show me what is new: `git log --oneline <recorded commit>..HEAD`, grouped by app folder. If it does not exist, I may still have run the prompt before: you will find the baseline by comparing files.
+5. Read `~/.config/herdr-app/data/herdr-mods-setup.json`. It is the record that the last run of this prompt left: `{ "repo", "branch", "commit", "version", "date", "items": { "<name>": "<source folder in the repo>" } }`. If it exists and its `branch` differs from the cloned branch, tell me that we are switching channels (for example `main` → `beta`). Compare the versions: the recorded `version` with the `<!-- herdr-mods-version: … -->` line of `SETUP-PROMPT.md` in the clone. The order is `1.0.0`, `1.0.1`, `1.1.0-beta.1`, `1.1.0-beta.2`, `1.1.0`. A record from before 1.0.0 holds a number: 301 to 311 count as a beta of 1.1.0, and every other number is older than 1.0.0. **If the clone is on `main` and the recorded version is a newer beta, follow "Return to the stable version".** Show me what is new: `git log --oneline <recorded commit>..HEAD`, grouped by app folder. If it does not exist, I may still have run the prompt before: you will find the baseline by comparing files.
 6. Choose the optional items with me (next section).
 7. Make the list of the items below (the required ones and the optional ones that are installed or that I chose), and for each one decide: **install** (not on this machine), **up to date**, **update** or **conflict** (I changed it). If the plan replaces or changes any file that exists, show me the plan as a table and wait for my OK. A plan that only adds new things needs no OK.
 
@@ -192,13 +194,25 @@ Use this for every mod folder, theme and hook file that already exists.
 
 1. **Find what is different.** Compare each file of the repository folder with the installed one (ignore the files of rule 10). All the same: the item is up to date. Skip it.
 2. **For each file that differs, find out whether I changed it.** Run `git log --format=%H -- <file>` in the clone (use `git log --all --format=%H -- <file>` when switching between branches such as `main` and `beta`) and `git show <commit>:<file>` for each commit. Compare the installed file with those versions, ignoring the difference between CRLF and LF.
-   - It equals an older version: I did not touch it. It is safe to replace. The newest commit that it equals is its **baseline**.
+   - It equals another version, older or from the other branch: I did not touch it. It is safe to replace. The newest commit that it equals is its **baseline**.
    - It equals none of them: I changed it. This is a **conflict**. Show me the difference between my file and the newest version, and, if you can tell which version it began from, what the repository changed since. Ask me: keep mine, take the new one, or merge. To merge, apply only the repository's changes onto my file and keep my edits.
 3. **Files that exist only in the repository** (for example a new icon): copy them.
 4. **Files that exist only on this machine, in a mod folder:** keep them. They may be mine. If the repository deleted such a file (`git log --diff-filter=D`), tell me and ask.
 5. Copy the files in the order of rule 5, then run `herdr-app check` on the folder.
 
 Layouts (`main-dock.json`, `kanban.json`, `agent-wall.json`) are never replaced as a whole: Herdr and the dock write panel blocks into them, and I edit them. For a layout, the baseline is the baseline of the mods of the same app folder (`tabs-dock` for `main-dock`, `kanban` for `kanban`, `agent-wall` for `agent-wall`). Run `git diff <baseline> HEAD -- <layout file>` in the clone. No difference: do nothing. A difference: apply only those changes to my file (read `layout()` or the file, then use `layout.set` or edit it), keep my other edits and the blocks that the dock added, and run the "Configure" steps again. If you cannot tell the baseline, show me the difference between my file and the repository's and ask. A layout that points a block to a mod (for example `"mod": "git-client"`) needs that mod installed first.
+
+## Return to the stable version
+
+Use this only when I have a beta that is newer than the version of the clone, and the clone is on `main`.
+
+1. Tell me the 2 versions, and that an older mod may not read data that the beta wrote. Show me the plan as a table: the mods that go back, the mods that only the beta has, and the conflicts. Wait for my OK.
+2. Make the backup of rule 11. Copy these items to it: every mod folder, layout and theme of the record, `data/`, `dock/panels.json`, `shared.json`, `keys.json` and `settings.json`.
+3. Replace the files of the kit with the files of the clone, as in "Update an installed item". A file that equals a version of `beta` is not changed by me (`git log --all`). A file of a kit mod that only `beta` has goes away, when it equals the version of `beta`.
+4. Find the mods that only the beta has: the names of `items` in the record that have no folder in the clone. For each one, remove its blocks from the layouts, its entry in `dock/panels.json` and its shortcut in `keys.json`. Then move its folder out of `mods/`, into the backup. If I changed a file of such a mod, tell me.
+5. For a layout, undo only the changes between the clone and the recorded commit: `git diff <recorded commit> HEAD -- <layout file>`. Keep my own edits.
+6. Do not delete or change my data: the files in `data/` and the keys in `shared.json` stay. The beta uses them again if I go back to it.
+7. Continue with "Activate the panels", "Verify" and "Record the run". The record gets the stable version, `"branch": "main"`, and no item that you removed. Do not add the removed mods to `declined`.
 
 ## Configure
 
@@ -409,7 +423,7 @@ The `tabs-dock` mod and the `kanban` mod add the CI and Pending panels to their 
 
 ## Record the run
 
-When all the checks pass, write `~/.config/herdr-app/data/herdr-mods-setup.json`: `repo` (the URL), `branch` (the cloned branch, e.g. `"main"` or `"beta"`), `commit` (the one from the clone), `version` (the number in the first line of `SETUP-PROMPT.md` in the clone, `<!-- herdr-mods-setup-version: N -->`, as a number), `date`, `items`, with the name of each item that is installed and the folder of the repository that it came from (`mods-hub`, not `mods-update`), `declined` (the names of the optional items from "Choose the optional items" that are not installed: the ones that I did not choose now, and the ones of the old record that I was not asked about again; an item that I chose now leaves the list), and `files`. For `files`, run `node tools/record-hashes.mjs` in the clone. It prints `{ "<mod>": { "<file>": "<hash>" } }` for every mod of the repository. Keep only the mods that are installed and that came from the repository (also a mod where I kept my own file: the `mods-hub` dialog then shows that file as changed). Replace the file if it exists. Do not write it if something failed: the next run then starts from the older record.
+When all the checks pass, write `~/.config/herdr-app/data/herdr-mods-setup.json`: `repo` (the URL), `branch` (the cloned branch, e.g. `"main"` or `"beta"`), `commit` (the one from the clone), `version` (the version in the line `<!-- herdr-mods-version: … -->` of `SETUP-PROMPT.md` in the clone, as text, for example `"1.0.0"`; not the number of the line `herdr-mods-setup-version`), `date`, `items`, with the name of each item that is installed and the folder of the repository that it came from (`mods-hub`, not `mods-update`), `declined` (the names of the optional items from "Choose the optional items" that are not installed: the ones that I did not choose now, and the ones of the old record that I was not asked about again; an item that I chose now leaves the list), and `files`. For `files`, run `node tools/record-hashes.mjs` in the clone. It prints `{ "<mod>": { "<file>": "<hash>" } }` for every mod of the repository. Keep only the mods that are installed and that came from the repository (also a mod where I kept my own file: the `mods-hub` dialog then shows that file as changed). Replace the file if it exists. Do not write it if something failed: the next run then starts from the older record.
 
 Then record the third-party mods, so that the `mods-hub` dialog can tell when GitHub has a newer version: for each one that is installed (`markdown-reader`, `markdown-reader-pane`, `insights`), clone its repository with `git clone --filter=blob:none <repository>` (once for the 2 Markdown Reader mods), and run `node tools/record-third-party.mjs --name <name> --clone <clone> --write` in the clone of this repository. Run it after the Esc patches. It finds the commit that the installed folder equals best and writes `third.<name>` into the record, with the other fields kept. If it fails for a mod, tell me in the report and go on.
 

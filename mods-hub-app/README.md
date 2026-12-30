@@ -11,9 +11,9 @@ Before version 5 of the setup, this mod was `mods-update`. The setup prompt move
 ## The status bar item
 
 1. The mod downloads [`SETUP-PROMPT.md`](../SETUP-PROMPT.md) from GitHub when it starts, and again every 6 hours.
-2. It reads the version in the first line of that file: `<!-- herdr-mods-setup-version: N -->`.
+2. It reads the version in this line of that file: `<!-- herdr-mods-version: 1.0.0 -->`. The line `herdr-mods-setup-version` above it is only for a `mods-hub` from before 1.0.0.
 3. It reads the version of your last run of the prompt: the `version` field of `~/.config/herdr-app/data/herdr-mods-setup.json`. The agent writes this file at the end of a run. No file, or no field, counts as version 0.
-4. If GitHub has a newer version, the item shows **Update mods**, and 1 toast tells you about it. Otherwise the item shows `mods v<N>` in a dim color.
+4. If GitHub has a newer version, the item shows **Update mods**, and 1 toast tells you about it. Otherwise the item shows `mods v<N>` in a dim color. A beta version shows without `mods`, for example `1.1.0-beta.3`.
 5. A click on the item (or on the toast) opens the dialog.
 
 ## The dialog
@@ -118,7 +118,7 @@ The last worktrees that PowerMods Core (`powermods-core`) made or removed: the b
 
 ### What's new
 
-The release notes of each version after your last run, newest first. The mod downloads them from [`whats-new/<N>.md`](../whats-new). When you have the newest version, the tab shows the notes of that version.
+The release notes of each version after your last run, newest first. The mod reads the list of versions in [`whats-new/index.json`](../whats-new) and downloads `whats-new/<version>.md`. It leaves out the betas of a version that is stable now: the notes of the stable version sum them up. When you have the newest version, the tab shows the notes of that version.
 
 ### Update
 
@@ -130,6 +130,7 @@ The prompt finds out by itself what is installed. It installs the new mods, upda
 
 - **Check now** downloads `SETUP-PROMPT.md` and the release notes again, and asks GitHub for the third-party mods again. On the **Mods** page, it also reads the mods folder again.
 - **Skip** hides the button until a newer version comes. The dialog still opens from the dim item.
+- **Return to stable** shows when you have a beta and the **Update channel** is Stable. The agent makes a backup, installs the stable mods, removes the mods that only the beta has and keeps your data. An older mod may not read data that the beta wrote. You can also wait: the next stable version updates your beta.
 - `herdr-app do mods-hub.check` checks GitHub from a shell (the status item must be on screen).
 - `mods-hub.off-<mod>` and `mods-hub.on-<mod>` turn a mod off and on (not a mod of Herdr), and `mods-hub.open-<tab>` opens the dialog on a tab (`mods`, `settings`, `worktrees`, `news`, `update`). Bind them to keys in `keys.json`, or run them with `herdr-app do` (the status item must be on screen).
 
@@ -162,7 +163,7 @@ The new mod reads the shared state of `mods-update` (the skipped version, the la
 
 ## What it runs
 
-- **Network:** 1 GET of `https://raw.githubusercontent.com/dougcunha/herdr-mods/<channel>/SETUP-PROMPT.md` (where `<channel>` is `main` by default, or `beta` when **Update channel** is set to Beta) at start, every 6 hours, on **Check now** and when you choose an agent. In the dialog: 1 GET of `whats-new/<N>.md` for each version that the **What's new** tab shows (at most 10), and 1 GET of `<app>/README.md` when you open a README. Once a day and on **Check now**: 1 GET of `https://api.github.com/repos/<owner>/<repo>/commits?path=<mod folder>&per_page=1` for each installed third-party mod (4 at most; the limit without a token is 60 an hour).
+- **Network:** 1 GET of `https://raw.githubusercontent.com/dougcunha/herdr-mods/<channel>/SETUP-PROMPT.md` (where `<channel>` is `main` by default, or `beta` when **Update channel** is set to Beta) at start, every 6 hours, on **Check now** and when you choose an agent. In the dialog: 1 GET of `whats-new/index.json` and 1 GET of `whats-new/<version>.md` for each version that the **What's new** tab shows (at most 10), and 1 GET of `<app>/README.md` when you open a README. Once a day and on **Check now**: 1 GET of `https://api.github.com/repos/<owner>/<repo>/commits?path=<mod folder>&per_page=1` for each installed third-party mod (4 at most; the limit without a token is 60 an hour).
 - **Files:** it reads `data/herdr-mods-setup.json`, `installed.json`, and the files of the folders in `mods/` (to list them, read their `kit.json` and compare the kit files with their hashes). It writes `data/herdr-mods-setup-prompt.md`, and `keys.json` when you change a shortcut on the **Settings** page. When you turn a third-party or manual mod off or on, it writes `mod.json`, `main.js` and their `.off` copies in the folder of that mod. When you uninstall one, it writes `dock/panels.json`, `keys.json`, the layouts that name the mod, `data/herdr-mods-setup.json` and a folder in `backups/`. All in `~/.config/herdr-app`.
 - **Settings:** the **Settings** tab writes the `shared()` keys that the `kit.json` files name (for example `kanban.density`, `agent-resume.config`, `git-dash.roots`, `herdr-mods.lang`). An object key keeps its other fields.
 - **Programs:** `explorer`, `open` or `xdg-open` only when you click **Compare** or **GitHub**. `powershell` (Windows) or `mv` only when you uninstall a mod: it moves the folder. It starts the agent that you choose with the `space.new` command, with the `run` entry of that agent in Herdr's program table.
@@ -172,4 +173,4 @@ The new mod reads the shared state of `mods-update` (the skipped version, the la
 
 - The first time an agent starts in `~/.config/herdr-app`, the agent can ask you to trust the folder. Claude Code does. The task stays in the queue: accept, and the agent starts the update.
 - The agent does the update, not the mod. Read the plan of the agent before you accept it.
-- The repository owner must increase the version in `SETUP-PROMPT.md` when a mod, a layout or a theme changes. Otherwise the button does not show. In the same commit, the owner adds `whats-new/<N>.md` with the changes of that version.
+- The repository owner must make a version with `tools/release.mjs` when a mod, a layout or a theme changes. Otherwise the button does not show. The script also adds the release notes of that version.
