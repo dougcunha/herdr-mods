@@ -15,11 +15,13 @@ export function computeStatusSummary(batches = [], { now = Date.now(), strategyR
   let blockedBatchId = null;
   let runningBatchId = null;
   let stagingBatchId = null;
+  let latestActiveBatchId = null;
   let latestBatchId = null;
 
   for (const b of batches) {
     if (!b) continue;
     if (!latestBatchId) latestBatchId = b.id;
+    if (!b.archived && !latestActiveBatchId) latestActiveBatchId = b.id;
     const c = batchCounts(b);
     if (b.status === "running") {
       runningBatches++;
@@ -38,7 +40,7 @@ export function computeStatusSummary(batches = [], { now = Date.now(), strategyR
     }
   }
 
-  const priorityBatchId = blockedBatchId || runningBatchId || stagingBatchId || latestBatchId;
+  const priorityBatchId = blockedBatchId || runningBatchId || stagingBatchId || latestActiveBatchId || latestBatchId;
   let label = "Pilot";
   let tone = "idle";
   if (blockedTasks > 0) {

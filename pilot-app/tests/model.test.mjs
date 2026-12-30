@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   createBatch, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
   renderPresetCommand, suggestBranch, pickBaseBranch, collectActiveDedupeKeys,
-  isTaskEditable, isTaskEligibleForAutoMerge, batchCounts, sortBatchesForSidebar, lockField, unlockField,
+  isTaskEditable, isTaskEligibleForAutoMerge, batchCounts, batchIndexEntry, sortBatchesForSidebar, lockField, unlockField,
+  isBatchArchived, canArchiveBatch, canUnarchiveBatch, canDeleteBatch, archiveBatch, unarchiveBatch,
+  formatBatchTimeRange,
   isQaStatus, isHotfixIssueType, inferTaskKind,
   normalizeBatchCode, batchCode, nextBatchCode, formatBatchTabName,
 } from "../mods/pilot/model.js";
@@ -183,4 +185,83 @@ test("batch identifier helpers normalize, sequence, fallback, and prefix tab nam
   assert.equal(formatBatchTabName(b, "very-long-task-title-that-exceeds-limit", 24).length, 24);
 
   assert.equal(batchCode({ id: "b_xyz9" }), "P-YZ9");
+});
+
+test("archive, unarchive, delete eligibility, index metadata, and sidebar ordering", () => {
+  const staging = createBatch({ id: "b_stg", title: "Staging", isStaging: true });
+  const draft = createBatch({ id: "b_drf", title: "Draft" });
+  const running = createBatch({ id: "b_run", title: "Running" });
+  running.status = "running";
+  const doneActive = createBatch({ id: "b_done1", title: "Done Active" });
+  doneActive.status = "done";
+  const doneArchived = createBatch({ id: "b_done2", title: "Done Archived" });
+  doneArchived.status = "done";
+
+  assert.equal(archiveBatch(draft, "2026-01-01T00:00:00.000Z"), false);
+  assert.equal(archiveBatch(running, "2026-01-01T00:00:00.000Z"), false);
+  assert.equal(canArchiveBatch(draft), false);
+  assert.equal(canArchiveBatch(doneActive), true);
+  assert.equal(canUnarchiveBatch(doneActive), false);
+
+  assert.equal(canDeleteBatch(staging), false);
+  assert.equal(canDeleteBatch(draft), true);
+  assert.equal(canDeleteBatch(running), false);
+  assert.equal(canDeleteBatch(doneActive), true);
+
+  assert.equal(archiveBatch(doneArchived, "2026-02-01T12:00:00.000Z"), true);
+  assert.equal(isBatchArchived(doneArchived), true);
+  assert.equal(doneArchived.archivedAt, "2026-02-01T12:00:00.000Z");
+  assert.equal(canArchiveBatch(doneArchived), false);
+  assert.equal(canUnarchiveBatch(doneArchived), true);
+  assert.equal(canDeleteBatch(doneArchived), true);
+
+  const entry = batchIndexEntry(doneArchived);
+  assert.equal(entry.archived, true);
+  assert.equal(entry.archivedAt, "2026-02-01T12:00:00.000Z");
+
+  const sorted = sortBatchesForSidebar([doneArchived, draft, doneActive, running]);
+  assert.deepEqual(sorted.map((b) => b.id), ["b_run", "b_drf", "b_done1", "b_done2"]);
+
+  assert.equal(unarchiveBatch(doneArchived, "2026-02-02T12:00:00.000Z"), true);
+  assert.equal(isBatchArchived(doneArchived), false);
+  assert.equal(doneArchived.archivedAt, null);
+  assert.equal(canArchiveBatch(doneArchived), true);
+  assert.equal(canUnarchiveBatch(doneArchived), false);
+  assert.equal(unarchiveBatch(doneArchived), false);
+});
+
+test("formatBatchTimeRange formats local start and end times and index stores timestamps", () => {
+  const draft = createBatch({ id: "b_t0", title: "Draft" });
+  assert.deepEqual(formatBatchTimeRange(draft), { short: "", full: "" });
+
+  const s1 = new Date(2026, 11, 29, 14, 12, 5).toISOString();
+  const eSame = new Date(2026, 11, 29, 16, 28, 42).toISOString();
+  const eNext = new Date(2026, 11, 30, 1, 5, 9).toISOString();
+
+  const running = createBatch({ id: "b_t1", title: "Running" });
+  running.startedAt = s1;
+  assert.deepEqual(formatBatchTimeRange(running), {
+    short: "Started 29/12 14:12",
+    full: "Started: 2026-12-29 14:12:05",
+  });
+
+  const doneSame = createBatch({ id: "b_t2", title: "Done Same Day" });
+  doneSame.startedAt = s1;
+  doneSame.completedAt = eSame;
+  assert.deepEqual(formatBatchTimeRange(doneSame), {
+    short: "29/12 14:12 → 16:28",
+    full: "Started: 2026-12-29 14:12:05\nEnded: 2026-12-29 16:28:42",
+  });
+
+  const doneCross = createBatch({ id: "b_t3", title: "Done Next Day" });
+  doneCross.startedAt = s1;
+  doneCross.completedAt = eNext;
+  assert.deepEqual(formatBatchTimeRange(doneCross), {
+    short: "29/12 14:12 → 30/12 01:05",
+    full: "Started: 2026-12-29 14:12:05\nEnded: 2026-12-30 01:05:09",
+  });
+
+  const entry = batchIndexEntry(doneSame);
+  assert.equal(entry.startedAt, s1);
+  assert.equal(entry.completedAt, eSame);
 });

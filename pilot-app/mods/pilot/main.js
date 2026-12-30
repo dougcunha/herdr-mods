@@ -10,6 +10,7 @@ import {
   createBatch, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
   renderPresetCommand, suggestBranch, lockField, unlockField, batchCounts, isTaskEditable, isTaskEligibleForAutoMerge,
   batchCode, nextBatchCode, normalizeBatchCode,
+  isBatchArchived, archiveBatch, unarchiveBatch,
 } from "./model.js";
 import { loadBatch, saveBatch, deleteBatch, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
 import { buildRepoCatalog, discoverMachines, resolveQaCommandTemplate } from "./machines.js";
@@ -102,6 +103,10 @@ export default class Pilot extends View {
     this.selectedId = null;
     this.expandedTaskId = null;
     this.tab = "tasks";
+    this.reportView = "summary";
+    this.reportMarkdownSource = false;
+    this.showArchived = false;
+    this.confirmDeleteBatchId = null;
     this.seenRev = shared(KEY_PILOT_REV) ?? 0;
     this.reloading = false;
     this.strategyStarting = false;
@@ -112,6 +117,7 @@ export default class Pilot extends View {
     this.qaCommandTemplate = "";
     this.picker = null;
     this.demo = false;
+    this.demoStrategy = null;
     this.addingTask = false;
     this.editingBatchCode = false;
     this.newTaskInput = InputState.new({ placeholder: "Task title (e.g. Fix flaky checkout test)…" });
@@ -179,8 +185,42 @@ export default class Pilot extends View {
             this.batches = demoBatches();
             this.selectedId = this.batches[1]?.id ?? this.batches[0]?.id ?? null;
           } else {
+            this.demoStrategy = null;
             await this.reload(scx);
           }
+          scx.notify();
+        } else if (c === "demo-strategy") {
+          if (this.demoStrategy) {
+            this.demoStrategy = null;
+          } else {
+            this.demo = true;
+            this.batches = demoBatches();
+            const staging = this.batches.find((b) => b.id === "demo_staging") ?? this.batches[0];
+            this.selectedId = staging?.id ?? null;
+            this.tab = "tasks";
+            const [t1, t2, t3] = staging?.tasks ?? [];
+            this.demoStrategy = {
+              status: "ready",
+              batchId: staging?.id ?? "",
+              mode: "deep",
+              batchCode: "EXP",
+              summary: "Deep strategy across 2 repositories and 2 Waves: feature work and Redis caching can run in parallel inside Wave 1 with dedicated worktrees, while the billing webhook retry hotfix runs in Wave 2 after API changes land to avoid merge conflicts and keep review diffs isolated. All presets, models, and commands have been checked against repository history and CI rules.",
+              changes: [
+                t1 ? { taskId: t1.id, label: t1.key || t1.title, patch: { repoPath: "D:/MyProjects/web-app", preset: "sdd", command: "/sdd-triar --jira APP-214 --modo auto → /sdd-feature APP-214" } } : null,
+                t2 ? { taskId: t2.id, label: t2.key || t2.title, patch: { repoPath: "D:/MyProjects/api", preset: "work", provider: "codex", command: "Implement Redis permission cache with TTL invalidation and integration tests" } } : null,
+                t3 ? { taskId: t3.id, label: t3.key || t3.title, patch: { waveIndex: 2, repoPath: "D:/MyProjects/api", preset: "hotfix", command: "/sdd-triar --jira APP-220 --modo auto → /sdd-hotfix APP-220" } } : null,
+              ].filter(Boolean),
+            };
+          }
+          scx.notify();
+        } else if (c === "demo-report") {
+          this.demo = true;
+          this.batches = demoBatches();
+          const done = this.batches.find((b) => b.id === "demo_done") ?? this.batches[0];
+          this.selectedId = done?.id ?? null;
+          this.tab = "report";
+          this.reportView = this.reportView === "markdown" ? "summary" : "markdown";
+          this.reportMarkdownSource = false;
           scx.notify();
         } else if (c === "sweep") {
           await sweepAllMerged();
@@ -205,8 +245,7 @@ export default class Pilot extends View {
         if (focus.tab) this.tab = focus.tab;
         setShared(KEY_PILOT_FOCUS, null);
       } else if (!this.selectedId || !this.batches.some((b) => b.id === this.selectedId)) {
-        const stg = this.batches.find((b) => b.isStaging && b.status === "draft");
-        this.selectedId = stg?.id ?? this.batches[0]?.id ?? null;
+        this.selectedId = this.pickFallbackBatchId();
       }
       this.seenRev = shared(KEY_PILOT_REV) ?? 0;
       this.loadError = "";
@@ -216,6 +255,15 @@ export default class Pilot extends View {
       this.reloading = false;
     }
     cx.notify();
+  }
+
+  pickFallbackBatchId(excludeId = null) {
+    const candidates = (this.batches ?? []).filter((b) => b?.id && b.id !== excludeId);
+    const stg = candidates.find((b) => b.isStaging && b.status === "draft");
+    if (stg) return stg.id;
+    const active = candidates.find((b) => !b.archived);
+    if (active) return active.id;
+    return candidates[0]?.id ?? null;
   }
 
   currentBatch() {
@@ -517,7 +565,7 @@ export default class Pilot extends View {
     }
 
     const batch = this.currentBatch();
-    const stratRun = getStrategyRun();
+    const stratRun = this.demoStrategy || getStrategyRun();
     const stratForBatch = stratRun && batch && stratRun.batchId === batch.id ? stratRun : null;
     const strategyRunning = this.strategyStarting || stratRun?.status === "running";
     const strategyMode = this.strategyStarting ? this.strategyStartingMode : (stratRun?.mode || "fast");
@@ -765,11 +813,17 @@ export default class Pilot extends View {
     const sidebar = renderSidebar(t, {
       batches: this.batches,
       selectedId: this.selectedId,
+      showArchived: this.showArchived,
+      onToggleArchived: (cx) => {
+        this.showArchived = !this.showArchived;
+        cx.notify();
+      },
       onSelect: (id, cx) => {
         this.flushExpandedInputs(cx, { persist: true });
         this.selectedId = id;
         this.expandedTaskId = null;
         this.editingBatchCode = false;
+        this.confirmDeleteBatchId = null;
         this.picker = null;
         this.tab = "tasks";
         cx.notify();
@@ -813,7 +867,7 @@ export default class Pilot extends View {
           }, { kind: "primary", icon: "plus" }))
       : v_flex().flex_1().min_w(0).h_full().min_h(0)
           // Row 1: Batch ID, Title & view switch
-          .child(h_flex().flex_none().px(14).py(10).gap(8).items_center().border_b_1().border_color(t.border)
+          .child(h_flex().flex_none().min_w(0).px(14).py(10).gap(8).items_center().border_b_1().border_color(t.border)
             .when(!this.editingBatchCode, (e) => e.child(
               pill(t, batchCode(batch), t.accent, {
                 id: "batch-code-pill",
@@ -842,8 +896,9 @@ export default class Pilot extends View {
                 })
                 .child(Input.new(this.batchCodeInput)),
             ))
-            .child(div().font_medium().text_size(15).truncate().child(batch.title))
+            .child(div().min_w(0).font_medium().text_size(15).truncate().child(batch.title))
             .child(pill(t, batch.status, statusColor(batch.status, t)))
+            .when(isBatchArchived(batch), (e) => e.child(pill(t, "archived", t.dim)))
             .child(div().flex_1())
             .child(pill(t, "Plan", this.tab === "tasks" ? t.accent : t.muted, { id: "tab-tasks", onClick: (cx) => { this.tab = "tasks"; cx.notify(); } }))
             .child(pill(t, "Report", this.tab === "report" ? t.accent : t.muted, { id: "tab-report", onClick: (cx) => { this.tab = "report"; cx.notify(); } }))
@@ -858,6 +913,7 @@ export default class Pilot extends View {
           .child(renderActionBar(t, batch, {
             strategyRunning,
             strategyMode,
+            confirmDelete: this.confirmDeleteBatchId === batch.id,
             onAiFast: (cx) => this.runStrategy(batch, "fast", cx),
             onAiDeep: (cx) => this.runStrategy(batch, "deep", cx),
             onOrchestrator: (cx) => this.startBatch(batch, cx, "orchestrator"),
@@ -872,13 +928,70 @@ export default class Pilot extends View {
               });
               await this.reload(scx);
             }),
-            onViewReport: (cx) => { this.tab = "report"; cx.notify(); },
+            onArchive: (cx) => {
+              if (!archiveBatch(batch)) return;
+              this.confirmDeleteBatchId = null;
+              const nextId = this.pickFallbackBatchId(batch.id);
+              const title = batch.title || batch.id;
+              cx.spawn(async (scx) => {
+                if (!this.demo) await saveBatch(batch);
+                const fallback = this.batches.find((b) => b.id === nextId && !b.archived);
+                if (fallback) {
+                  this.selectedId = fallback.id;
+                } else {
+                  this.selectedId = batch.id;
+                  this.showArchived = true;
+                }
+                notify({ title: `Archived "${title}"`, body: "Moved to Archived in the sidebar. Its report is still saved.", level: "success", timeout: 3500 });
+                scx.notify();
+              });
+            },
+            onUnarchive: (cx) => {
+              if (!unarchiveBatch(batch)) return;
+              this.confirmDeleteBatchId = null;
+              const title = batch.title || batch.id;
+              cx.spawn(async (scx) => {
+                if (!this.demo) await saveBatch(batch);
+                this.selectedId = batch.id;
+                notify({ title: `Restored "${title}" to Done`, level: "success", timeout: 3000 });
+                scx.notify();
+              });
+            },
+            onRequestDelete: (cx) => {
+              this.confirmDeleteBatchId = batch.id;
+              cx.notify();
+            },
+            onCancelDelete: (cx) => {
+              this.confirmDeleteBatchId = null;
+              cx.notify();
+            },
+            onConfirmDelete: (cx) => {
+              this.confirmDeleteBatchId = null;
+              const title = batch.title || batch.id;
+              const nextId = this.pickFallbackBatchId(batch.id);
+              cx.spawn(async (scx) => {
+                if (this.demo) {
+                  this.batches = this.batches.filter((b) => b.id !== batch.id);
+                  this.selectedId = nextId;
+                } else {
+                  await deleteBatch(batch.id);
+                  this.selectedId = nextId;
+                  await this.reload(scx);
+                }
+                notify({ title: `Deleted "${title}"`, level: "success", timeout: 3000 });
+                scx.notify();
+              });
+            },
           }))
           // AI Strategy progress / diff / error banner
           .when(this.strategyStarting || Boolean(stratForBatch), (e) => e.child(
             renderStrategyBanner(t, stratForBatch, diffRows, {
               onCancel: (cx) => cx.spawn(async (scx) => { await cancelStrategyRun(); scx.notify(); }),
-              onDiscard: (cx) => { discardStrategyRun(); cx.notify(); },
+              onDiscard: (cx) => {
+                if (this.demoStrategy) this.demoStrategy = null;
+                else discardStrategyRun();
+                cx.notify();
+              },
               onApply: (cx) => {
                 this.flushExpandedInputs(cx, { persist: false });
                 applyChangesToBatch(batch, stratForBatch?.changes ?? [], { batchCode: stratForBatch?.batchCode || "" });
@@ -886,13 +999,22 @@ export default class Pilot extends View {
                   const cur = (batch.tasks ?? []).find((tk) => tk.id === this.expandedTaskId);
                   if (cur) this.loadTaskInputs(cur);
                 }
-                discardStrategyRun();
+                if (this.demoStrategy) this.demoStrategy = null;
+                else discardStrategyRun();
                 this.persist(batch, cx);
               },
             }, { starting: this.strategyStarting, startingMode: this.strategyStartingMode }),
           ))
           // Body
           .when(this.tab === "report", (e) => e.child(renderReportView(t, batch, {
+            onChangeView: (v, cx) => {
+              this.reportView = v;
+              cx.notify();
+            },
+            onToggleSource: (src, cx) => {
+              this.reportMarkdownSource = Boolean(src);
+              cx.notify();
+            },
             onRegenerate: (cx) => cx.spawn(async (scx) => {
               const target = this.demo ? batch : ((await loadBatch(batch.id)) || batch);
               await generateBatchReport(target);
@@ -907,9 +1029,9 @@ export default class Pilot extends View {
               cx.write_to_clipboard(md);
               notify({ title: "Report copied as Markdown", level: "success", timeout: 2500 });
             },
-          })))
+          }, { view: this.reportView, markdownSource: this.reportMarkdownSource })))
           .when(this.tab === "tasks", (e) => e.child(
-            v_flex().id("pilot-waves").flex_1().min_h(0).p(14).gap(12).overflow_y_scrollbar()
+            v_flex().id("pilot-waves").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
               // Quick toolbar
               .child(h_flex().gap(8).items_center()
                 .child(btn(t, "add-from-jira", "Add from Jira", (cx) => this.openJiraPicker(cx), { kind: "primary", icon: "inbox" }))
@@ -944,7 +1066,7 @@ export default class Pilot extends View {
               .children([...(batch.waves ?? [])].sort((a, b) => a.index - b.index).map((wave) => {
                 const waveTasks = (batch.tasks ?? []).filter((tk) => tk.waveId === wave.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
                 const showResume = batch.status === "running" && wave.pauseAfter && !wave.gateApproved && isWaveComplete(batch, wave.id);
-                return v_flex().p(10).gap(8).rounded(8).border_1().border_color(showResume ? t.ansi3 : t.border).bg(t.surface)
+                return v_flex().min_w(0).p(10).gap(8).rounded(8).border_1().border_color(showResume ? t.ansi3 : t.border).bg(t.surface)
                   .child(h_flex().gap(8).items_center()
                     .child(div().text_size(12).font_medium().text_color(t.foreground).child(wave.title))
                     .child(div().text_size(11).text_color(t.dim).child(`${waveTasks.length} ${waveTasks.length === 1 ? "task" : "tasks"}`))
@@ -965,8 +1087,8 @@ export default class Pilot extends View {
                   .children(waveTasks.map((task) => {
                     const expanded = this.expandedTaskId === task.id;
                     const repoShort = task.repoRemote ? task.repoRemote.split("/").pop() : (task.repoPath ? task.repoPath.split("/").pop() : "");
-                    return v_flex().px(10).py(8).rounded(6).border_1().border_color(expanded ? t.accent : t.border).bg(t.background)
-                      .child(h_flex().id(`task-hdr-${task.id}`).gap(6).items_center().cursor_pointer()
+                    return v_flex().min_w(0).px(10).py(8).rounded(6).border_1().border_color(expanded ? t.accent : t.border).bg(t.background)
+                      .child(h_flex().id(`task-hdr-${task.id}`).min_w(0).gap(6).items_center().cursor_pointer()
                         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                         .on_click((_e, cx) => {
                           cx.stop_propagation();

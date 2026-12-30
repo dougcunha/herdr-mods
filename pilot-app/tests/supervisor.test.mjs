@@ -44,3 +44,17 @@ test("drainInboxIntoBatch skips keys already present in any active batch", () =>
   assert.equal(staging.tasks.length, 2);
   assert.equal(staging.tasks[1].agent.provider, "codex");
 });
+
+test("computeStatusSummary prefers non-archived batch over archived batch for priorityBatchId", () => {
+  const archived = createBatch({ id: "b_arch", title: "Old Done" });
+  archived.status = "done";
+  archived.archived = true;
+  const activeDone = createBatch({ id: "b_done", title: "Recent Done" });
+  activeDone.status = "done";
+
+  const summary = computeStatusSummary([archived, activeDone]);
+  assert.equal(summary.priorityBatchId, "b_done");
+
+  const onlyArchived = computeStatusSummary([archived]);
+  assert.equal(onlyArchived.priorityBatchId, "b_arch");
+});

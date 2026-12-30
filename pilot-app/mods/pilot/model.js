@@ -213,6 +213,8 @@ export function createBatch({ id = makeId("b"), code = "", title = null, isStagi
     title: title || (isStaging ? "Staging" : `Batch ${id.slice(-4)}`),
     status: "draft",
     isStaging: Boolean(isStaging),
+    archived: false,
+    archivedAt: null,
     autoMergePr: Boolean(autoMergePr),
     executionMode: "deterministic",
     createdAt: now,
@@ -377,6 +379,38 @@ export function isTaskEditable(task) {
   return Boolean(task && !TASK_LOCKED_STATES.has(task.status));
 }
 
+export function isBatchArchived(batch) {
+  return Boolean(batch?.archived);
+}
+
+export function canArchiveBatch(batch) {
+  return batch?.status === "done" && !batch.archived;
+}
+
+export function canUnarchiveBatch(batch) {
+  return batch?.status === "done" && Boolean(batch.archived);
+}
+
+export function canDeleteBatch(batch) {
+  return Boolean(batch) && ((batch.status === "draft" && !batch.isStaging) || batch.status === "done");
+}
+
+export function archiveBatch(batch, now = new Date().toISOString()) {
+  if (!batch || batch.status !== "done") return false;
+  batch.archived = true;
+  batch.archivedAt = now;
+  batch.updatedAt = now;
+  return true;
+}
+
+export function unarchiveBatch(batch, now = new Date().toISOString()) {
+  if (!batch || !batch.archived) return false;
+  batch.archived = false;
+  batch.archivedAt = null;
+  batch.updatedAt = now;
+  return true;
+}
+
 /** Determine whether a task may enable PR auto-merge (dedicated worktree or final task in a shared worktree). */
 export function isTaskEligibleForAutoMerge(batch, task) {
   if (!batch?.autoMergePr) {
@@ -490,6 +524,10 @@ export function batchIndexEntry(batch) {
     title: batch.title,
     status: batch.status,
     isStaging: Boolean(batch.isStaging),
+    archived: Boolean(batch.archived),
+    archivedAt: batch.archivedAt || null,
+    startedAt: batch.startedAt || null,
+    completedAt: batch.completedAt || null,
     executionMode: batch.executionMode || "deterministic",
     updatedAt: batch.updatedAt || "",
     taskCount: c.total,
@@ -502,11 +540,48 @@ export function batchIndexEntry(batch) {
   };
 }
 
+export function formatBatchTimeRange(batch) {
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const parse = (raw) => {
+    if (!raw) return null;
+    const d = new Date(raw);
+    return Number.isFinite(d.getTime()) ? d : null;
+  };
+  const fmtDayTime = (d) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const fmtTime = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const fmtFull = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
+  const s = parse(batch?.startedAt);
+  const e = parse(batch?.completedAt);
+  if (s && e) {
+    const sameDay = s.getFullYear() === e.getFullYear()
+      && s.getMonth() === e.getMonth()
+      && s.getDate() === e.getDate();
+    return {
+      short: sameDay ? `${fmtDayTime(s)} → ${fmtTime(e)}` : `${fmtDayTime(s)} → ${fmtDayTime(e)}`,
+      full: `Started: ${fmtFull(s)}\nEnded: ${fmtFull(e)}`,
+    };
+  }
+  if (s) {
+    return { short: `Started ${fmtDayTime(s)}`, full: `Started: ${fmtFull(s)}` };
+  }
+  if (e) {
+    return { short: `Ended ${fmtDayTime(e)}`, full: `Ended: ${fmtFull(e)}` };
+  }
+  return { short: "", full: "" };
+}
+
 export function sortBatchesForSidebar(batches = []) {
-  const order = { running: 0, paused: 1, draft: 2, done: 3 };
+  const rank = (b) => {
+    if (b?.status === "running") return 0;
+    if (b?.status === "paused") return 1;
+    if (b?.status === "draft") return 2;
+    if (b?.status === "done") return b.archived ? 4 : 3;
+    return 9;
+  };
   return [...batches].sort((a, b) => {
-    const oa = order[a.status] ?? 9;
-    const ob = order[b.status] ?? 9;
+    const oa = rank(a);
+    const ob = rank(b);
     if (oa !== ob) return oa - ob;
     if (Boolean(a.isStaging) !== Boolean(b.isStaging)) return a.isStaging ? -1 : 1;
     return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));

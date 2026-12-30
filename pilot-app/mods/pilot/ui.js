@@ -1,11 +1,11 @@
 // Pure GPUI rendering helpers for Pilot dialog, pickers, and `pilot-status` chip.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Input } from "gpui-base";
-import { closeOverlay, props, shared } from "herdr";
-import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode } from "./model.js";
+import { v_flex, h_flex, Input, TextView } from "gpui-base";
+import { closeOverlay, exec, props, shared, window as appWindow } from "herdr";
+import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
 import { filterJiraIssues } from "./jira-picker-model.js";
-import { formatDuration, normalizeDecisions } from "./report-model.js";
+import { formatDuration, normalizeDecisions, formatReportMarkdown } from "./report-model.js";
 import { formatElapsed } from "./strategy-model.js";
 
 export const MOD = "pilot";
@@ -114,13 +114,46 @@ export function renderStatusChip(t, summary, onClick) {
     .child(div().text_size(11).font_medium().text_color(tone === "idle" ? t.muted : color).truncate().child(label));
 }
 
-export function renderSidebar(t, { batches, selectedId, onSelect, onNewBatch, onSweep }) {
+export function renderSidebar(t, { batches, selectedId, showArchived = false, onToggleArchived, onSelect, onNewBatch, onSweep }) {
   const sorted = sortBatchesForSidebar(batches);
   const groups = [
     { key: "running", label: "Running", items: sorted.filter((b) => b.status === "running" || b.status === "paused") },
     { key: "draft", label: "Draft", items: sorted.filter((b) => b.status === "draft") },
-    { key: "done", label: "Done", items: sorted.filter((b) => b.status === "done") },
+    { key: "done", label: "Done", items: sorted.filter((b) => b.status === "done" && !b.archived) },
   ];
+  const archivedItems = sorted.filter((b) => b.status === "done" && Boolean(b.archived));
+
+  const renderBatchCard = (b) => {
+    const c = batchCounts(b);
+    const active = b.id === selectedId;
+    const timeRange = formatBatchTimeRange(b);
+    const badgeText = b.status === "running"
+      ? `${c.running}r · ${c.done}/${c.total}`
+      : b.status === "done"
+        ? `${c.done}/${c.total}`
+        : `${c.total} ${c.total === 1 ? "task" : "tasks"}`;
+    return v_flex().id(`batch-${b.id}`).px(8).py(6).gap(3).rounded(6).cursor_pointer()
+      .when(Boolean(b.archived) && !active, (e) => e.opacity(0.72))
+      .border_1().border_color(active ? t.accent : tint(t.border, "00"))
+      .bg(active ? tint(t.accent, "18") : t.surface)
+      .hover((s) => s.bg(active ? tint(t.accent, "22") : t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onSelect(b.id, cx); })
+      .child(h_flex().gap(6).items_center()
+        .child(pill(t, batchCode(b), b.archived ? t.muted : t.accent))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
+          .child(b.title || b.id))
+        .when(Boolean(b.isStaging), (e) => e.child(pill(t, "staging", t.ansi4))))
+      .child(h_flex().gap(6).items_center()
+        .child(div().text_size(11).text_color(t.dim).child(badgeText))
+        .when(c.blocked > 0, (e) => e.child(pill(t, `${c.blocked} blocked`, t.ansi1)))
+        .when(c.rateLimited > 0, (e) => e.child(pill(t, `${c.rateLimited} limited`, t.ansi3))))
+      .when(Boolean(timeRange.short), (e) => e.child(
+        h_flex().min_w(0).gap(4).items_center().tooltip(timeRange.full)
+          .child(svg(iconPath("clock")).size(10).flex_none().text_color(t.dim))
+          .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(timeRange.short)),
+      ));
+  };
 
   return v_flex().w(232).flex_none().h_full().min_h(0).border_r_1().border_color(t.border).bg(t.surface)
     .child(v_flex().flex_none().p(10).gap(6).border_b_1().border_color(t.border)
@@ -135,92 +168,90 @@ export function renderSidebar(t, { batches, selectedId, onSelect, onNewBatch, on
           .child(div().text_size(11).font_medium().text_color(t.dim).child(g.label.toUpperCase()))
           .child(div().text_size(11).text_color(t.dim).child(String(g.items.length))))
         .when(!g.items.length, (e) => e.child(div().px(8).py(2).text_size(11).text_color(t.dim).child("None")))
-        .children(g.items.map((b) => {
-          const c = batchCounts(b);
-          const active = b.id === selectedId;
-          const badgeText = b.status === "running"
-            ? `${c.running}r · ${c.done}/${c.total}`
-            : b.status === "done"
-              ? `${c.done}/${c.total}`
-              : `${c.total} ${c.total === 1 ? "task" : "tasks"}`;
-          return v_flex().id(`batch-${b.id}`).px(8).py(6).gap(3).rounded(6).cursor_pointer()
-            .border_1().border_color(active ? t.accent : tint(t.border, "00"))
-            .bg(active ? tint(t.accent, "18") : t.surface)
-            .hover((s) => s.bg(active ? tint(t.accent, "22") : t.hover))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); onSelect(b.id, cx); })
-            .child(h_flex().gap(6).items_center()
-              .child(pill(t, batchCode(b), t.accent))
-              .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
-                .child(b.title || b.id))
-              .when(Boolean(b.isStaging), (e) => e.child(pill(t, "staging", t.ansi4))))
-            .child(h_flex().gap(6).items_center()
-              .child(div().text_size(11).text_color(t.dim).child(badgeText))
-              .when(c.blocked > 0, (e) => e.child(pill(t, `${c.blocked} blocked`, t.ansi1)))
-              .when(c.rateLimited > 0, (e) => e.child(pill(t, `${c.rateLimited} limited`, t.ansi3))));
-        })))));
+        .children(g.items.map(renderBatchCard))))
+      .when(archivedItems.length > 0, (e) => e.child(v_flex().gap(4)
+        .child(h_flex().id("toggle-archived").px(6).py(3).gap(5).items_center().rounded(5).cursor_pointer()
+          .hover((s) => s.bg(t.hover))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); onToggleArchived?.(cx); })
+          .child(svg(iconPath(showArchived ? "chevron-down" : "chevron-right")).size(11).text_color(t.dim))
+          .child(div().text_size(11).font_medium().text_color(t.dim).child("ARCHIVED"))
+          .child(div().text_size(11).text_color(t.dim).child(String(archivedItems.length))))
+        .when(showArchived, (el) => el.children(archivedItems.map(renderBatchCard))))));
 }
 
 export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting = false, startingMode = "fast" } = {}) {
   if (starting) {
     const label = startingMode === "deep" ? "Deep" : "Fast";
-    return h_flex().id("strategy-starting").flex_none().mx(14).mt(10).px(12).py(9).gap(10).items_center()
+    return h_flex().id("strategy-starting").flex_none().min_w(0).mx(14).mt(10).px(12).py(9).gap(10).items_center().overflow_hidden()
       .rounded(8).border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "14"))
-      .child(svg(SPINNER).size(14).text_color(t.accent).spin(900))
-      .child(div().flex_1().text_size(12).font_medium().text_color(t.foreground)
+      .child(svg(SPINNER).size(14).flex_none().text_color(t.accent).spin(900))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).font_medium().text_color(t.foreground)
         .child(`Starting AI Strategy (${label})… preparing task context and launching agent.`));
   }
   if (!stratRun) return null;
   if (stratRun.status === "running") {
     const modeLabel = stratRun.mode === "deep" ? "Deep" : "Fast";
-    return v_flex().id("strategy-running").flex_none().mx(14).mt(10).px(12).py(9).gap(4)
+    return v_flex().id("strategy-running").flex_none().min_w(0).mx(14).mt(10).px(12).py(9).gap(4).overflow_hidden()
       .rounded(8).border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "14"))
-      .child(h_flex().gap(10).items_center()
-        .child(svg(SPINNER).size(14).text_color(t.accent).spin(900))
-        .child(div().flex_1().text_size(12).font_medium().text_color(t.foreground)
+      .child(h_flex().w_full().min_w(0).gap(10).items_center()
+        .child(svg(SPINNER).size(14).flex_none().text_color(t.accent).spin(900))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
           .child(`AI Strategy (${modeLabel}) running with ${stratRun.provider}${stratRun.model ? ` / ${stratRun.model}` : ""} · ${formatElapsed(stratRun.startedAt)}`))
         .child(btn(t, "strategy-cancel", "Cancel", handlers.onCancel, { kind: "danger" })))
       .when(Boolean(stratRun.lastLine), (e) => e.child(
-        div().pl(24).text_size(11).text_color(t.muted).truncate().child(stratRun.lastLine),
+        div().w_full().min_w(0).pl(24).text_size(11).text_color(t.muted).truncate().child(stratRun.lastLine),
       ));
   }
   if (stratRun.status === "error") {
-    return h_flex().id("strategy-error").flex_none().mx(14).mt(10).px(12).py(9).gap(10).items_center()
+    return h_flex().id("strategy-error").flex_none().min_w(0).mx(14).mt(10).px(12).py(9).gap(10).items_start().overflow_hidden()
       .rounded(8).border_1().border_color(tint(t.ansi1, "66")).bg(tint(t.ansi1, "14"))
-      .child(svg(iconPath("alert")).size(14).text_color(t.ansi1))
-      .child(div().flex_1().text_size(12).text_color(t.ansi1).child(`AI Strategy error: ${stratRun.error}`))
+      .child(svg(iconPath("alert")).size(14).flex_none().mt(2).text_color(t.ansi1))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).line_height("17px").text_color(t.ansi1).child(`AI Strategy error: ${stratRun.error}`))
       .child(btn(t, "strategy-discard-err", "Dismiss", handlers.onDiscard));
   }
   if (stratRun.status === "ready") {
     const hasChanges = diffRows.length > 0 || Boolean(stratRun.batchCode);
-    return v_flex().id("strategy-diff").flex_none().mx(14).mt(10).p(12).gap(8)
-      .rounded(8).border_1().border_color(tint(t.ansi2, "66")).bg(tint(t.ansi2, "10"))
-      .child(h_flex().gap(8).items_center()
-        .child(svg(iconPath("sparkles")).size(14).text_color(t.ansi2))
-        .child(div().flex_1().text_size(12).font_medium().text_color(t.foreground)
-          .child(hasChanges
-            ? `AI Strategy proposal (${stratRun.mode}): ${stratRun.summary || `${diffRows.length} changes`}`
-            : "No changes needed — current task settings look good."))
+    const modeLabel = stratRun.mode === "deep" ? "Deep" : "Fast";
+    const changeCount = diffRows.length + (stratRun.batchCode ? 1 : 0);
+    return v_flex().id("strategy-diff").flex_none().min_w(0).mx(14).mt(10).p(12).gap(8)
+      .rounded(8).border_1().border_color(tint(t.ansi2, "66")).bg(tint(t.ansi2, "10")).overflow_hidden()
+      .child(h_flex().flex_none().w_full().min_w(0).gap(8).items_center()
+        .child(svg(iconPath("sparkles")).size(14).flex_none().text_color(t.ansi2))
+        .child(div().flex_none().text_size(12).font_medium().text_color(t.foreground)
+          .child(hasChanges ? `AI Strategy proposal (${modeLabel})` : "AI Strategy — no changes needed"))
+        .when(hasChanges, (e) => e.child(pill(t, `${changeCount} ${changeCount === 1 ? "change" : "changes"}`, t.ansi2)))
+        .child(div().flex_1().min_w(0))
         .child(btn(t, "strategy-discard", hasChanges ? "Discard" : "Dismiss", handlers.onDiscard))
         .when(hasChanges, (e) => e.child(btn(t, "strategy-apply", "Apply", handlers.onApply, { kind: "primary" }))))
-      .when(Boolean(stratRun.batchCode), (e) => e.child(
-        h_flex().gap(8).items_center().text_size(11)
-          .child(div().w(96).flex_none().font_medium().text_color(t.accent).child("Batch ID"))
-          .child(div().flex_1().text_color(t.foreground).child(`→ [${stratRun.batchCode}] (prefix for agent tabs)`)),
-      ))
-      .children(diffRows.slice(0, 8).map((row) => h_flex().gap(8).items_center().text_size(11)
-        .child(div().w(96).flex_none().font_medium().text_color(t.foreground).truncate().child(row.label))
-        .child(div().flex_1().text_color(t.muted).truncate()
-          .child(row.fields.map((f) => `${f.field}: ${f.from} → ${f.to}`).join(" · ")))));
+      .child(v_flex().id("strategy-diff-body").w_full().min_w(0).max_h(220).gap(8).overflow_y_scrollbar()
+        .when(Boolean(stratRun.summary) || !hasChanges, (e) => e.child(
+          div().w_full().min_w(0).whitespace_normal().text_size(12).line_height("17px")
+            .text_color(stratRun.summary ? t.foreground : t.muted)
+            .child(stratRun.summary || "Current task settings already look good."),
+        ))
+        .when(hasChanges, (e) => e.child(
+          v_flex().w_full().min_w(0).pt(8).gap(5).border_t_1().border_color(tint(t.ansi2, "33"))
+            .when(Boolean(stratRun.batchCode), (c) => c.child(
+              h_flex().w_full().min_w(0).gap(8).items_start().text_size(11).line_height("16px")
+                .child(div().w(88).flex_none().font_medium().text_color(t.accent).truncate().child("Batch ID"))
+                .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground).child(`→ [${stratRun.batchCode}] (prefix for agent tabs)`)),
+            ))
+            .children(diffRows.map((row) => h_flex().w_full().min_w(0).gap(8).items_start().text_size(11).line_height("16px")
+              .child(div().w(88).flex_none().font_medium().text_color(t.foreground).truncate().child(row.label))
+              .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.muted)
+                .child(row.fields.map((f) => `${f.field}: ${f.from} → ${f.to}`).join(" · "))))),
+        )));
   }
   return null;
 }
 
-export function renderActionBar(t, batch, { strategyRunning, strategyMode, onAiFast, onAiDeep, onOrchestrator, onStart, onCleanMerged, onViewReport }) {
+export function renderActionBar(t, batch, { strategyRunning, strategyMode, confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
   const counts = batchCounts(batch);
   const noTasks = counts.total === 0;
+  const timeRange = formatBatchTimeRange(batch);
   if (batch.status === "draft") {
-    return h_flex().flex_none().px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
+    return h_flex().flex_none().min_w(0).px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
       .child(div().text_size(11).font_medium().text_color(t.muted).child("AI Strategy:"))
       .child(btn(t, "ai-fast", "AI Fast", onAiFast, {
         icon: "sparkles",
@@ -248,20 +279,41 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, onAiF
       }));
   }
   if (batch.status === "running") {
-    return h_flex().flex_none().px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
+    return h_flex().flex_none().min_w(0).px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
       .child(pill(t, `${counts.running} running`, t.accent))
       .child(pill(t, `${counts.queued} queued`, t.ansi3))
       .child(pill(t, `${counts.done} done`, t.ansi2))
       .when(counts.blocked > 0, (e) => e.child(pill(t, `${counts.blocked} blocked`, t.ansi1)))
+      .when(Boolean(timeRange.short), (e) => e.child(
+        h_flex().flex_none().gap(4).items_center().tooltip(timeRange.full)
+          .child(svg(iconPath("clock")).size(11).flex_none().text_color(t.dim))
+          .child(div().text_size(11).text_color(t.dim).child(timeRange.short)),
+      ))
       .child(div().flex_1())
       .child(div().text_size(11).text_color(t.dim).child(batch.executionMode === "orchestrator" ? "Orchestrator mode" : "Supervisor active in status bar"));
   }
-  return h_flex().flex_none().px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
+  return h_flex().flex_none().min_w(0).px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
     .child(pill(t, `${counts.done}/${counts.total} done`, t.ansi2))
     .when(counts.failed > 0, (e) => e.child(pill(t, `${counts.failed} failed`, t.ansi1)))
+    .when(Boolean(timeRange.short), (e) => e.child(
+      h_flex().flex_none().gap(4).items_center().tooltip(timeRange.full)
+        .child(svg(iconPath("clock")).size(11).flex_none().text_color(t.dim))
+        .child(div().text_size(11).text_color(t.dim).child(timeRange.short)),
+    ))
     .child(div().flex_1())
     .child(btn(t, "clean-merged", "Clean merged", onCleanMerged, { icon: "trash", tip: "Remove clean, merged Pilot-created worktrees and local branches" }))
-    .child(btn(t, "open-report", "View Report", onViewReport, { icon: "eye" }));
+    .when(!batch.archived, (e) => e.child(
+      btn(t, "archive-batch", "Archive", onArchive, { icon: "archive", tip: "Move this completed batch to Archived while keeping its report" }),
+    ))
+    .when(Boolean(batch.archived), (e) => e.child(
+      btn(t, "unarchive-batch", "Unarchive", onUnarchive, { icon: "archive-restore", tip: "Restore this batch to the Done list" }),
+    ))
+    .when(!confirmDelete, (e) => e.child(
+      btn(t, "delete-done-batch", "Delete", onRequestDelete, { kind: "danger", icon: "trash", tip: "Permanently delete this batch and its saved report (does not delete git worktrees or branches)" }),
+    ))
+    .when(confirmDelete, (e) => e
+      .child(btn(t, "cancel-delete-done-batch", "Cancel", onCancelDelete))
+      .child(btn(t, "confirm-delete-done-batch", "Confirm delete", onConfirmDelete, { kind: "danger", icon: "trash", tip: "Click again to permanently delete this batch" })));
 }
 
 export function renderTaskEditor(t, task, batch, ctx) {
@@ -482,9 +534,9 @@ export function renderTaskEditor(t, task, batch, ctx) {
         .child(Input.new(cmdInput))))
     // Runtime actions when locked / active
     .when(!editable || Boolean(task.runtime?.lastError), (e) => e.child(
-      h_flex().gap(8).items_center()
-        .when(Boolean(task.runtime?.lastError), (x) => x.child(div().flex_1().text_size(11).text_color(t.ansi1).truncate().child(task.runtime.lastError)))
-        .when(!task.runtime?.lastError, (x) => x.child(div().flex_1().text_size(11).text_color(t.dim).child("Task is running or finished (read-only).")))
+      h_flex().min_w(0).gap(8).items_center()
+        .when(Boolean(task.runtime?.lastError), (x) => x.child(div().flex_1().min_w(0).text_size(11).text_color(t.ansi1).truncate().child(task.runtime.lastError)))
+        .when(!task.runtime?.lastError, (x) => x.child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child("Task is running or finished (read-only).")))
         .when(Boolean(task.runtime?.spaceId), (x) => x.child(btn(t, `focus-${task.id}`, "Focus", (cx) => ctx.onFocusTask(task, cx))))
         .when(Boolean(task.runtime?.spaceId) && ["running", "blocked", "failed", "rate_limited"].includes(task.status), (x) => x.child(btn(t, `fb-btn-${task.id}`, "Fallback", (cx) => ctx.onManualFallback(task, cx), { tip: "Switch to next fallback profile in the same worktree" })))
         .when(task.status === "rate_limited" || task.status === "failed", (x) => x.child(btn(t, `retry-${task.id}`, "Retry", (cx) => ctx.onRetryTask(task, cx), { kind: "primary" })))
@@ -686,7 +738,7 @@ export function renderJiraPickerModal(t, { picker, query, searchInput, existingK
             .when(!added, (x) => x.child(pill(t, "+ Add", t.accent)));
         }))))
       .child(h_flex().flex_none().px(14).py(8).gap(8).items_center().border_t_1().border_color(t.border).bg(t.surface)
-        .child(div().flex_1().text_size(11).text_color(t.dim).child("Click an issue to add it to this batch. Press Enter or Search to query Jira remotely."))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(11).text_color(t.dim).child("Click an issue to add it to this batch. Press Enter or Search to query Jira remotely."))
         .child(btn(t, "jp-done", "Done", onClose))));
 }
 
@@ -699,12 +751,55 @@ function renderDecisionsSection(t, decisions) {
         .child(pill(t, d.id, t.ansi5))
         .when(Boolean(d.taskKey), (e) => e.child(pill(t, d.taskKey, t.accent)))
         .when(d.at, (e) => e.child(div().text_size(10.5).text_color(t.dim).child(d.at.slice(0, 19).replace("T", " ")))))
-      .when(Boolean(d.choice), (e) => e.child(div().text_size(12).font_medium().text_color(t.foreground).child(d.choice)))
-      .when(Boolean(d.question), (e) => e.child(div().text_size(11.5).text_color(t.muted).child(`Q: ${d.question}`)))
-      .when(Boolean(d.reason), (e) => e.child(div().text_size(11).text_color(t.dim).child(`Why: ${d.reason}`)))));
+      .when(Boolean(d.choice), (e) => e.child(div().w_full().min_w(0).whitespace_normal().text_size(12).line_height("17px").font_medium().text_color(t.foreground).child(d.choice)))
+      .when(Boolean(d.question), (e) => e.child(div().w_full().min_w(0).whitespace_normal().text_size(11.5).line_height("17px").text_color(t.muted).child(`Q: ${d.question}`)))
+      .when(Boolean(d.reason), (e) => e.child(div().w_full().min_w(0).whitespace_normal().text_size(11).line_height("17px").text_color(t.dim).child(`Why: ${d.reason}`)))));
 }
 
-export function renderReportView(t, batch, handlers) {
+function openUrl(url) {
+  if (!/^https?:\/\/[^\s]+$/i.test(url ?? "")) return;
+  const os = (() => { try { return appWindow().platform; } catch { return "macos"; } })();
+  const [cmd, args] = os === "windows"
+    ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+    : os === "linux"
+      ? ["xdg-open", [url]]
+      : ["open", [url]];
+  exec(cmd, args).catch(() => null);
+}
+
+function fenceFor(text) {
+  const s = String(text ?? "");
+  let longest = 0;
+  for (const m of s.matchAll(/`+/g)) {
+    if (m[0].length > longest) longest = m[0].length;
+  }
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function mdKey(prefix, text) {
+  const s = String(text ?? "");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${prefix}-${s.length}-${(h >>> 0).toString(36)}`;
+}
+
+function renderMarkdownBox(t, prefix, markdown, { textSize = 12.5 } = {}) {
+  return div().w_full().min_w(0)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .child(TextView.markdown(mdKey(prefix, markdown), markdown)
+      .raw_html(false)
+      .w_full()
+      .text_size(textSize)
+      .text_color(t.foreground)
+      .selectable(true)
+      .scrollable(false)
+      .on_link_click((url) => openUrl(url)));
+}
+
+export function renderReportView(t, batch, handlers, { view = "summary", markdownSource = false } = {}) {
   const report = batch?.report;
   const decisions = report
     ? (Array.isArray(report.decisions) && report.decisions.length ? report.decisions : normalizeDecisions(batch))
@@ -721,18 +816,49 @@ export function renderReportView(t, batch, handlers) {
 
   if (!report && decisions.length > 0) {
     return v_flex().id("pilot-report").flex_1().min_h(0).p(14).gap(12).overflow_y_scrollbar()
-      .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().font_medium().text_size(14).child(`Report — ${batch.title}`))
+      .child(h_flex().min_w(0).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().font_medium().text_size(14).child(`Report — ${batch.title}`))
         .child(btn(t, "report-gen-live", "Generate report", handlers.onRegenerate, { icon: "refresh" })))
       .child(renderDecisionsSection(t, decisions));
   }
 
+  const header = h_flex().min_w(0).gap(8).items_center()
+    .child(div().flex_1().min_w(0).truncate().font_medium().text_size(14).child(`Report — ${batch.title}`))
+    .child(pill(t, "Summary", view === "summary" ? t.accent : t.muted, {
+      id: "report-view-summary",
+      onClick: (cx) => handlers.onChangeView?.("summary", cx),
+    }))
+    .child(pill(t, "Markdown", view === "markdown" ? t.accent : t.muted, {
+      id: "report-view-markdown",
+      onClick: (cx) => handlers.onChangeView?.("markdown", cx),
+    }))
+    .child(btn(t, "report-regen", "Regenerate summary", handlers.onRegenerate, { icon: "refresh" }))
+    .child(btn(t, "report-copy", "Copy Markdown", handlers.onCopy, { kind: "primary" }));
+
+  if (view === "markdown") {
+    const md = formatReportMarkdown(report);
+    const fence = fenceFor(md);
+    return v_flex().id("pilot-report").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
+      .child(header)
+      .child(v_flex().w_full().min_w(0).p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
+        .child(h_flex().w_full().min_w(0).gap(6).items_center()
+          .child(div().flex_1().min_w(0).text_size(12).font_medium().text_color(t.muted).child("Markdown preview"))
+          .child(pill(t, "Rendered", !markdownSource ? t.accent : t.muted, {
+            id: "report-md-rendered",
+            onClick: (cx) => handlers.onToggleSource?.(false, cx),
+          }))
+          .child(pill(t, "Source", markdownSource ? t.accent : t.muted, {
+            id: "report-md-source",
+            onClick: (cx) => handlers.onToggleSource?.(true, cx),
+          })))
+        .child(markdownSource
+          ? renderMarkdownBox(t, `pilot-rep-src-${batch.id}`, `${fence}markdown\n${md.replace(/\s+$/, "")}\n${fence}`, { textSize: 12 })
+          : renderMarkdownBox(t, `pilot-rep-md-${batch.id}`, md, { textSize: 13 })));
+  }
+
   const c = report.counts ?? {};
-  return v_flex().id("pilot-report").flex_1().min_h(0).p(14).gap(12).overflow_y_scrollbar()
-    .child(h_flex().gap(8).items_center()
-      .child(div().flex_1().font_medium().text_size(14).child(`Report — ${batch.title}`))
-      .child(btn(t, "report-regen", "Regenerate summary", handlers.onRegenerate, { icon: "refresh" }))
-      .child(btn(t, "report-copy", "Copy Markdown", handlers.onCopy, { kind: "primary" })))
+  return v_flex().id("pilot-report").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
+    .child(header)
     .child(h_flex().gap(8).flex_wrap()
       .child(pill(t, `${c.done ?? 0}/${c.total ?? 0} done`, t.ansi2))
       .child(pill(t, `${c.failed ?? 0} failed`, c.failed ? t.ansi1 : t.muted))
@@ -741,10 +867,12 @@ export function renderReportView(t, batch, handlers) {
       .when(decisions.length > 0, (e) => e.child(pill(t, `${decisions.length} ${decisions.length === 1 ? "decision" : "decisions"}`, t.ansi5)))
       .child(pill(t, `${c.cleaned ?? 0} cleaned`, t.ansi2))
       .child(pill(t, formatDuration(report.totalDurationSec), t.muted)))
-    .child(v_flex().p(12).gap(6).rounded(8).border_1().border_color(t.border).bg(t.surface)
+    .child(v_flex().w_full().min_w(0).p(12).gap(6).rounded(8).border_1().border_color(t.border).bg(t.surface)
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("Executive summary"))
-      .child(div().text_size(12).text_color(report.aiSummary ? t.foreground : t.dim)
-        .child(report.aiSummary || (report.aiSummaryStatus === "running" ? "Generating AI executive summary…" : "Summary pending."))))
+      .child(report.aiSummary
+        ? renderMarkdownBox(t, `pilot-rep-sum-${batch.id}`, report.aiSummary, { textSize: 12.5 })
+        : div().w_full().min_w(0).whitespace_normal().text_size(12).line_height("18px").text_color(t.dim)
+          .child(report.aiSummaryStatus === "running" ? "Generating AI executive summary…" : "Summary pending.")))
     .when(decisions.length > 0, (e) => e.child(renderDecisionsSection(t, decisions)))
     .child(v_flex().gap(6)
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("Tasks & cleanup log"))
