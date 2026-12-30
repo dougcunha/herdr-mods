@@ -40,6 +40,7 @@ export class ResumeScanner {
     this.agentSince = {}; // address -> ms agent started (0: predates mod)
     this.inspectCache = new Map(); // address -> { sig, info, nextAt, step }
     this.scans = 0;
+    this.codexClaims = new Map();
   }
 
   recordInspect(address, t, info, now) {
@@ -87,6 +88,16 @@ export class ResumeScanner {
   }
 
   plan({ list, terminals, agents, config, now, agentForApp, autoResume }) {
+    // A closed tab can continue in Structured. Its transcript must never look
+    // like /new in a surviving tab with the same cwd. Explicit resume IDs
+    // still come directly from the command, outside folder matching.
+    for (const t of list) {
+      const id = t.labels["resume.session"];
+      if (id && t.labels["resume.agent"] === "codex") this.codexClaims.set(id, now);
+    }
+    for (const [id, seen] of this.codexClaims) {
+      if (now - seen > 2 * 86400000) this.codexClaims.delete(id);
+    }
     const toResume = [];
     const toInspect = [];
     let waiting = 0;

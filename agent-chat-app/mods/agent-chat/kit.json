@@ -1,0 +1,82 @@
+{
+  "app": "agent-chat-app",
+  "description": "Switch between Terminal and Chat for the same running agent. Read the conversation, attach images and files, and reply from Main Dock, Kanban or Agent Wall.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-chat-app",
+  "settings": [
+    {
+      "id": "claude",
+      "type": "enum",
+      "key": "agent-chat.default.claude",
+      "default": "terminal",
+      "label": "Claude Code default view",
+      "options": [
+        {
+          "value": "terminal",
+          "label": "Terminal"
+        },
+        {
+          "value": "chat",
+          "label": "Chat"
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "type": "enum",
+      "key": "agent-chat.default.codex",
+      "default": "terminal",
+      "label": "Codex default view",
+      "options": [
+        {
+          "value": "terminal",
+          "label": "Terminal"
+        },
+        {
+          "value": "chat",
+          "label": "Chat"
+        }
+      ]
+    },
+    {
+      "id": "agy",
+      "type": "enum",
+      "key": "agent-chat.default.agy",
+      "default": "terminal",
+      "label": "Antigravity default view",
+      "options": [
+        {
+          "value": "terminal",
+          "label": "Terminal"
+        },
+        {
+          "value": "chat",
+          "label": "Chat"
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "type": "enum",
+      "key": "agent-chat.default.opencode",
+      "default": "terminal",
+      "label": "OpenCode default view",
+      "options": [
+        {
+          "value": "terminal",
+          "label": "Terminal"
+        },
+        {
+          "value": "chat",
+          "label": "Chat"
+        }
+      ]
+    },
+    {
+      "id": "remember",
+      "type": "bool",
+      "key": "agent-chat.remember",
+      "default": true,
+      "label": "Remember the view for each session"
+    }
+  ]
+}

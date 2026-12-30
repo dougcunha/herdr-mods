@@ -248,3 +248,22 @@ test("Phase 1B: unparseable Codex rollout header backs off 15s, 30s, 60s and rec
   assert.equal(cache.get(file)?.id, "sid-ok");
   assert.equal(badCache.size, 0);
 });
+
+test("a Codex session moved out of a shared folder stays claimed after its tab closes", () => {
+  const scanner = new ResumeScanner();
+  const term = (address, id) => ({
+    address, state: "live", status: { app: "codex" }, cwd: "/repo",
+    labels: { "resume.agent": "codex", "resume.session": id },
+  });
+  const scan = (list, now) => scanner.plan({
+    list, terminals: list, agents: [], config: CFG, now, agentForApp, autoResume,
+  });
+  const first = term("t1", "original");
+  scan([first, term("t2", "moved")], 1000);
+  scan([first], 5000);
+  assert.deepEqual([...scanner.codexClaims.keys()], ["original", "moved"]);
+  scan([first, term("t3", "moved")], 8000);
+  assert.equal(scanner.codexClaims.get("moved"), 8000);
+  scan([first], 9000 + 2 * 86400000);
+  assert.deepEqual([...scanner.codexClaims.keys()], ["original"]);
+});

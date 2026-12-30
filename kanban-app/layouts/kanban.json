@@ -70,39 +70,138 @@
                     },
                     {
                       "id": "detail",
-                      "type": "block",
-                      "content": { "agent": "focused" },
-                      "size": { "px": 460 },
+                      "type": "column",
+                      "size": {
+                        "px": 460
+                      },
                       "min": 200,
                       "max": 4000,
                       "background": "background",
-                      "border": { "width": 1, "color": "border" },
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
                       "radius": 14,
-                      "shadow": "md"
+                      "shadow": "md",
+                      "resizable": false,
+                      "children": [
+                        {
+                          "id": "detail-switch",
+                          "type": "block",
+                          "size": {
+                            "px": 34
+                          },
+                          "content": {
+                            "mod": "agent-chat",
+                            "props": {
+                              "part": "switch",
+                              "source": "agent",
+                              "stack": "detail-view-mode",
+                              "close": "detail"
+                            }
+                          }
+                        },
+                        {
+                          "id": "detail-view-mode",
+                          "type": "stack",
+                          "active": "detail-view-mode-terminal",
+                          "children": [
+                            {
+                              "id": "detail-view-mode-terminal",
+                              "type": "block",
+                              "content": {
+                                "agent": "focused"
+                              }
+                            },
+                            {
+                              "id": "detail-view-mode-chat",
+                              "type": "block",
+                              "content": {
+                                "mod": "agent-chat",
+                                "props": {
+                                  "part": "transcript",
+                                  "source": "agent",
+                                  "stack": "detail-view-mode",
+                                  "close": "detail"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
                     }
                   ]
                 },
                 {
                   "id": "tabs-view",
-                  "type": "block",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "header": {
-                        "content": { "mod": "pane" },
-                        "reveal": "always",
-                        "height": 30,
-                        "position": "top"
+                  "type": "column",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "tabs-view-switch",
+                      "type": "block",
+                      "size": {
+                        "px": 34
                       },
-                      "background": "background",
-                      "border": { "width": 1, "color": "border" },
-                      "focus": { "width": 1, "color": "accent" },
-                      "radius": 10,
-                      "gap": 8,
-                      "veil": 0.18,
-                      "lone": true
+                      "content": {
+                        "mod": "agent-chat",
+                        "props": {
+                          "part": "switch",
+                          "source": "tab",
+                          "stack": "tabs-view-view-mode"
+                        }
+                      }
+                    },
+                    {
+                      "id": "tabs-view-view-mode",
+                      "type": "stack",
+                      "active": "tabs-view-view-mode-terminal",
+                      "children": [
+                        {
+                          "id": "tabs-view-view-mode-terminal",
+                          "type": "block",
+                          "content": {
+                            "tab": "active",
+                            "pane": {
+                              "header": {
+                                "content": {
+                                  "mod": "pane"
+                                },
+                                "reveal": "always",
+                                "height": 30,
+                                "position": "top"
+                              },
+                              "background": "background",
+                              "border": {
+                                "width": 1,
+                                "color": "border"
+                              },
+                              "focus": {
+                                "width": 1,
+                                "color": "accent"
+                              },
+                              "radius": 10,
+                              "gap": 8,
+                              "veil": 0.18,
+                              "lone": true
+                            }
+                          }
+                        },
+                        {
+                          "id": "tabs-view-view-mode-chat",
+                          "type": "block",
+                          "content": {
+                            "mod": "agent-chat",
+                            "props": {
+                              "part": "transcript",
+                              "source": "tab",
+                              "stack": "tabs-view-view-mode"
+                            }
+                          }
+                        }
+                      ]
                     }
-                  }
+                  ]
                 }
               ]
             },

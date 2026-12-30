@@ -823,11 +823,13 @@ export default class Kanban extends View {
 
   // ---- actions -------------------------------------------------------------
 
-  /** A click on a card: the terminal panel shows the agent. With the panel hidden, the board keeps the whole
-   *  area and the terminal opens in a dialog. */
+  /** A click on a card: the terminal panel shows the agent. Reveal a hidden panel, with the dialog as a fallback for older layouts. */
   select(a) {
     run("agent.focus", { terminal: a.address });
-    if (this.detailHidden()) this.openAgentDialog(a);
+    if (this.detailHidden()) {
+      if (find(layout(), "detail-switch")) run("layout.show", { id: "detail" });
+      else this.openAgentDialog(a);
+    }
   }
 
   /** The real terminal of an agent in a dialog, as in agent-wall. The dialog gives the keyboard to its terminal.

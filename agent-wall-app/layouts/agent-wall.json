@@ -4,7 +4,79 @@
   "resizable": false,
   "children": [
     { "id": "bar", "type": "block", "content": { "mod": "agent-wall", "props": { "part": "bar" } }, "size": { "px": 44 }, "window_drag": true },
-    { "id": "wall", "type": "block", "content": { "mod": "agent-wall", "props": { "part": "wall" } }, "min": 160 },
+    {
+      "id": "wall-body",
+      "type": "row",
+      "min": 160,
+      "children": [
+        {
+          "id": "wall",
+          "type": "block",
+          "content": {
+            "mod": "agent-wall",
+            "props": {
+              "part": "wall"
+            }
+          },
+          "min": 160
+        },
+        {
+          "id": "wall-detail",
+          "type": "column",
+          "size": {
+            "px": 550
+          },
+          "min": 260,
+          "hidden": true,
+          "resizable": false,
+          "children": [
+            {
+              "id": "wall-detail-switch",
+              "type": "block",
+              "size": {
+                "px": 34
+              },
+              "content": {
+                "mod": "agent-chat",
+                "props": {
+                  "part": "switch",
+                  "source": "agent",
+                  "stack": "wall-detail-view-mode",
+                  "close": "wall-detail"
+                }
+              }
+            },
+            {
+              "id": "wall-detail-view-mode",
+              "type": "stack",
+              "active": "wall-detail-view-mode-terminal",
+              "children": [
+                {
+                  "id": "wall-detail-view-mode-terminal",
+                  "type": "block",
+                  "content": {
+                    "agent": "focused"
+                  }
+                },
+                {
+                  "id": "wall-detail-view-mode-chat",
+                  "type": "block",
+                  "content": {
+                    "mod": "agent-chat",
+                    "props": {
+                      "part": "transcript",
+                      "source": "agent",
+                      "stack": "wall-detail-view-mode",
+                      "close": "wall-detail"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     { "id": "status", "type": "block", "content": { "mod": "workspace-status" }, "size": { "px": 28 } }
   ],
   "background": "canvas",

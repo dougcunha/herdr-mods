@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectCommand, targetOf } from "../mods/agent-wall/target.js";
+import { dialogView, selectCommand, targetOf } from "../mods/agent-wall/target.js";
 
 const spaces = [{ id: "s1", name: "herdr-mods", machine: null, active: true }, { id: "s2", name: "dconnect", machine: null, active: false }];
 const panes = [
@@ -27,4 +27,15 @@ test("an agent selects its pane, a sub-agent without a pane the one of its paren
   assert.deepEqual(selectCommand({ address: "t9" }, { address: "t1", space: "s1" }, live), { name: "pane.focus", args: { pane: "p1" } });
   assert.deepEqual(selectCommand({ address: "t9", space: "s2" }, null, live), { name: "space.select", args: { id: "s2" } });
   assert.equal(selectCommand({ address: "t9", space: "gone" }, null, live), null);
+});
+
+test("linked agents open in chat unless blocked or explicitly opened as a terminal", () => {
+  const a = { app: "codex", status: "working" };
+  const labels = { "resume.agent": "codex", "resume.session": "abcdef" };
+  assert.deepEqual(dialogView(a, labels, true), { linked: true, chat: true });
+  assert.deepEqual(dialogView(a, labels, true, "terminal"), { linked: true, chat: false });
+  assert.equal(dialogView({ ...a, status: "blocked" }, labels, true).chat, false);
+  assert.equal(dialogView(a, labels, false).linked, false);
+  assert.equal(dialogView(a, {}, true).linked, false);
+  assert.equal(dialogView({ ...a, app: "opencode" }, labels, true).linked, false);
 });

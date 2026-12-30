@@ -91,7 +91,7 @@ export default class AgentResume extends View {
         for (const t of plan.toCheckExit) await this.checkExit(t);
         for (const t of plan.toRefresh) await refreshPid(t.address, t.pid, t.labels?.["resume.pid"]);
         for (const a of plan.toRecord) await recordWithoutHook(a.address, a.agent, a.since);
-        if (plan.codexTerms.length > 0) await this.matchCodex(plan.codexTerms, list);
+        if (plan.codexTerms.length > 0) await this.matchCodex(plan.codexTerms);
         for (const t of plan.toInspect) {
           const info = await inspect(t.address);
           this.scanner.recordInspect(t.address, t, info, Date.now());
@@ -121,7 +121,7 @@ export default class AgentResume extends View {
   }
 
   // Codex: give each Codex terminal its session from the Codex session files.
-  async matchCodex(codexTerms, list) {
+  async matchCodex(codexTerms) {
     const sessions = await codexSessions();
     const terms = codexTerms.map((t) => ({
       address: t.address,
@@ -130,12 +130,9 @@ export default class AgentResume extends View {
       since: this.scanner.agentSince[t.address] ?? 0,
       created: t.created_ms ?? 0,
     }));
-    const taken = list
-      .filter((t) => t.labels["resume.agent"] === "codex" && !codexTerms.includes(t))
-      .map((t) => t.labels["resume.session"])
-      .filter(Boolean);
-    for (const change of matchCodex(terms, sessions, taken)) {
-      await hc(["label", change.address, `resume.session=${change.id}`]);
+    for (const change of matchCodex(terms, sessions, this.scanner.codexClaims.keys())) {
+      const result = await hc(["label", change.address, `resume.session=${change.id}`]);
+      if (result.code === 0) this.scanner.codexClaims.set(change.id, Date.now());
     }
   }
 

@@ -15,7 +15,8 @@ A Herdr app layout (`agent-wall`) and its mod: each agent is a card with the las
 - **Hover buttons**: reply (idle cards), rename (`tab-namer`), duplicate (the `clone-menu` of `kanban`), pin, hide.
 - **Idle** and **Hidden** sections at the end: the header only.
 - **Settings menu**: a popup (210 px) with "Herdr settings" (`app.settings`, section `look`) and "PowerMods". Without `mods-hub`, the button opens the settings of Herdr at once.
-- **Terminal dialog** (`kind: "dialog"`, because a `"window"` does not give the keyboard to its terminal): 72% x 82%, a 36 px title row (the mod with `part: "title"`) and a `{ "terminal": "<address>" }` block. Esc closes it: `cx.bind_keys` with the context `layout == agent-wall > Terminal` takes the key before the terminal. A **Send Esc** button in the title row sends the key while the setting is off. With `agent-wall.escToTerminal` on, or for another terminal, the mod sends it on with `terminal.send_key`.
+- **Agent panel** — The wall and the initially hidden `wall-detail` share a row. Only when `agent-wall.usePanel` is enabled, selecting an agent runs `agent.focus` and reveals the panel. Agent Chat selects either the focused terminal or its transcript in `wall-detail-view-mode`.
+- **Default agent dialog** (`kind: "dialog"`, because a `"window"` does not give the keyboard to its terminal): 72% x 82%, a 36 px title row (the mod with `part: "title"`) and either an Agent Chat transcript pinned to the selected address or a `{ "terminal": "<address>" }` block. Esc closes it: `cx.bind_keys` with the context `layout == agent-wall > Terminal` takes the key before the terminal. A **Send Esc** button in the title row sends the key while the setting is off. With `agent-wall.escToTerminal` on, or for another terminal, the mod sends it on with `terminal.send_key`.
 - **Status bar** (28 px): `workspace-status`, or a copy of the `status-row` of `main-dock`.
 
 ## How it behaves

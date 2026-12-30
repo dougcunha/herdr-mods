@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Agent Chat",
+  "palette": [
+    { "title": "Standalone chats in a tab", "command": "tab.new", "args": { "mod": "agent-chat", "name": "Standalone chats", "props": { "part": "standalone" } }, "group": "PowerMods", "words": "agent chat previous sessions" }
+  ]
+}

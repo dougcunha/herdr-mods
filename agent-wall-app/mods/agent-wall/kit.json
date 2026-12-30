@@ -1,6 +1,6 @@
 {
   "app": "agent-wall-app",
-  "description": "A layout that shows every agent as a card with a color preview of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code, Codex and Antigravity CLI, and you can send text with Reply or right-click to send global and provider-specific commands with optional menu names. The bar has the buttons of your other mods, which open in a dialog. It can also highlight questions and pending actions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
+  "description": "A layout that shows every agent as a card with a color preview of its terminal, in one grid with the agents that need you first. Buttons on the card answer the menus of Claude Code, Codex and Antigravity CLI, and you can send text with Reply or right-click to send global and provider-specific commands with optional menu names. Select a card to switch between its terminal and chat in a dialog or an optional side panel. The bar has the buttons of your other mods, which open in a dialog. It can also highlight questions and pending actions in the last answer of an agent (needs Node; the answer goes to Jev and to a small model).",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-wall-app",
   "settings": [
     {
@@ -60,6 +60,14 @@
         { "value": "compact", "label": "Icons only" },
         { "value": "normal", "label": "Names" }
       ]
+    },
+    {
+      "id": "usePanel",
+      "type": "bool",
+      "key": "agent-wall.usePanel",
+      "default": false,
+      "label": "Open agents in a side panel",
+      "hint": "Open top-level agents beside the grid instead of in a dialog. Requires the Agent Chat layout blocks."
     },
     {
       "id": "escToTerminal",

@@ -18,3 +18,11 @@ export function selectCommand(a, parent, { panes, spaces }) {
   const space = spaces.find((s) => s.id === (a.space ?? parent?.space));
   return space ? { name: "space.select", args: { id: space.id } } : null;
 }
+
+export function dialogView(a, labels, enabled, requested) {
+  const provider = labels?.["resume.agent"];
+  const apps = { claude: "claude-code", codex: "codex", agy: "antigravity", opencode: "opencode" };
+  const linked = enabled && Object.hasOwn(apps, provider) && apps[provider] === a.app &&
+    /^[a-zA-Z0-9_-]{6,80}$/.test(labels?.["resume.session"] || "");
+  return { linked, chat: linked && (requested ? requested === "chat" : a.status !== "blocked") };
+}

@@ -10,6 +10,8 @@ show up while the app runs.
 
 ![Dock](preview.png)
 
+Select a running agent in Agent Cards and use **Terminal** or **Chat** above the active tab. Chat follows the focused pane and reads the linked session through [Agent Chat](../agent-chat-app/README.md). Return to Terminal for the split view.
+
 ## Quick Start
 
 Copy and paste this prompt to your LLM agent:

@@ -93,33 +93,74 @@
           "children": [
             {
               "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "pane"
+              "type": "column",
+              "resizable": false,
+              "children": [
+                {
+                  "id": "main-switch",
+                  "type": "block",
+                  "size": {
+                    "px": 34
+                  },
+                  "content": {
+                    "mod": "agent-chat",
+                    "props": {
+                      "part": "switch",
+                      "source": "tab",
+                      "stack": "main-view-mode"
+                    }
+                  }
+                },
+                {
+                  "id": "main-view-mode",
+                  "type": "stack",
+                  "active": "main-view-mode-terminal",
+                  "children": [
+                    {
+                      "id": "main-view-mode-terminal",
+                      "type": "block",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "header": {
+                            "content": {
+                              "mod": "pane"
+                            },
+                            "reveal": "always",
+                            "height": 30,
+                            "position": "top"
+                          },
+                          "background": "background",
+                          "border": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "accent"
+                          },
+                          "radius": 10,
+                          "gap": 8,
+                          "veil": 0.18,
+                          "lone": true
+                        }
+                      }
                     },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
-                  },
-                  "background": "background",
-                  "border": {
-                    "width": 1,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "radius": 10,
-                  "gap": 8,
-                  "veil": 0.18,
-                  "lone": true
+                    {
+                      "id": "main-view-mode-chat",
+                      "type": "block",
+                      "content": {
+                        "mod": "agent-chat",
+                        "props": {
+                          "part": "transcript",
+                          "source": "tab",
+                          "stack": "main-view-mode"
+                        }
+                      }
+                    }
+                  ]
                 }
-              }
+              ]
             },
             {
               "id": "panel",
