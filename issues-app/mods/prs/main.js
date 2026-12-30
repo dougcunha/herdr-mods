@@ -480,10 +480,10 @@ export default class PullRequests extends View {
   }
 
   // The right-click menu of a row (row-menu.js), under the pointer.
-  rowMenu(number) {
+  rowMenu(number, at) {
     const pr = this.prs.find((x) => x.number === number);
     if (!pr || !this.where?.github) return;
-    openOverlay({ mod: "prs", kind: "popup", width: 220, props: {
+    openOverlay({ mod: "prs", kind: "popup", at, width: 220, props: { menuAt: at,
       dialog: "row", mod: "prs", to: this.uid, key: String(pr.number), url: pr.url, open: "Open on GitHub",
       copy: `${this.where.github}#${pr.number}`, copyLabel: "Copy number", branch: pr.headRefName ?? "",
       agent: pr.state === "OPEN" && this.where?.repo ? "Agent review" : null,
@@ -670,7 +670,7 @@ export default class PullRequests extends View {
         .children(items.map((i) => (i.group ? heading(i.group) : i.stack ? this.stackRow(i, s) : this.row(i.data, s, i.level ? i : null).id(i.key)
           .on_click((_e, cx) => { this.handle.focus(); this.pick(i.data.number, cx); })
           // Right-click: Open on GitHub, Agent review, Copy number, Copy branch (row-menu.js).
-          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rowMenu(i.data.number); })
+          .on_mouse_down("right", (event, cx) => { cx.stop_propagation(); this.rowMenu(i.data.number, event.position); })
           .on_hover((on, cx) => {
             const n = i.data.number;
             if (!on) { if (this.hovered === n) this.hovered = null; return; }
@@ -739,7 +739,8 @@ export default class PullRequests extends View {
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.prs.length ? `${this.where?.github ?? ""} · Refreshing…` : this.where?.github ?? ""))
           .when(wide, (e) => e.child(search.w(220)))
           .child(iconButton(t, "refresh", "refresh", (cx) => this.refresh(cx), { spin: this.loading, tooltip: "Refresh" }))
-          .child(iconButton(t, "settings", "settings", () => openSettings("prs"), { tooltip: "Link space and prompts" }))
+          .child(iconButton(t, "settings", "settings", () => openSettings("prs", this.settingsAt), { tooltip: "Link space and prompts" })
+            .on_mouse_down("left", (event) => { this.settingsAt = event.position; }))
           .when(Boolean(overlay) && !dock, (e) => e.child(close)))
         .when(!wide, (e) => e.child(search.w_full()))
         .child(filters))

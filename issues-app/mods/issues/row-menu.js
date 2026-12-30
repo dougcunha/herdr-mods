@@ -32,19 +32,19 @@ export class RowMenu extends View {
     return [
       p.jira && { id: "move", label: `Move · ${p.status || "?"}`, icon: "pending", run: () => {
         close();
-        openOverlay({ mod: p.mod, kind: "popup", width: 300, props: { dialog: "transition", site: p.site, key: p.key, status: p.status } });
+        openOverlay({ mod: p.mod, kind: "popup", at: this.menuAt ?? p.menuAt, width: 300, props: { dialog: "transition", site: p.site, key: p.key, status: p.status } });
       } },
       p.jira && { id: "version", label: "Fix version…", icon: "version", run: () => {
         close();
-        openOverlay({ mod: p.mod, kind: "popup", width: 300, props: { dialog: "field", field: "fixVersions", site: p.site, key: p.key } });
+        openOverlay({ mod: p.mod, kind: "popup", at: this.menuAt ?? p.menuAt, width: 300, props: { dialog: "field", field: "fixVersions", site: p.site, key: p.key } });
       } },
       p.jira && { id: "components", label: "Components…", icon: "component", run: () => {
         close();
-        openOverlay({ mod: p.mod, kind: "popup", width: 300, props: { dialog: "field", field: "components", site: p.site, key: p.key } });
+        openOverlay({ mod: p.mod, kind: "popup", at: this.menuAt ?? p.menuAt, width: 300, props: { dialog: "field", field: "components", site: p.site, key: p.key } });
       } },
       p.actions && { id: "actions", label: "Actions…", icon: "zap", run: () => {
         close();
-        openOverlay({ mod: p.mod, kind: "popup", width: 340, props: { dialog: "actions", mod: p.mod, ...(p.actionProps ?? {}) } });
+        openOverlay({ mod: p.mod, kind: "popup", at: this.menuAt ?? p.menuAt, width: 340, props: { dialog: "actions", mod: p.mod, ...(p.actionProps ?? {}) } });
       } },
       { id: "open", label: p.open ?? "Open", icon: "external", run: () => { close(); openUrl(p.url); } },
       p.agent && { id: "agent", label: p.agent, icon: "bot", run: () => { close(); setShared(rowAction(p.mod), { to: p.to, key: p.key, at: Date.now() }); } },
@@ -68,6 +68,7 @@ export class RowMenu extends View {
       .children(items.map((x, n) => h_flex().id(`row-menu-${x.id}`).h(28).px(8).gap(9).rounded(7).items_center().cursor_pointer()
         .when(n === this.at, (e) => e.bg(t.selected))
         .hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (event) => { this.menuAt = event.position; })
         .on_click((_e, cx) => x.run(cx))
         .child(icon(x.icon, t.muted, 14))
         .child(div().flex_1().min_w(0).truncate().child(x.label))));

@@ -966,10 +966,10 @@ export default class SpaceIssues extends View {
   }
 
   // The right-click menu of a row (row-menu.js), under the pointer.
-  rowMenu(key) {
+  rowMenu(key, at) {
     const i = this.issues.find((x) => x.key === key);
     if (!i) return;
-    openOverlay({ mod: "issues", kind: "popup", width: 220, props: {
+    openOverlay({ mod: "issues", kind: "popup", at, width: 220, props: { menuAt: at,
       dialog: "row", mod: "issues", to: this.uid, key: i.key, site: i.site, status: i.fields.status?.name ?? "", url: browse(i),
       open: `Open in ${home(i)}`, copy: keyText(i), copyLabel: "Copy key", jira: !isGithub(i), agent: this.repo ? "Start agent" : null,
       actions: this.hasActionsFor(i),
@@ -1082,12 +1082,12 @@ export default class SpaceIssues extends View {
         .child(div().min_w(0).truncate().child(m.sprint.name)), "sprint"],
       // Jira: a click opens the Fix version menu (version-menu.js); GitHub has no versions.
       !gh && ["Fix versions", h_flex().id("fix-versions").flex_wrap().gap(4).items_center().cursor_pointer().tooltip("Click to set the Fix versions")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.openField(i, "fixVersions"))
+        .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); this.fieldAt = event.position; }).on_click(() => this.openField(i, "fixVersions"))
         .children(m.versions?.length ? m.versions.map((v) => k.tag(v.name, v.released ? t.ansi2 : t.accent)) : [div().text_color(t.dim).child(!p ? "…" : "None · click to set")]), "version"],
       m.affects?.length && ["Affects", tags(m.affects, t.muted), "version"],
       // Jira: a click opens the Components menu (field-menu.js).
       !gh && ["Components", h_flex().id("issue-components").flex_wrap().gap(4).items_center().cursor_pointer().tooltip("Click to set the Components")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.openField(i, "components"))
+        .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); this.fieldAt = event.position; }).on_click(() => this.openField(i, "components"))
         .children(m.components?.length ? m.components.map((c) => k.tag(c, t.ansi5)) : [div().text_color(t.dim).child(!p ? "…" : "None · click to set")]), "component"],
       f.labels?.length && ["Labels", h_flex().flex_wrap().gap(4).children(f.labels.map((l) => k.label(l))), "tag"],
       due && ["Due", div().text_color(due.late || due.soon ? dueColor : t.foreground).child(due.text), "calendar"],
@@ -1154,16 +1154,17 @@ export default class SpaceIssues extends View {
     const actRunning = actRun?.status === "running" || actRun?.status === "awaiting_verification";
     const actBtn = () => {
       if (!this.hasActionsFor(i) && !actRun) return null;
+      const rememberAction = (event, cx) => { cx.stop_propagation(); this.actionAt = event.position; };
       const openAct = () => openActionsMenu("issues", {
         key: i.key, site: i.site, repo: i.repo ?? "", isGh: gh, issue: i,
         spaceId: this.fileSpace()?.id ?? null, repoMain: this.repo?.main ?? null, repoOn: this.repo?.on ?? null,
-      });
-      if (!actRunning) return k.button("issue-actions", "Actions", openAct, { icon: "zap" });
+      }, this.actionAt);
+      if (!actRunning) return button(t, "issue-actions", "Actions", openAct, { icon: "zap" }).on_mouse_down("left", rememberAction);
       const label = (actRun.steps?.length ?? 0) > 1 ? `Actions · ${actRun.stepIndex + 1}/${actRun.steps.length}` : "Actions…";
       return h_flex().id("issue-actions").h(30).px(12).gap(6).flex_none().items_center().rounded(8)
         .text_size(12).font_medium().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
         .cursor_pointer().hover((s) => s.bg(tint(t.accent, "2e")))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_mouse_down("left", rememberAction)
         .on_click(() => openAct())
         .child(svg(SPINNER).size(13).flex_none().text_color(t.accent).spin(900))
         .child(label);
@@ -1606,7 +1607,7 @@ export default class SpaceIssues extends View {
 
   // The Fix versions or Components menu of a Jira issue: a popup of this mod (field-menu.js).
   openField(i, field) {
-    openOverlay({ mod: "issues", kind: "popup", width: 300, props: { dialog: "field", field, site: i.site, key: i.key } });
+    openOverlay({ mod: "issues", kind: "popup", width: 300, at: this.fieldAt, props: { dialog: "field", field, site: i.site, key: i.key } });
   }
 
   render(cx) {
@@ -1706,7 +1707,7 @@ export default class SpaceIssues extends View {
             this.pick(x, cx);
           })
           // Right-click: Move, Open, Start agent, Copy key (row-menu.js).
-          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rowMenu(i.data.key); })
+          .on_mouse_down("right", (event, cx) => { cx.stop_propagation(); this.rowMenu(i.data.key, event.position); })
           .on_hover((on, cx) => {
             if (!on) { if (this.hovered === i.data.key) this.hovered = null; return; }
             this.hovered = i.data.key; const x = issue(i.data.key); if (x) this.prefetch(x, cx);
@@ -1826,7 +1827,8 @@ export default class SpaceIssues extends View {
             cx.notify();
           }).tooltip("Select issues to send to Pilot Staging")))
           .child(iconButton(t, "refresh", "refresh", (cx) => this.refresh(cx), { spin: this.loading, tooltip: "Refresh" }))
-          .child(iconButton(t, "settings", "settings", () => openSettings("issues"), { tooltip: "Link space and prompts" }))
+          .child(iconButton(t, "settings", "settings", () => openSettings("issues", this.settingsAt), { tooltip: "Link space and prompts" })
+            .on_mouse_down("left", (event) => { this.settingsAt = event.position; }))
           .when(Boolean(overlay) && !dock, (e) => e.child(close)))
         .when(!wide, (e) => e.child(search.w_full()))
         .child(filters))
