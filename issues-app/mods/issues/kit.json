@@ -22,10 +22,11 @@
       "key": "issues.groupBy",
       "default": "epic",
       "label": "Group by",
-      "hint": "Epic: grouped with parent issues and sub-tasks nested. Status: grouped by workflow status. None: flat list.",
+      "hint": "Epic: grouped with parent issues and sub-tasks nested. Status: grouped by workflow status. Fix version: grouped by Jira fix version, the next release first. None: flat list.",
       "options": [
         { "value": "epic", "label": "Epic" },
         { "value": "status", "label": "Status" },
+        { "value": "version", "label": "Fix version" },
         { "value": "none", "label": "None" }
       ]
     },

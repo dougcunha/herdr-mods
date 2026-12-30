@@ -62,7 +62,17 @@ export function haystack(issue) {
 export const words = (query) => query.split(/\s+/).filter(Boolean);
 export const matches = (hay, ws) => ws.every((w) => (/[A-Z]/.test(w) ? hay.raw : hay.lower).includes(w));
 
+// The versions of an issue: { name, released, date }. A list stored before the dates were kept has only names.
+const versionsOf = (i) => i.versions ?? (i.fields.fixVersions ?? []).map((name) => ({ name, released: false, date: null }));
+
+// What ships next comes first: open versions by release date, then open ones without a date, then released ones.
+function compareVersion(a, b) {
+  return (a.released - b.released) || compareValue(a.date ?? null, b.date ?? null, 1)
+    || a.name.localeCompare(b.name, undefined, { numeric: true });
+}
+
 // Groups by priority (with parent/child nesting, `groupBy: "epic"`), by status (`"status"`),
+// by fix version (`"version"`: an issue shows once, under its version that ships next),
 // or as a flat list (`"none"`), optionally sorted inside each group (`sortBy`, `sortDir`).
 // `isCollapsed(issue)` (optional): when true for a parent, its descendants are omitted
 // and the parent row reports `hidden` (the number of hidden descendants).
@@ -110,6 +120,32 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
         label: b.name,
         total: b.list.length,
         rows: b.list.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
+      };
+    });
+  }
+
+  if (groupBy === "version") {
+    const list = issues.filter((i) => !i.parentOnly && keep(i));
+    // One entry per name: 2 linked projects can have a version with the same name.
+    const versions = new Map();
+    for (const v of list.flatMap(versionsOf)) {
+      const known = versions.get(v.name);
+      if (!known || compareVersion(v, known) < 0) versions.set(v.name, v);
+    }
+    const ordered = [...versions.values()].sort(compareVersion);
+    const place = new Map(ordered.map((v, idx) => [v.name, idx]));
+    const buckets = ordered.map((v) => ({ id: `version-${v.name}`, label: v.name, released: v.released, date: v.date, list: [] }));
+    const without = { id: "no-version", label: "No fix version", released: false, date: null, list: [] };
+    for (const i of list) {
+      const at = Math.min(...versionsOf(i).map((v) => place.get(v.name)));
+      (buckets[at] ?? without).list.push(i);
+    }
+    return [...buckets, without].filter((b) => b.list.length).map(({ list: own, ...group }) => {
+      if (cmp) own.sort(cmp);
+      return {
+        ...group,
+        total: own.length,
+        rows: own.map((i) => ({ issue: i, depth: 0, hasKids: false, collapsed: false, hidden: 0, parent: null })),
       };
     });
   }
