@@ -1110,7 +1110,10 @@ export default class Kanban extends View {
     const entry = [...PANELS, ...(this.entries ?? [])].find((e) => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
-    const overlay = openOverlay({
+    // Pilot draws its own resizable frame and close button.
+    const overlay = openOverlay(rawContent?.mod === "pilot" ? {
+      mod: "pilot", props: content.props, kind: "dialog", frame: "none", width: 1, height: 1,
+    } : {
       kind: "dialog", width: isGit ? 0.9 : 0.82, height: isGit ? 0.9 : 0.85,
       layout: { type: "column", children: [
         { id: "panel-dialog-title", type: "block", size: { px: DIALOG_TITLE }, content: { mod: "kanban", props: title } },

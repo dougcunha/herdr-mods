@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Pilot",
-  "overlay": { "kind": "dialog", "width": 1160, "height": 780 },
+  "overlay": { "kind": "dialog", "frame": "none", "width": 1, "height": 1 },
   "palette": [
     {
       "title": "Pilot",
