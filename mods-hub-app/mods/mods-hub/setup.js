@@ -4,13 +4,15 @@
 
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
 import {
-  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, readmeUrl,
-  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, buildUpdateTask,
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, notesIndexUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, canReturnToStable, buildUpdateTask,
 } from "./channel.js";
+import { MAX_NOTES, compareVersions, noteVersions, parseVersion, readVersionLine } from "./version.js";
 
 export {
-  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, readmeUrl,
-  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, buildUpdateTask,
+  CHANNELS, DEFAULT_CHANNEL, REPO, normalizeChannel, rawBase, sourceUrl, notesUrl, notesIndexUrl, readmeUrl,
+  repoUrlForChannel, stateMatchesChannel, isUpdateAvailable, canReturnToStable, buildUpdateTask,
+  MAX_NOTES, compareVersions, noteVersions,
 };
 
 export const MOD = "mods-hub";
@@ -20,13 +22,9 @@ export const CHANNEL_KEY = "herdr-mods.channel";
 export const channel = () => normalizeChannel(shared(CHANNEL_KEY));
 export const SOURCE = sourceUrl(DEFAULT_CHANNEL);
 
-/** The most versions that the "What's new" tab shows. */
-export const MAX_NOTES = 10;
-
 /** How often a copy downloads SETUP-PROMPT.md again. */
 export const CHECK_EVERY = 6 * 60 * 60 * 1000;
 
-const VERSION = /<!--\s*herdr-mods-setup-version:\s*(\d+)\s*-->/;
 const START = "<!-- prompt-start -->";
 const END = "<!-- prompt-end -->";
 
@@ -39,16 +37,16 @@ export const recordPath = () => `${slashes(appHome())}/data/herdr-mods-setup.jso
 export const promptPath = () => `${slashes(appHome())}/data/herdr-mods-setup-prompt.md`;
 
 /**
- * Reads SETUP-PROMPT.md. `version`: the number in the
- * `<!-- herdr-mods-setup-version: N -->` line (null if the line is missing).
+ * Reads SETUP-PROMPT.md. `version`: the version in the
+ * `<!-- herdr-mods-version: 1.0.0 -->` line (null if the line is missing).
+ * The old `herdr-mods-setup-version` line is only for a mods-hub before 1.0.0.
  * `prompt`: the text between `<!-- prompt-start -->` and
  * `<!-- prompt-end -->`, without the code fence around it (null if a marker
  * is missing).
  */
 export function parseSetup(text) {
   const t = String(text ?? "").replace(/\r\n/g, "\n");
-  const m = t.match(VERSION);
-  const version = m ? Number(m[1]) : null;
+  const version = readVersionLine(t);
   const start = t.indexOf(START);
   const end = start < 0 ? -1 : t.indexOf(END, start + START.length);
   if (start < 0 || end < 0) return { version, prompt: null };
@@ -86,26 +84,25 @@ export async function downloadNotes(n, ch = channel()) {
   return text || null;
 }
 
-/**
- * The versions that the "What's new" tab shows, newest first: the versions
- * after the last run here, up to the version on GitHub (at most MAX_NOTES).
- * When this machine has the newest version, only that version.
- */
-export function noteVersions(local, remote) {
-  if (remote == null || remote < 1) return [];
-  const first = Math.max(local < remote ? local + 1 : remote, remote - MAX_NOTES + 1, 1);
-  const out = [];
-  for (let n = remote; n >= first; n--) out.push(n);
-  return out;
+/** The versions that have notes (`whats-new/index.json`). An empty list when the file is missing or cannot be read. */
+export async function downloadNotesIndex(ch = channel()) {
+  try {
+    const res = await fetch(notesIndexUrl(ch));
+    const list = res.ok ? JSON.parse(await res.text()) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
  * The version of the last run of the prompt on this machine: the `version`
- * of `data/herdr-mods-setup.json`. 0 when the file or the field is missing.
+ * of `data/herdr-mods-setup.json`, as text ("1.0.0", or "300" from a run before
+ * 1.0.0). 0 when the file or the field is missing.
  */
 export async function installedVersion() {
-  const v = Number((await readRecord())?.version ?? 0);
-  return Number.isFinite(v) ? v : 0;
+  const v = (await readRecord())?.version;
+  return v && parseVersion(v) ? String(v) : 0;
 }
 
 /**

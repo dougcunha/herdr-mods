@@ -46,19 +46,19 @@ test("repoUrlForChannel rewrites only kit /tree/main URLs on beta", () => {
 
 test("stateMatchesChannel treats legacy state without channel as main", () => {
   assert.equal(stateMatchesChannel({}, "main"), true);
-  assert.equal(stateMatchesChannel({ remote: 298 }, "main"), true);
-  assert.equal(stateMatchesChannel({ remote: 298 }, "beta"), false);
-  assert.equal(stateMatchesChannel({ channel: "beta", remote: 300 }, "beta"), true);
-  assert.equal(stateMatchesChannel({ channel: "beta", remote: 300 }, "main"), false);
+  assert.equal(stateMatchesChannel({ remote: "1.0.0" }, "main"), true);
+  assert.equal(stateMatchesChannel({ remote: "1.0.0" }, "beta"), false);
+  assert.equal(stateMatchesChannel({ channel: "beta", remote: "1.1.0-beta.1" }, "beta"), true);
+  assert.equal(stateMatchesChannel({ channel: "beta", remote: "1.1.0-beta.1" }, "main"), false);
 });
 
 test("isUpdateAvailable checks channel match, version, and skipped", () => {
-  assert.equal(isUpdateAvailable({ remote: 299 }, 298, "main"), true);
-  assert.equal(isUpdateAvailable({ remote: 299 }, 298, "beta"), false);
-  assert.equal(isUpdateAvailable({ channel: "beta", remote: 300 }, 299, "beta"), true);
-  assert.equal(isUpdateAvailable({ channel: "beta", remote: 300, skipped: 300 }, 299, "beta"), false);
-  assert.equal(isUpdateAvailable({ channel: "beta", remote: 300 }, 300, "beta"), false);
-  assert.equal(isUpdateAvailable({ channel: "main", remote: 299 }, 300, "main"), false);
+  assert.equal(isUpdateAvailable({ remote: "1.0.0" }, 298, "main"), true);
+  assert.equal(isUpdateAvailable({ remote: "1.0.0" }, 298, "beta"), false);
+  assert.equal(isUpdateAvailable({ channel: "beta", remote: "1.1.0-beta.1" }, "1.0.0", "beta"), true);
+  assert.equal(isUpdateAvailable({ channel: "beta", remote: "1.1.0-beta.1", skipped: "1.1.0-beta.1" }, "1.0.0", "beta"), false);
+  assert.equal(isUpdateAvailable({ channel: "beta", remote: "1.1.0-beta.1" }, "1.1.0-beta.1", "beta"), false);
+  assert.equal(isUpdateAvailable({ channel: "main", remote: "1.0.0" }, "1.1.0-beta.1", "main"), false);
 });
 
 test("buildUpdateTask includes branch instructions for main, beta, and third-party mods", () => {

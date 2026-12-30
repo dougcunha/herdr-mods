@@ -247,7 +247,7 @@ Not in version 1:
 3. Add the block of the core to the status row of `main-dock` and `kanban`.
 4. Teach `mods-hub` the field `"required": true`.
 5. Change `issues`, `prs`, `spec-board`, `git-client` and `git-dash`.
-6. Increase `N` in `SETUP-PROMPT.md` and write `whats-new/<N>.md`.
+6. Make a version with `tools/release.mjs` (see `AGENTS.md`).
 
 ## Local helper daemon (API v3)
 
