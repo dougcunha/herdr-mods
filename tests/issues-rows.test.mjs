@@ -112,6 +112,25 @@ test("a collapsed status or version node keeps its total and hides only its own 
   }
 });
 
+test("sprint grouping puts the open sprint first and issues without a sprint last", () => {
+  const sp = (key, id, name, state, start = null) => ({ ...mk(key), sprint: id && { id, name, state, start } });
+  const groups = rows([
+    sp("A-1", null), sp("A-2", 1, "S1", "closed", "2026-01-01"), sp("A-3", 2, "S2", "closed", "2026-02-01"),
+    sp("A-4", 5, "S5", "future"), sp("A-5", 4, "S4", "future", "2026-04-01"), sp("A-6", 3, "S3", "active"), sp("A-7", 9, "S3", "active"),
+  ], () => true, "priority", () => false, { groupBy: "sprint" });
+  assert.deepEqual(shape(groups), [
+    ["S3", ["A-6"]], ["S3", ["A-7"]], ["S4", ["A-5"]], ["S5", ["A-4"]], ["S2", ["A-3"]], ["S1", ["A-2"]], ["No sprint", ["A-1"]],
+  ]);
+});
+
+test("assignee grouping sorts by name with unassigned last, and folds by account", () => {
+  const who = (key, accountId, displayName) => { const i = mk(key); i.fields.assignee = accountId && { accountId, displayName }; return i; };
+  const groups = rows([who("A-1", null), who("A-2", "b", "Bia"), who("A-3", "a", "Ana"), who("A-4", "b", "Bia")],
+    () => true, "priority", (i) => i.key === "node-assignee-a", { groupBy: "assignee", sortBy: "key" });
+  assert.deepEqual(shape(groups), [["Ana", []], ["Bia", ["A-2", "A-4"]], ["Unassigned", ["A-1"]]]);
+  assert.equal(groups[0].total, 1);
+});
+
 test("version grouping puts the next release first and issues without a version last", () => {
   const groups = byVersion([
     versioned("A-1", []),

@@ -22,11 +22,13 @@
       "key": "issues.groupBy",
       "default": "epic",
       "label": "Group by",
-      "hint": "Epic: grouped with parent issues and sub-tasks nested. Status: a tree with a root row for each workflow status. Fix version: a tree with a root row for each Jira fix version, the next release first. None: flat list.",
+      "hint": "Epic: grouped with parent issues and sub-tasks nested. Status: a tree with a root row for each workflow status. Fix version: a tree with a root row for each Jira fix version, the next release first. Sprint and Assignee: the same tree by sprint (the open one first) or by person. None: flat list.",
       "options": [
         { "value": "epic", "label": "Epic" },
         { "value": "status", "label": "Status" },
         { "value": "version", "label": "Fix version" },
+        { "value": "sprint", "label": "Sprint" },
+        { "value": "assignee", "label": "Assignee" },
         { "value": "none", "label": "None" }
       ]
     },

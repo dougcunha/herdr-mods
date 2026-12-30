@@ -85,7 +85,7 @@ const keyText = (i) => (isGithub(i) ? `${i.repo}${i.key}` : i.key);
 // (the list, the page dialog), so shared (UI state, not a setting of the hub).
 const detailsOpen = () => shared("issues.detailsOpen") !== false;
 const keepDetails = (open) => setShared("issues.detailsOpen", open);
-// Collapsed parents in the tree: issues (keyed by site|repo|key) and the status and version nodes
+// Collapsed parents in the tree: issues (keyed by site|repo|key) and the root nodes of the groups
 // (keyed by their own key, the same in every space). Shared across copies and persisted.
 const COLLAPSED = "issues.collapsed";
 const foldKey = (i) => i.node ? i.key : `${i.site}|${i.repo ?? ""}|${i.key}`;
@@ -103,7 +103,7 @@ function dueText(d) {
 // The settings (Settings tab of PowerMods): the list's order (shared "issues.order") and where a page opens ("issues.page").
 const split = () => asSplit("issues");
 const order = () => (pref("issues", "order") === "backlog" ? "backlog" : "priority");
-const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return v === "status" || v === "version" || v === "none" ? v : "epic"; };
+const groupBy = () => { const v = pref("issues", "groupBy", "epic"); return ["status", "version", "sprint", "assignee", "none"].includes(v) ? v : "epic"; };
 const sortBy = () => { const v = pref("issues", "sortBy", null); return v === "rank" || v === "key" || v === "updated" ? v : (order() === "backlog" ? "rank" : "updated"); };
 // Saved as "field:direction": a direction does not move to an other field.
 const sortDir = (by = sortBy()) => { const [f, v] = String(pref("issues", "sortDir", null) ?? "").split(":"); return f === by && (v === "asc" || v === "desc") ? v : (by === "updated" ? "desc" : "asc"); };
@@ -782,9 +782,9 @@ class SpaceIssues extends View {
       .tooltip(selected.length ? selected.join(", ") : "Filter by " + facets[field].toLowerCase());
   }
 
-  // GitHub issues have no fix version: a list with only those falls back to the epic groups.
-  hasVersions() { return this.projects.some((p) => !isGithub(p)); }
-  grouping() { const v = groupBy(); return v === "version" && !this.hasVersions() ? "epic" : v; }
+  // GitHub issues have no fix version and no sprint: a list with only those falls back to the epic groups.
+  hasJira() { return this.projects.some((p) => !isGithub(p)); }
+  grouping() { const v = groupBy(); return (v === "version" || v === "sprint") && !this.hasJira() ? "epic" : v; }
 
   items() {
     const jira = this.projects.length && this.projects.every(p => !isGithub(p));
@@ -808,7 +808,7 @@ class SpaceIssues extends View {
       for (const g of groups) {
         if (left <= 0) break;
         const shown = g.rows.slice(0, left); left -= shown.length;
-        // A status or a version: a root node of the tree. `issue` is what the cursor and toggle() take.
+        // A status, a version, a sprint or an assignee: a root node of the tree. `issue` is what the cursor and toggle() take.
         if (g.node) items.push({ key: g.node.key, node: true, issue: g.node, group: g, hasKids: true, collapsed: g.collapsed, parent: null });
         else if (!g.hideHeader || mine) items.push({ key: `group-${g.id}`, group: { label: g.label ?? "Issues", count: String(g.total) } });
         items.push(...shown.map((r) => ({ key: `issue-${r.issue.key}`, data: this.data.get(r.issue.key), issue: r.issue, depth: r.depth, hasKids: r.hasKids, collapsed: r.collapsed, hidden: r.hidden, parent: r.parent })));
@@ -932,12 +932,14 @@ class SpaceIssues extends View {
     }
   }
 
-  // The root node of a status or a version: a click anywhere on it folds its issues.
+  // The root node of a status, a version, a sprint or an assignee: a click anywhere on it folds its issues.
   nodeRow(item, s) {
     const t = s.t, g = item.group;
     // A fix version: when it ships, or that it is out already.
     const due = g.date && !g.released ? dueText(g.date) : null;
-    const mark = g.category === undefined ? icon("version", g.released ? t.ansi2 : t.ansi5)
+    const mark = g.kind === "version" ? icon("version", g.released ? t.ansi2 : t.ansi5)
+      : g.kind === "sprint" ? icon("sprint", g.state === "active" ? t.accent : t.dim)
+      : g.kind === "assignee" ? avatar(g.none ? null : g.label, t, 16)
       : div().w(14).flex_none().flex().justify_center()
         .child(div().size(8).rounded(4).bg(g.category === "done" ? t.ansi2 : g.category === "indeterminate" ? t.accent : t.dim));
     return h_flex().id(item.key).h(fs.row).flex_none().pl(10).pr(10).gap(8).items_center().rounded(6).cursor_pointer().hover((x) => x.bg(t.hover))
@@ -950,7 +952,8 @@ class SpaceIssues extends View {
       .child(div().min_w(0).truncate().font_medium().child(g.label))
       .child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(fs.tiny).text_color(t.dim).child(String(g.total)))
       .when(Boolean(due), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(due.late ? t.ansi1 : due.soon ? t.ansi3 : t.muted).child(due.text)))
-      .when(Boolean(g.released), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(t.muted).child("released")));
+      .when(Boolean(g.released), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(t.muted).child("released")))
+      .when(Boolean(g.state), (e) => e.child(div().flex_none().text_size(fs.meta).text_color(g.state === "active" ? t.accent : t.muted).child(g.state)));
   }
 
   // One row from its item and the styles `render` picked once (`s`). Built once per
@@ -1926,7 +1929,7 @@ class SpaceIssues extends View {
     const presentation = h_flex().w_full().flex_wrap().gap(8).items_center().rounded(8).p(6).bg(t.surface)
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Group"))
-        .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ...(this.hasVersions() ? [["version", "Version"]] : []), ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false)))
+        .child(segmented("group", [["epic", "Epic"], ["status", "Status"], ...(this.hasJira() ? [["version", "Version"], ["sprint", "Sprint"]] : []), ["assignee", "Assignee"], ["none", "None"]], curGroup, (v) => setPref("issues", "groupBy", v), t, false, this.width < 440)))
       .child(h_flex().gap(5).items_center()
         .child(div().text_size(fs.tiny).text_color(t.muted).child("Sort"))
         .child(segmented("sort", [["rank", sortLabel("rank", "Rank")], ["key", sortLabel("key", "Key")], ["updated", sortLabel("updated", "Updated")]], curSort, (v) => {

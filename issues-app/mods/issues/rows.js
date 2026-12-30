@@ -2,6 +2,7 @@
 
 const GROUPS = [["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "No priority"]];
 const STATUS_CATEGORY_ORDER = { indeterminate: 0, new: 1, done: 2 };
+const SPRINT_ORDER = { active: 0, future: 1, closed: 2 };
 
 function priority(issue) {
   const name = issue.fields.priority?.name?.toLowerCase() ?? "";
@@ -76,7 +77,8 @@ function compareVersion(a, b) {
 // or as a flat list (`"none"`), optionally sorted inside each group (`sortBy`, `sortDir`).
 // `isCollapsed(issue)` (optional): when true for a parent, its descendants are omitted
 // and the parent row reports `hidden` (the number of hidden descendants).
-// A group by status or by version is a root node with its issues one level down: `isCollapsed`
+// Also by sprint (`"sprint"`: open, future, closed, none) and by assignee (`"assignee"`: by name, none last).
+// A group by status, version, sprint or assignee is a root node with its issues one level down: `isCollapsed`
 // gets its `node` ({ node: true, key }) too, and a collapsed group has no rows.
 export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) {
   const { groupBy = "epic", sortBy = null, sortDir = null } = opts ?? {};
@@ -124,7 +126,7 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
       if (ac !== bc) return ac - bc;
       return a.name.localeCompare(b.name);
     });
-    return ordered.map((b) => rooted({ id: `status-${b.name}`, label: b.name, category: b.category, list: b.list }));
+    return ordered.map((b) => rooted({ kind: "status", id: `status-${b.name}`, label: b.name, category: b.category, list: b.list }));
   }
 
   if (groupBy === "version") {
@@ -137,13 +139,35 @@ export function rows(issues, keep, order, isCollapsed = () => false, opts = {}) 
     }
     const ordered = [...versions.values()].sort(compareVersion);
     const place = new Map(ordered.map((v, idx) => [v.name, idx]));
-    const buckets = ordered.map((v) => ({ id: `version-${v.name}`, label: v.name, released: v.released, date: v.date, list: [] }));
-    const without = { id: "no-version", label: "No fix version", released: false, date: null, list: [] };
+    const buckets = ordered.map((v) => ({ kind: "version", id: `version-${v.name}`, label: v.name, released: v.released, date: v.date, list: [] }));
+    const without = { kind: "version", id: "no-version", label: "No fix version", released: false, date: null, list: [] };
     for (const i of list) {
       const at = Math.min(...versionsOf(i).map((v) => place.get(v.name)));
       (buckets[at] ?? without).list.push(i);
     }
     return [...buckets, without].filter((b) => b.list.length).map(rooted);
+  }
+
+  if (groupBy === "sprint" || groupBy === "assignee") {
+    const buckets = new Map();
+    for (const i of issues) {
+      if (i.parentOnly || !keep(i)) continue;
+      const own = groupBy === "sprint" ? i.sprint : i.fields.assignee;
+      const name = groupBy === "sprint" ? own?.name : own?.displayName;
+      // By id: 2 boards can have a sprint with the same name, and 2 people can have the same name.
+      const id = name ? `${groupBy}-${(groupBy === "sprint" ? own.id : own.accountId) ?? name}` : `no-${groupBy}`;
+      if (!buckets.has(id)) {
+        buckets.set(id, {
+          kind: groupBy, id, label: name || (groupBy === "sprint" ? "No sprint" : "Unassigned"), none: !name,
+          ...(groupBy === "sprint" ? { state: own?.state ?? null, start: own?.start ?? null } : {}), list: [],
+        });
+      }
+      buckets.get(id).list.push(i);
+    }
+    return [...buckets.values()].sort((a, b) => (a.none - b.none)
+      || (SPRINT_ORDER[a.state] ?? 3) - (SPRINT_ORDER[b.state] ?? 3)
+      || compareValue(a.start ?? null, b.start ?? null, a.state === "closed" ? -1 : 1)
+      || a.label.localeCompare(b.label, undefined, { numeric: true })).map(rooted);
   }
 
   const byKey = new Map(issues.map((i) => [i.key, i]));
