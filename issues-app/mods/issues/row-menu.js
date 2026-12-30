@@ -1,5 +1,5 @@
 // The right-click menu of a row of the list (issues and prs): Move (a Jira issue), Open in Jira or on
-// GitHub, Start agent or Agent review, Copy key or number, Copy branch (a pull request).
+// GitHub, Send to Pilot, Start agent or Agent review, Copy key or number, Copy branch (a pull request).
 // The mod opens itself as this popup with props { dialog: "row", mod, to, key, site, status, url,
 // open (its label), copy (the text), copyLabel, branch, jira, agent (its label, or null) }.
 // Move opens the Move menu (transition.js). The agent action goes back to the list that opened the
@@ -47,6 +47,14 @@ export class RowMenu extends View {
         openOverlay({ mod: p.mod, kind: "popup", at: this.menuAt ?? p.menuAt, width: 340, props: { dialog: "actions", mod: p.mod, ...(p.actionProps ?? {}) } });
       } },
       { id: "open", label: p.open ?? "Open", icon: "external", run: () => { close(); openUrl(p.url); } },
+      p.pilot && {
+        id: "pilot", label: p.pilot === "active" ? "In Pilot" : "Send to Pilot",
+        icon: p.pilot === "active" ? "check" : "plus", disabled: p.pilot === "active",
+        run: () => {
+          close();
+          setShared(rowAction(p.mod), { action: "pilot", to: p.to, site: p.site, key: p.key, at: Date.now() });
+        },
+      },
       p.agent && { id: "agent", label: p.agent, icon: "bot", run: () => { close(); setShared(rowAction(p.mod), { to: p.to, key: p.key, at: Date.now() }); } },
       { id: "copy", label: p.copyLabel ?? "Copy key", icon: "copy", run: copy(p.copy) },
       p.branch && { id: "branch", label: "Copy branch", icon: "pr", run: copy(p.branch) },
@@ -59,17 +67,18 @@ export class RowMenu extends View {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % items.length;
         else if (e.key === "up") this.at = (this.at + items.length - 1) % items.length;
-        else if (e.key === "enter") { items[this.at]?.run(cx); return; }
+        else if (e.key === "enter") { if (!items[this.at]?.disabled) items[this.at]?.run(cx); return; }
         else if (e.key === "escape") { closeOverlay(p.overlay); return; }
         else return;
         cx.notify();
       })
       .child(div().px(8).pt(3).pb(5).text_size(fs.tiny).text_color(t.dim).truncate().child(p.copy ?? ""))
-      .children(items.map((x, n) => h_flex().id(`row-menu-${x.id}`).h(28).px(8).gap(9).rounded(7).items_center().cursor_pointer()
+      .children(items.map((x, n) => h_flex().id(`row-menu-${x.id}`).h(28).px(8).gap(9).rounded(7).items_center()
         .when(n === this.at, (e) => e.bg(t.selected))
-        .hover((s) => s.bg(t.hover))
-        .on_mouse_down("left", (event) => { this.menuAt = event.position; })
-        .on_click((_e, cx) => x.run(cx))
+        .when(x.disabled, e => e.opacity(0.55).tooltip("Already queued or active in Pilot"))
+        .when(!x.disabled, e => e.cursor_pointer().hover(s => s.bg(t.hover))
+          .on_mouse_down("left", event => { this.menuAt = event.position; })
+          .on_click((_e, cx) => x.run(cx)))
         .child(icon(x.icon, t.muted, 14))
         .child(div().flex_1().min_w(0).truncate().child(x.label))));
   }

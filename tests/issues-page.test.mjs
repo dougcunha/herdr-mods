@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openIssuePage, prepareDescription } from "../issues-app/mods/issues/page-dialog.js";
+import { linkedIssue, openIssuePage, prepareDescription } from "../issues-app/mods/issues/page-dialog.js";
 
 const issue = { key: "ABC-1" };
 const base = { key: issue.key, list: [issue, { key: "ABC-2" }], kids: { "ABC-1": ["ABC-2"] }, repo: "demo" };
@@ -38,4 +38,18 @@ test("without a cache, retry only with the selected issue and propagate the fina
   assert.deepEqual(calls, [{ ...base, page: null }, minimal]);
   assert.throws(() => openIssuePage(open, issue, minimal, null), /failure 3/);
   assert.equal(calls.length, 3);
+});
+
+test("Jira links resolve on the current site even outside the filtered list", () => {
+  const source = { site: "one", key: "ABC-1" };
+  const parent = { key: "OTHER-2", fields: { summary: "Parent" } };
+  const local = { ...parent, site: "one", points: 3 };
+  const list = [{ ...parent, site: "two" }, local];
+  assert.equal(linkedIssue(source, parent, list), local);
+  assert.deepEqual(linkedIssue(source, parent, []), { ...parent, site: "one" });
+  assert.deepEqual(linkedIssue(source, { key: "XYZ-3", summary: "Closed" }, list),
+    { site: "one", key: "XYZ-3", fields: { summary: "Closed" } });
+  assert.equal(linkedIssue(source, source, list), null);
+  assert.equal(linkedIssue(source, {}, list), null);
+  assert.equal(list.length, 2);
 });

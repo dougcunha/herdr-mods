@@ -21,3 +21,11 @@ export function openIssuePage(open, issue, base, cached) {
     return open("issues", { ...base, list: [issue], kids: {}, page: null });
   }
 }
+
+// Linked issues may be closed, in another project or outside the current filters.
+export function linkedIssue(source, ref, list) {
+  if (!ref?.key || ref.key === source.key) return null;
+  return list.find(i => i.site === source.site && i.key === ref.key) ?? {
+    site: source.site, key: ref.key, fields: { summary: ref.summary || ref.fields?.summary || ref.key },
+  };
+}

@@ -60,3 +60,16 @@ export function peopleLabel(field, selection) {
   }
   return modesFor(field).find(m => m.id === selection.mode).name;
 }
+
+export function testerPeople(fields, ids) {
+  const people = new Map();
+  for (const id of ids) {
+    for (const user of [fields[id]].flat()) {
+      const name = user?.displayName ?? user?.value ?? user?.name ?? (typeof user === "string" ? user : "");
+      if (name) people.set(user.accountId || name, {
+        name, id: user.accountId ?? "", url: user.avatarUrls?.["48x48"] ?? "",
+      });
+    }
+  }
+  return [...people.values()];
+}

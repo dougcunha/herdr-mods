@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchesPeople, peopleOptions, peopleLabel, testerFields, testers } from "../mods/issues/people-filter.js";
+import { matchesPeople, peopleOptions, peopleLabel, testerFields, testerPeople, testers } from "../mods/issues/people-filter.js";
 
 const matchesAssignee = (assignee, me, selection) => matchesPeople({ assignee }, me, { assignee: selection });
 
@@ -40,4 +40,14 @@ test("Jira discovers tester fields by site and combines single and multiple user
   assert.ok(matchesPeople({ ...fields, testedBy: testers({ x: null }, ids) }, "a", filters));
   filters.testedBy = { mode: "people", people: [{ id: "b" }] };
   assert.ok(matchesPeople(fields, "a", filters));
+});
+
+test("issue details retain each tester's avatar and support missing pictures", () => {
+  const alex = { ...users[1], avatarUrls: { "48x48": "alex.png" } };
+  const sam = { accountId: "s", displayName: "Sam" };
+  assert.deepEqual(testerPeople({ x: alex, y: [alex, sam] }, ["x", "y"]), [
+    { name: "Alex", id: "a", url: "alex.png" },
+    { name: "Sam", id: "s", url: "" },
+  ]);
+  assert.deepEqual(testerPeople({ x: null }, ["x"]), []);
 });
