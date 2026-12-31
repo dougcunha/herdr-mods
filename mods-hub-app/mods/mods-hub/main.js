@@ -15,12 +15,12 @@ import { withDialog } from "./resizable-dialog.js";
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, InputState } from "gpui-base";
-import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, settings } from "herdr";
+import { theme, props, run, notify, closeOverlay, knownAgents, panes, appHome, nextCommand, pickFolder, exec, window, settings, home, shared, readTextFile } from "herdr";
 import { loadEnvNames } from "./checks.js";
 import { loadPlugins } from "./plugins.js";
 import { tint } from "./ui.js";
 import { actionOf, chordOf, bindKey } from "./keys.js";
-import { optionsOf, readField, writeField, sameFolder, normFolder } from "./fields.js";
+import { optionsOf, readField, writeField, sameFolder, normFolder, parseRepoSlug } from "./fields.js";
 import {
   MOD, REPO, CHECK_EVERY, icon, channel, stateMatchesChannel, buildUpdateTask,
   download, downloadNotes, downloadNotesIndex, downloadReadme, noteVersions, compareVersions, canReturnToStable, installedVersion, readRecord,
@@ -269,6 +269,7 @@ class ModsUpdate extends View {
     this.keyAsk = null; // { action, chord, other }: the new keys run another action now
     this.keyError = null;
     this.inputs = new Map(); // field id -> InputState of a text field
+    this.cloneBusy = null; // field/row key while cloning a Catalog into the home cache
     this.query = ""; // the text of the filter field, in lower case
     this.search = InputState.new({ placeholder: "Filter the settings of all mods" });
     this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); cx.notify(); });
@@ -588,12 +589,72 @@ class ModsUpdate extends View {
     }
   }
 
+  cacheRootFor(f) {
+    const primary = String(shared("power-dock.primaryAppHome") || appHome()).replace(/\\/g, "/").replace(/\/+$/, "");
+    return `${primary}/cache/${f.cacheSubdir || "skill-bundles"}`;
+  }
+
+  /** Clones a GitHub Catalog into `cacheRoot/<slug>` unless it is already there. Never touches existing custom folders. */
+  async cloneToCache(slug, cacheRoot, gitUrl = "") {
+    const dir = `${cacheRoot}/${slug}`;
+    if ((await readTextFile(`${dir}/bundles.yaml`).catch(() => null)) !== null) return { dir, already: true };
+    const head = await exec("git", ["-C", dir, "rev-parse", "--git-dir"], { timeout: 15000 }).catch(() => ({ code: -1 }));
+    if (head.code === 0) return { error: `${dir} is already a Git clone without bundles.yaml. Is ${slug} a Catalog?` };
+    const useGh = !gitUrl && (await exec("gh", ["auth", "status"], { timeout: 15000 }).catch(() => ({ code: -1 }))).code === 0;
+    const r = useGh
+      ? await exec("gh", ["repo", "clone", slug, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: errorText(e) }))
+      : await exec("git", ["clone", "--", gitUrl || `git@github.com:${slug}.git`, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: errorText(e) }));
+    if (r.code !== 0) {
+      const msg = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.trim().split(/\r?\n/).filter((l) => l.trim()).slice(-4).join("\n");
+      return { error: msg || "Clone failed." };
+    }
+    if ((await readTextFile(`${dir}/bundles.yaml`).catch(() => null)) === null) return { error: `${slug} has no bundles.yaml at its root.` };
+    return { dir, already: false };
+  }
+
+  /** Adds a folder-map row backed by the home cache clone, cloning it first when needed. */
+  addMapCached(f, id, cx) {
+    if (this.cloneBusy) return;
+    const input = this.inputs.get(id);
+    const raw = String(input?.value?.() ?? "").trim();
+    if (!raw) {
+      notify({ title: "Write the repository first.", body: f.placeholder ?? f.label, level: "info" });
+      return;
+    }
+    const slug = f.repoName ? parseRepoSlug(raw) : raw;
+    if (!slug) {
+      notify({ title: "Invalid repository", body: "Write owner/name (or a GitHub URL).", level: "error" });
+      return;
+    }
+    this.cloneBusy = `${id}:add`;
+    cx.notify();
+    const cacheRoot = this.cacheRootFor(f);
+    cx.spawn(async (cx) => {
+      const res = await this.cloneToCache(slug, cacheRoot);
+      this.cloneBusy = null;
+      if (res.error) {
+        notify({ title: `Could not clone ${slug}`, body: res.error, level: "error", timeout: 10000 });
+      } else {
+        const rows = readField(f).filter((r) => r.name.toLowerCase() !== slug.toLowerCase());
+        writeField(f, [...rows, { name: slug, folder: "" }]);
+        input?.set_value?.("");
+        notify({ title: res.already ? "Catalog added (home cache)" : "Cloned to home cache", body: res.dir, level: "success", timeout: 8000 });
+      }
+      cx.notify();
+    });
+  }
+
   /** A folder-map field: adds the row { name of the text field, picked folder }. A row with that name is replaced. */
   addMapRow(f, id, cx) {
     const input = this.inputs.get(id);
-    const name = String(input?.value?.() ?? "").trim();
-    if (!name) {
+    const raw = String(input?.value?.() ?? "").trim();
+    if (!raw) {
       notify({ title: "Write the name first.", body: f.placeholder ?? f.label, level: "info" });
+      return;
+    }
+    const name = f.repoName ? parseRepoSlug(raw) : raw;
+    if (!name) {
+      notify({ title: "Invalid repository", body: "Write owner/name (or a GitHub URL).", level: "error" });
       return;
     }
     cx.spawn(async (cx) => {
@@ -602,6 +663,82 @@ class ModsUpdate extends View {
       const rows = readField(f).filter((r) => r.name.toLowerCase() !== name.toLowerCase());
       writeField(f, [...rows, { name, folder: normFolder(dir) }]);
       input.set_value?.("");
+      cx.notify();
+    });
+  }
+
+  /** Picks or replaces the local folder of an existing folder-map row while keeping row order. */
+  setMapRowFolder(f, rowName, cx) {
+    cx.spawn(async (cx) => {
+      const dir = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+      if (!dir) return;
+      const folder = normFolder(dir);
+      const rows = readField(f).map((r) => (r.name.toLowerCase() === rowName.toLowerCase() ? { ...r, folder } : r));
+      writeField(f, rows);
+      cx.notify();
+    });
+  }
+
+  /** Switches a folder-map row to the home cache clone without changing the previous local folder. */
+  useMapRowCache(f, id, row, cx) {
+    if (this.cloneBusy) return;
+    const slug = parseRepoSlug(row.name);
+    if (!slug) {
+      notify({ title: "Invalid Catalog name", body: "Write the Catalog name as owner/name to clone it into the home cache.", level: "error" });
+      return;
+    }
+    this.cloneBusy = `${id}:${row.name.toLowerCase()}`;
+    cx.notify();
+    const cacheRoot = this.cacheRootFor(f);
+    cx.spawn(async (cx) => {
+      const res = await this.cloneToCache(slug, cacheRoot);
+      this.cloneBusy = null;
+      if (res.error) {
+        notify({ title: `Could not clone ${slug}`, body: res.error, level: "error", timeout: 10000 });
+      } else {
+        const rows = readField(f).map((r) => (r.name.toLowerCase() === row.name.toLowerCase() ? { name: slug, folder: "" } : r));
+        writeField(f, rows);
+        notify({
+          title: `Switched ${slug} to home cache`,
+          body: `Cloned to ${res.dir}. Your previous folder was not changed — use Link all in Skill Bundles to relink projects.`,
+          level: "success",
+          timeout: 12000,
+        });
+      }
+      cx.notify();
+    });
+  }
+
+  /** Clones the default Catalog into the home cache and clears the custom folder text field. */
+  useTextFieldCache(f, id, cx) {
+    if (this.cloneBusy) return;
+    const slug = f.homeCacheKey ? parseRepoSlug(shared(f.homeCacheKey)) : null;
+    if (!slug) {
+      writeField(f, "");
+      this.inputs.get(id)?.set_value?.("");
+      notify({ title: "Cleared custom clone folder", level: "info" });
+      cx.notify();
+      return;
+    }
+    this.cloneBusy = id;
+    cx.notify();
+    const cacheRoot = this.cacheRootFor(f);
+    const gitUrl = f.gitUrlKey ? String(shared(f.gitUrlKey) ?? "").trim() : "";
+    cx.spawn(async (cx) => {
+      const res = await this.cloneToCache(slug, cacheRoot, gitUrl);
+      this.cloneBusy = null;
+      if (res.error) {
+        notify({ title: `Could not clone ${slug}`, body: res.error, level: "error", timeout: 10000 });
+      } else {
+        writeField(f, "");
+        this.inputs.get(id)?.set_value?.("");
+        notify({
+          title: `Switched ${slug} to home cache`,
+          body: `Using ${res.dir}. Your previous folder was not changed — use Link all in Skill Bundles to relink projects.`,
+          level: "success",
+          timeout: 12000,
+        });
+      }
       cx.notify();
     });
   }

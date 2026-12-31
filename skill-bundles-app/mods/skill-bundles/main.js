@@ -21,7 +21,7 @@ import { withDialog, openOverlay } from "./resizable-dialog.js";
 
 import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
-import { theme, props, shared, setShared, focused, spaces, panes, notify, run, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
+import { theme, props, shared, setShared, focused, spaces, panes, notify, run, nextCommand, settings, closeOverlay, knownAgents, window, home } from "herdr";
 import * as C from "./catalog.js";
 import { writeFileOn } from "./remote.js";
 import { formatManifest, sameRepo, withSource, withSkills, withoutSource, orderBundles } from "./manifest.js";
@@ -84,6 +84,17 @@ function location() {
 /** True when 2 Catalog names ("owner/name") are the same. Null and "" are the same: no Catalog. */
 const sameSlug = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
 const samePath = (a, b) => String(a ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === String(b ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const normPath = (p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/([^:/])\/+$/, "$1");
+const isInsideHome = (folder, homeDir) => {
+  const raw = String(folder ?? "").trim();
+  const base = String(homeDir ?? "").trim();
+  if (!raw || !base) return true;
+  if (raw === "~" || raw.startsWith("~/") || raw.startsWith("~\\")) return true;
+  let f = normPath(raw);
+  let h = normPath(base);
+  if (/^[a-z]:/i.test(h)) { f = f.toLowerCase(); h = h.toLowerCase(); }
+  return f === h || f.startsWith(`${h}/`);
+};
 const projectKey = (machine, root) => `${machine ?? ""}|${root}`;
 
 const baseName = (p) => String(p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
@@ -1449,6 +1460,7 @@ class SkillBundles extends View {
       work: ready ? toLink(p.rows).length + toRemove(p.rows).length + (p.info?.retired ?? 0) + (p.info?.skillsIndexStale ? 1 : 0) : 0,
       pending: ready ? pending(p.counts) : 0,
       cloneNote: this.cloneNote(),
+      cloneOutsideHome: Boolean(!this.on && this.cat.state === "ready" && this.cat.own && this.cat.dir && !isInsideHome(this.cat.dir, home())),
       fixes: this.cloneFixes(),
       waiting: this.waiting(),
       collapsed: this.collapsed,

@@ -10,8 +10,10 @@
 //   number      min, max, step, scale? (shown = stored / scale), unit?
 //   text        placeholder?, env?: a pattern (RegExp, any case). The variables of the environment with a matching name
 //               show above the field; a click writes the name (never the value) into it. See checks.js.
+//               homeWarn?, homeCacheKey?, gitUrlKey?, cacheSubdir?: warn when outside home and offer cloning to cache.
 //   folder-list (an array of folders with forward slashes)
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field
+//               optionalFolder?, repoName?, homeWarn?, cacheSubdir?: allow empty folder (home cache) and warn outside home.
 //   plugin-list the plugins of a mod that has a local Node helper: a switch, Update and Remove for each one, and Add.
 //               helper: { data, server } (see helper-client.js). The helper answers plugins.list, plugins.inspect,
 //               plugins.install, plugins.discard, plugins.enable and plugins.remove. It has no shared() key.
@@ -23,6 +25,9 @@
 //               dialog and does not run the command: a command of a mod fails when no copy of it is on screen.
 
 import { shared, setShared } from "herdr";
+import { sameFolder, normFolder, isInsideHome, parseRepoSlug, normalizeFolderMap } from "./paths.js";
+
+export { sameFolder, normFolder, isInsideHome, parseRepoSlug, normalizeFolderMap };
 
 export const TYPES = ["bool", "enum", "number", "text", "folder-list", "folder-map", "key", "action", "plugin-list", "test"];
 
@@ -71,7 +76,7 @@ export function readField(f) {
     case "folder-list":
       return Array.isArray(v) ? v.filter((p) => typeof p === "string") : [];
     case "folder-map":
-      return Array.isArray(v) ? v.filter((r) => r && typeof r.name === "string" && r.name && typeof r.folder === "string" && r.folder) : [];
+      return normalizeFolderMap(v, { optionalFolder: Boolean(f.optionalFolder) });
     default:
       return v;
   }
@@ -99,8 +104,3 @@ export function writeField(f, value) {
   else obj[f.path] = v;
   setShared(f.key, obj);
 }
-
-/** Folders in one form, to compare them. */
-export const sameFolder = (p) => String(p || "").replace(/\\/g, "/").replace(/([^:/])\/+$/, "$1").toLowerCase();
-/** A folder as it is saved: forward slashes, no trailing slash (a drive root keeps it). */
-export const normFolder = (p) => String(p || "").trim().replace(/\\/g, "/").replace(/([^:/])\/+$/, "$1");

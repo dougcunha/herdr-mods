@@ -17,16 +17,24 @@
       "type": "text",
       "key": "skill-bundles.clone",
       "default": "",
+      "homeWarn": true,
+      "homeCacheKey": "skill-bundles.catalog",
+      "gitUrlKey": "skill-bundles.gitUrl",
+      "cacheSubdir": "skill-bundles",
       "label": "Your own clone of the default Catalog (optional)",
-      "hint": "A folder with your own clone of the default Catalog. The projects link to this folder, so they see its branch and also its changes that are not committed. The mod pulls it (git pull --ff-only) each time it fetches the Catalog, when it has no changes. When the mod cannot pull it, the panel says why and shows buttons (stash, discard, push, commit with an agent). Empty: the mod keeps a clone of its own. For a project on another machine, the mod uses this setting of the Herdr app of that machine, not of this computer.",
+      "hint": "A folder with your own clone of the default Catalog. Leave empty to use the home cache clone (~/.config/herdr-app/cache/skill-bundles/), which is recommended for Antigravity (agy) on Windows. With your own clone, projects link to that folder and see its branch and uncommitted changes; the mod pulls it (git pull --ff-only) on fetch when clean. For a project on another machine, the mod uses this setting of the Herdr app of that machine.",
       "placeholder": "D:/repos/agent-skills"
     },
     {
       "id": "clones",
       "type": "folder-map",
       "key": "skill-bundles.clones",
-      "label": "Your own clones of other Catalogs (optional)",
-      "hint": "One row for each Catalog: its name (owner/name) and the folder of your own clone of it. A project whose skills.yaml names that Catalog (catalog: owner/name) links to this folder, and the Bundle picker of a project without skills.yaml offers the Catalogs of this table. A Catalog without a row gets a clone of the mod. A row for the default Catalog wins over the setting above. For a project on another machine, the mod uses the table of the Herdr app of that machine.",
+      "optionalFolder": true,
+      "repoName": true,
+      "homeWarn": true,
+      "cacheSubdir": "skill-bundles",
+      "label": "Other Catalogs (optional)",
+      "hint": "Add extra Catalogs by owner/name (cloned automatically into ~/.config/herdr-app/cache/skill-bundles/, recommended for Antigravity on Windows) or pick a custom local folder. A project whose skills.yaml names that Catalog (catalog: owner/name) links to it, and the Bundle picker of a project without skills.yaml offers these Catalogs. A row for the default Catalog wins over the setting above. For a project on another machine, the mod uses the table of the Herdr app of that machine.",
       "placeholder": "owner/name of the Catalog"
     },
     {

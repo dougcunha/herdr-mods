@@ -4,12 +4,12 @@ import { openOverlay } from "./resizable-dialog.js";
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
-import { appHome, notify, playSound, run } from "herdr";
+import { appHome, home, notify, playSound, run } from "herdr";
 import { envNames, renderTest } from "./checks.js";
 import { boundKeys, prettyKeys } from "./keys.js";
 import { renderPlugins } from "./plugins.js";
-import { optionsOf, readField, writeField, sameFolder } from "./fields.js";
-import { emptyState, ico, kbd, keepFocus, searchBox, segmented, stepper, textButton, tint, toggle } from "./ui.js";
+import { optionsOf, readField, writeField, sameFolder, isInsideHome } from "./fields.js";
+import { emptyState, ico, kbd, keepFocus, pill, searchBox, segmented, stepper, textButton, tint, toggle } from "./ui.js";
 
 /** The width of the fields from which they show in 2 columns. */
 const TWO_COLUMNS = 760;
@@ -110,6 +110,16 @@ function fieldCard(t, view, section, f, i) {
     .when(wide, (el) => el.child(f.type === "enum" ? h_flex().w_full().child(control) : control));
 }
 
+const OUTSIDE_HOME_MSG = "Outside your home folder — Antigravity (agy) cannot discover linked skills from here unless this folder is also added as a workspace.";
+
+function homeWarning(t, message, buttons) {
+  return v_flex().w_full().gap(6).p(8).rounded(6).bg(tint(t.blocked, "14")).border_1().border_color(tint(t.blocked, "55"))
+    .child(h_flex().w_full().gap(7).items_start()
+      .child(ico("alert", 13, t.blocked))
+      .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.foreground).child(message)))
+    .child(h_flex().gap(6).flex_wrap().children(buttons));
+}
+
 /** The control of a field. */
 function fieldControl(t, view, id, f) {
   switch (f.type) {
@@ -137,19 +147,28 @@ function fieldControl(t, view, id, f) {
         .border_color(t.input).cursor_text().on_mouse_down("left", keepFocus)
         .child(Input.new(input).h_full().flex_1().min_w(0).text_size(12));
       const found = envNames(f);
-      if (!found.length) return box;
+      const val = readField(f);
+      const outside = Boolean(f.homeWarn && val.trim() && !isInsideHome(val, home()));
+      if (!found.length && !outside) return box;
       return v_flex().w_full().gap(7)
-        .child(h_flex().w_full().gap(6).items_center().flex_wrap()
+        .when(found.length > 0, (el) => el.child(h_flex().w_full().gap(6).items_center().flex_wrap()
           .child(div().text_size(11.5).text_color(t.dim).child("Found:"))
           .children(found.map((name) => {
-            const on = readField(f) === name;
+            const on = val === name;
             return h_flex().id(`${id}-env-${name}`).h(22).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5)
               .border_1().border_color(on ? tint(t.accent, "66") : t.border).bg(on ? tint(t.accent, "2e") : t.popover)
               .text_color(on ? t.accent : t.foreground).hover((st) => st.bg(on ? tint(t.accent, "40") : t.hover))
               .on_click((_e, cx) => { input.set_value(name); writeField(f, name); cx.notify(); })
               .child(ico(on ? "check" : "plus", 11, on ? t.accent : t.muted)).child(name);
-          })))
-        .child(box);
+          }))))
+        .child(box)
+        .when(outside, (el) => el.child(homeWarning(t, OUTSIDE_HOME_MSG, [
+          textButton(t, `${id}-use-cache`, "Use home cache", (cx) => view.useTextFieldCache(f, id, cx), {
+            tone: "primary",
+            icon: "download",
+            busy: view.cloneBusy === id,
+          }),
+        ])));
     }
     case "test": return renderTest(t, id, f);
     case "plugin-list": return renderPlugins(t, view, id, f);
@@ -169,23 +188,51 @@ function fieldControl(t, view, id, f) {
     case "folder-map": {
       const rows = readField(f);
       const input = view.inputs.get(id);
+      const userHome = home();
+      const cacheSub = f.cacheSubdir || "skill-bundles";
       const native = (p) => p.replace(/\//g, appHome().includes("\\") ? "\\" : "/");
-      return v_flex().w_full().gap(4)
-        .children(rows.map((r, i) => h_flex().w_full().min_h(38).px(8).gap(8).items_center().rounded(6)
-          .bg(t.popover).border_1().border_color(t.border)
-          .child(div().w(150).flex_none().truncate().text_size(12).font_medium().child(r.name))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(native(r.folder)))
-          .child(textButton(t, `${id}-rm-${i}`, "Remove", (cx) => {
-            writeField(f, rows.filter((x) => x.name.toLowerCase() !== r.name.toLowerCase()));
-            cx.notify();
-          }))))
-        .when(!rows.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No row.")))
+      return v_flex().w_full().gap(6)
+        .children(rows.map((r, i) => {
+          const outside = Boolean(f.homeWarn && r.folder && !isInsideHome(r.folder, userHome));
+          const busyKey = `${id}:${r.name.toLowerCase()}`;
+          return v_flex().w_full().gap(6)
+            .child(h_flex().w_full().min_h(38).px(8).gap(8).items_center().rounded(6)
+              .bg(t.popover).border_1().border_color(outside ? tint(t.blocked, "55") : t.border)
+              .child(div().w(165).flex_none().truncate().text_size(12).font_medium().child(r.name))
+              .child(!r.folder
+                ? h_flex().flex_1().min_w(0).gap(6).items_center()
+                  .child(pill("Home cache", t.ansi2))
+                  .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(`~/.config/herdr-app/cache/${cacheSub}/${r.name}`))
+                : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).tooltip(native(r.folder)).child(native(r.folder)))
+              .when(Boolean(f.optionalFolder && !r.folder), (el) => el.child(textButton(t, `${id}-folder-${i}`, "Custom folder…", (cx) => view.setMapRowFolder(f, r.name, cx), { icon: "folder" })))
+              .child(textButton(t, `${id}-rm-${i}`, "Remove", (cx) => {
+                writeField(f, rows.filter((x) => x.name.toLowerCase() !== r.name.toLowerCase()));
+                cx.notify();
+              })))
+            .when(outside, (el) => el.child(homeWarning(t, OUTSIDE_HOME_MSG, [
+              textButton(t, `${id}-cache-${i}`, "Use home cache", (cx) => view.useMapRowCache(f, id, r, cx), {
+                tone: "primary",
+                icon: "download",
+                busy: view.cloneBusy === busyKey,
+              }),
+              textButton(t, `${id}-pick-${i}`, "Pick folder…", (cx) => view.setMapRowFolder(f, r.name, cx), { icon: "folder" }),
+            ])));
+        }))
+        .when(!rows.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(f.optionalFolder ? "No other Catalog." : "No row.")))
         .child(h_flex().w_full().pt(2).gap(8).items_center()
           .child(input
             ? h_flex().id(`${id}-box`).flex_1().min_w(0).h(30).px(10).items_center().rounded(7).bg(t.popover).border_1()
               .border_color(t.input).cursor_text().on_mouse_down("left", keepFocus).child(Input.new(input).h_full().flex_1().min_w(0).text_size(12))
             : div().flex_1().text_size(12).text_color(t.dim).child("Loading…"))
-          .child(textButton(t, `${id}-add`, "Add folder…", (cx) => view.addMapRow(f, id, cx), { tone: "primary", icon: "plus" })));
+          .when(Boolean(f.optionalFolder), (el) => el
+            .child(textButton(t, `${id}-add-cache`, "Add (home cache)", (cx) => view.addMapCached(f, id, cx), {
+              tone: "primary",
+              icon: "plus",
+              busy: view.cloneBusy === `${id}:add`,
+            }))
+            .child(textButton(t, `${id}-add-folder`, "Custom folder…", (cx) => view.addMapRow(f, id, cx), { icon: "folder" })))
+          .when(!f.optionalFolder, (el) => el
+            .child(textButton(t, `${id}-add`, "Add folder…", (cx) => view.addMapRow(f, id, cx), { tone: "primary", icon: "plus" }))));
     }
     case "key": {
       const bound = boundKeys(f.action);

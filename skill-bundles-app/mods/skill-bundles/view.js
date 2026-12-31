@@ -165,6 +165,7 @@ function catalogLine(t, m) {
   const notes = [];
   if (c.channel?.missingBranch) notes.push([t.ansi3, fill(m.str.channelMissing, { branch: c.channel.missingBranch })]);
   if (c.ref?.branch) notes.push([t.accent, fill(m.str.branchWarn, { branch: c.ref.branch })]);
+  if (m.cloneOutsideHome) notes.push([t.ansi3, m.str.cloneOutsideHome]);
   if (m.cloneNote) notes.push([t.ansi3, m.cloneNote]);
   if (c.fetchError) notes.push([t.ansi3, c.fetchError.split("\n").pop()]);
   if (m.settingSlug && c.catalog.repo && c.catalog.repo.toLowerCase() !== m.settingSlug.toLowerCase()) {
@@ -177,12 +178,13 @@ function catalogLine(t, m) {
   const at = fill(m.str.catalogAt, { repo: c.catalog.repo, commit: c.commit || "?" }) + chTag + (c.own ? ` · ${m.str.ownClone}` : "");
   const busy = Boolean(m.job);
   const missingSwitch = Boolean(c.channel?.missingBranch && !c.own);
-  if (!notes.length && !m.fixes.length && !p?.info?.oldGitignore && !missingSwitch) return null;
+  if (!notes.length && !m.fixes.length && !p?.info?.oldGitignore && !missingSwitch && !m.cloneOutsideHome) return null;
   return v_flex().flex_none().px(12).py(6).gap(3).border_b(1).border_color(t.border).text_size(11)
     .child(div().truncate().text_color(t.dim).child(at))
     .children(notes.map(([color, text]) => div().text_color(color).child(text)))
-    .when(missingSwitch || m.fixes.length > 0, (e) => e.child(h_flex().pt(3).gap(6).flex_wrap()
+    .when(missingSwitch || m.fixes.length > 0 || m.cloneOutsideHome, (e) => e.child(h_flex().pt(3).gap(6).flex_wrap()
       .when(missingSwitch, (x) => x.child(button(t, "sb-channel-reset", fill(m.str.channelSwitchDefault, { channel: c.channel.defaultLabel || c.channel.defaultBranch || "default" }), (cx) => m.a.switchChannel(null, cx), { kind: "primary", disabled: busy })))
+      .when(Boolean(m.cloneOutsideHome), (x) => x.child(button(t, "sb-outside-settings", m.str.openSettings, () => m.a.settings(), { disabled: busy })))
       .children(m.fixes.map((f) => button(t, `sb-fix-${f.id}`, f.label, f.run, { kind: f.kind, disabled: busy, tip: f.tip })))))
     .when(Boolean(p?.info?.oldGitignore), (e) => e.child(h_flex().pt(3).gap(8).items_center()
       .child(div().flex_1().min_w(0).text_color(t.dim).child(m.str.oldGitignore))
