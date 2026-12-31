@@ -288,7 +288,7 @@ export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting
   return null;
 }
 
-export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps = [], confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onRunAgain, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
+export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps = [], confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onOpenOrchestrator, orchestratorReady = false, onStart, onRunAgain, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
   const counts = batchCounts(batch);
   const noTasks = counts.total === 0;
   const timeRange = formatBatchTimeRange(batch);
@@ -326,6 +326,13 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps 
         tip: gaps.length ? `Fill the execution strategy first\n${describeGaps(gaps)}` : "Run deterministically with zero idle LLM cost",
       }));
   }
+  const openOrchestrator = () => btn(t, "open-orch", "Orchestrator", onOpenOrchestrator, {
+    icon: "bot",
+    disabled: !orchestratorReady,
+    tip: orchestratorReady
+      ? "Show the Orchestrator agent. A closed session opens again."
+      : `No session id was saved for this Orchestrator. Search Session Hub for ${batch.id}.`,
+  });
   if (batch.status === "running") {
     return h_flex().flex_none().min_w(0).px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
       .child(pill(t, `${counts.running} running`, t.accent))
@@ -338,7 +345,8 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps 
           .child(div().text_size(11).text_color(t.dim).child(timeRange.short)),
       ))
       .child(div().flex_1())
-      .child(div().text_size(11).text_color(t.dim).child(batch.executionMode === "orchestrator" ? "Orchestrator mode" : "Supervisor active in status bar"));
+      .child(div().text_size(11).text_color(t.dim).child(batch.executionMode === "orchestrator" ? "Orchestrator mode" : "Supervisor active in status bar"))
+      .when(Boolean(batch.orchestrator), (e) => e.child(openOrchestrator()));
   }
   return h_flex().flex_none().min_w(0).px(14).py(8).gap(8).items_center().border_b_1().border_color(t.border).bg(t.surface)
     .child(pill(t, `${counts.done}/${counts.total} done`, t.ansi2))
@@ -349,6 +357,7 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps 
         .child(div().text_size(11).text_color(t.dim).child(timeRange.short)),
     ))
     .child(div().flex_1())
+    .when(Boolean(batch.orchestrator), (e) => e.child(openOrchestrator()))
     .when(batch.tasks.length > 0, (e) => e.child(btn(t, "run-again", "Run again", onRunAgain, { kind: "primary", tip: "Copy all tasks into a new draft for review" })))
     .child(btn(t, "clean-merged", "Clean merged", onCleanMerged, { icon: "trash", tip: "Remove clean, merged Pilot-created worktrees and local branches" }))
     .when(!batch.archived, (e) => e.child(

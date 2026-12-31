@@ -4,7 +4,7 @@ import { withDialog, openOverlay } from "./resizable-dialog.js";
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, checking, closeOverlay, nextCommand, notify, run, spaces, panes, hc, home } from "herdr";
+import { theme, props, shared, setShared, checking, closeOverlay, nextCommand, notify, run, spaces, panes, terminals, hc, home } from "herdr";
 import { worktrees } from "./core.js";
 import {
   KEY_PILOT_INBOX, KEY_PILOT_STATUS, KEY_PILOT_FOCUS, KEY_PILOT_REV, KEY_PILOT_REPORT_RUN,
@@ -23,7 +23,8 @@ import { nextFallbackProfile } from "./fallback-model.js";
 import { tickSupervisor, drainInbox } from "./supervisor.js";
 import { getStrategyRun, startStrategyRun, pollStrategyRun, cancelStrategyRun, discardStrategyRun } from "./strategy.js";
 import { computeStrategyDiff, applyChangesToBatch, strategyGaps, describeGaps } from "./strategy-model.js";
-import { launchOrchestrator } from "./orchestrator.js";
+import { launchOrchestrator, reopenOrchestrator } from "./orchestrator.js";
+import { findOrchestratorTerminal } from "./orchestrator-model.js";
 import { SkillCheck } from "./skill-check.js";
 import { planChoices } from "./skill-check-model.js";
 import { skillParams } from "./skill-launch.js";
@@ -690,6 +691,23 @@ class Pilot extends View {
     });
   }
 
+  openOrchestrator(batch, cx) {
+    if (this.demo || this.openingOrchestrator) return;
+    this.openingOrchestrator = true;
+    cx.spawn(async (scx) => {
+      try {
+        await reopenOrchestrator({ batchId: batch.id, cx: scx });
+        await this.reload(scx);
+        scx.notify();
+        closeDialog();
+      } catch (e) {
+        notify({ title: "Could not open the Orchestrator", body: String(e?.message ?? e).slice(0, 240), level: "error", timeout: 6000 });
+      } finally {
+        this.openingOrchestrator = false;
+      }
+    });
+  }
+
   // Note: Parameter is named `rcx` so no inner click callback can accidentally close over an expired render context.
   render(rcx) {
     if (kitOff()) return offView();
@@ -1097,6 +1115,8 @@ class Pilot extends View {
             onAiFast: (cx) => this.runStrategy(batch, "fast", cx),
             onAiDeep: (cx) => this.runStrategy(batch, "deep", cx),
             onOrchestrator: (cx) => this.startBatch(batch, cx, "orchestrator"),
+            onOpenOrchestrator: (cx) => this.openOrchestrator(batch, cx),
+            orchestratorReady: Boolean(batch.orchestrator?.sessionId || findOrchestratorTerminal(terminals() ?? [], batch.orchestrator)),
             onRunAgain: (cx) => this.openRerun(batch, cx),
             onStart: (cx) => this.startBatch(batch, cx, "deterministic"),
             onCleanMerged: (cx) => cx.spawn(async (scx) => {

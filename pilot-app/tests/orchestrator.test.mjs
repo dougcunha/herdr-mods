@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief } from "../mods/pilot/orchestrator-model.js";
+import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief, resumeArgs, canPresetSession, findOrchestratorTerminal, capturedSession } from "../mods/pilot/orchestrator-model.js";
 import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
 
 test("resolveAgentRunArgv picks installed match or clean fallback binary", () => {
@@ -107,4 +107,42 @@ test("buildOrchestratorBrief enables PR auto-merge only for dedicated or last sh
   assert.match(brief, /Auto-merge PR: NO \(shared worktree has later task\(s\): WIN-2\)/);
   assert.match(brief, /Auto-merge PR: YES \(last task sharing this worktree\)/);
   assert.match(brief, /Auto-merge PR: YES \(dedicated worktree\)/);
+});
+
+const orch = { sessionId: "abc", terminalAddress: "t1", provider: "claude", folder: "C:/data/pilot" };
+const term = (patch = {}) => ({ address: "t1", state: "live", status: "done", cwd: "C:\\data\\pilot", labels: {}, ...patch });
+
+test("resumeArgs covers the providers that can resume", () => {
+  assert.deepEqual(resumeArgs("claude", "s1"), ["--resume", "s1"]);
+  assert.deepEqual(resumeArgs("codex", "s1"), ["resume", "s1"]);
+  assert.deepEqual(resumeArgs("antigravity", "s1"), ["--conversation", "s1"]);
+  assert.deepEqual(resumeArgs("opencode", "s1"), ["--session", "s1"]);
+  assert.equal(resumeArgs("copilot", "s1"), null);
+  assert.equal(resumeArgs("claude", ""), null);
+});
+
+test("canPresetSession is for Claude without a resume flag", () => {
+  assert.equal(canPresetSession("claude", ["--model", "opus"]), true);
+  assert.equal(canPresetSession("claude", ["--continue"]), false);
+  assert.equal(canPresetSession("codex", []), false);
+});
+
+test("findOrchestratorTerminal wants a live agent and prefers the session label", () => {
+  assert.equal(findOrchestratorTerminal([term()], orch).address, "t1");
+  assert.equal(findOrchestratorTerminal([term({ state: "finished" })], orch), null);
+  assert.equal(findOrchestratorTerminal([term({ status: undefined })], orch), null, "a bare shell");
+  assert.equal(findOrchestratorTerminal([term({ cwd: "D:/other" })], orch), null);
+  const again = term({ address: "t9", labels: { "resume.session": "abc" } });
+  assert.equal(findOrchestratorTerminal([term(), again], orch).address, "t9");
+  assert.equal(findOrchestratorTerminal([term()], null), null);
+});
+
+test("capturedSession takes a new label of the same agent only", () => {
+  const labels = (session, agent = "claude") => term({ labels: { "resume.session": session, "resume.agent": agent } });
+  assert.deepEqual(capturedSession([labels("new")], orch), { sessionId: "new", provider: "claude" });
+  assert.deepEqual(capturedSession([labels("x", "codex")], { terminalAddress: "t1" }), { sessionId: "x", provider: "codex" });
+  assert.equal(capturedSession([labels("abc")], orch), null);
+  assert.equal(capturedSession([labels("new", "codex")], orch), null);
+  assert.equal(capturedSession([term()], orch), null, "an empty label keeps the saved id");
+  assert.equal(capturedSession([labels("new")], null), null);
 });

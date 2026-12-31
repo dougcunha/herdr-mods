@@ -75,6 +75,56 @@ export function resolveAgentRunArgv(installedAgents = [], wantKey = "claude") {
   return { matchedKey: normalized, argv: [...(FALLBACK_BINS[normalized] ?? [normalized])] };
 }
 
+const RESUME_ARGS = {
+  claude: (id) => ["--resume", id],
+  codex: (id) => ["resume", id],
+  agy: (id) => ["--conversation", id],
+  opencode: (id) => ["--session", id],
+};
+
+const providerKey = (p) => {
+  const k = String(p ?? "").trim().toLowerCase();
+  return k === "antigravity" ? "agy" : k;
+};
+const folderKey = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+/** The arguments that open a session again, or null for a provider that Pilot cannot resume. */
+export function resumeArgs(provider, sessionId) {
+  const make = RESUME_ARGS[providerKey(provider)];
+  return make && sessionId ? make(String(sessionId)) : null;
+}
+
+/** True when Pilot can give the new session its id: only Claude takes one, and not with a flag that resumes. */
+export function canPresetSession(provider, args = []) {
+  if (providerKey(provider) !== "claude") return false;
+  return !args.some((a) => /^(--resume|-r|--continue|-c|--session-id|--from-pr)(=|$)/.test(String(a)));
+}
+
+/**
+ * The terminal where the Orchestrator agent runs now, or null. Agent Resume writes the session id on it, so a
+ * session that someone else opened again counts too. A shell without an agent does not count.
+ */
+export function findOrchestratorTerminal(terminals = [], orchestrator = null) {
+  if (!orchestrator) return null;
+  const live = (terminals ?? []).filter((t) => t.state === "live" && t.status);
+  const { sessionId, terminalAddress, folder } = orchestrator;
+  return (sessionId && live.find((t) => t.labels?.["resume.session"] === sessionId))
+    || live.find((t) => t.address === terminalAddress && (!folder || !t.cwd || folderKey(t.cwd) === folderKey(folder)))
+    || null;
+}
+
+/** `{ sessionId, provider }` when the Orchestrator terminal shows a session that the batch does not have, or null. */
+export function capturedSession(terminals = [], orchestrator = null) {
+  const address = orchestrator?.terminalAddress;
+  const t = address ? (terminals ?? []).find((x) => x.address === address) : null;
+  const sessionId = t?.labels?.["resume.session"];
+  if (!sessionId || sessionId === orchestrator.sessionId) return null;
+  if (orchestrator.folder && t.cwd && folderKey(t.cwd) !== folderKey(orchestrator.folder)) return null;
+  const agent = providerKey(t.labels["resume.agent"]);
+  if (orchestrator.provider && agent && agent !== providerKey(orchestrator.provider)) return null;
+  return { sessionId, provider: orchestrator.provider || agent };
+}
+
 /** Format a task/chain fallback profile cleanly for Markdown briefs. */
 function formatProfile(f) {
   return `\`${f.provider}\`${f.model ? ` / \`${f.model}\`` : ""}${f.effort ? ` (${f.effort})` : ""}${f.accountDir ? ` [account: ${f.accountDir}]` : ""}`;
@@ -209,7 +259,7 @@ export function buildOrchestratorBrief({
     '{ "id": "DEC-01", "at": "<ISO-8601>", "taskKey": "<key>", "question": "<what the worker asked or what was ambiguous>", "choice": "<exact decision/answer sent>", "reason": "<evidence from ticket/code/AGENTS.md>", "reversible": true }',
     "```",
     "",
-    "Preserve all existing fields when updating the Batch JSON (`tasks[].status`, `tasks[].runtime`, `decisions`, etc.).",
+    "Preserve all existing fields when updating the Batch JSON (`tasks[].status`, `tasks[].runtime`, `decisions`, `orchestrator`, etc.).",
     "",
     "At batch completion, update the Batch JSON (set task statuses and batch `status: \"done\"` with `completedAt`) and output a concise final summary containing:",
     "1. **Task outcomes** (status, branch, commits, PR link).",

@@ -1,12 +1,13 @@
-// Optional Orchestrator Agent launcher for a Pilot Batch.
+// Optional Orchestrator Agent launcher for a Pilot Batch. It keeps the session, to open it again later.
 // Launches an interactive Orchestrator tab with a guardrail brief citing `bridge-client.mjs`.
 
 import { run, notify, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
+import { randomUUID } from "crypto";
 import { buildAgentLaunch } from "./agent-accounts.js";
 import { globalAgentArgs, mergeAgentArgs } from "./core.js";
-import { batchPath, pilotDataDir, makeFolder, saveBatch } from "./store.js";
+import { batchPath, pilotDataDir, makeFolder, saveBatch, loadBatch } from "./store.js";
 import { formatBatchTabName } from "./model.js";
-import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief } from "./orchestrator-model.js";
+import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief, resumeArgs, canPresetSession, findOrchestratorTerminal, capturedSession } from "./orchestrator-model.js";
 import { parseFallbackChain } from "./fallback-model.js";
 import { focusTarget } from "./launch.js";
 import { buildRepoCatalog } from "./machines.js";
@@ -96,7 +97,9 @@ export async function launchOrchestrator({ batch, cx }) {
   const installed = await knownAgents().catch(() => []);
   const { matchedKey, argv: baseArgv } = resolveAgentRunArgv(installed, key);
   const startupFlags = resolveProviderStartupArgs(matchedKey, providerGlobalArgs(matchedKey), { autoApprove });
-  const extra = mergeAgentArgs(startupFlags, model ? ["--model", model] : []);
+  let extra = mergeAgentArgs(startupFlags, model ? ["--model", model] : []);
+  const sessionId = canPresetSession(matchedKey, extra) ? randomUUID() : "";
+  if (sessionId) extra = [...extra, "--session-id", sessionId];
   const prompt = `Read and execute the Pilot Orchestrator brief at "${briefPath}". Operate in Autonomous Mode: do NOT call AskUserQuestion or forward worker questions/approvals to the user for routine steps (local commits, submodules, feature branch pushes/PRs, shared-worktree handoffs, partial/OOM test caveats). Monitor workers with hc ls/hc read, consult task and repository context, answer workers directly with hc send/hc keys to keep them working, record every autonomous decision in batch.decisions in the Batch JSON, and include all decisions taken in your final report.`;
   // The prompt quotes the brief path: on Windows the launch keeps those quotes.
   const spec = await buildAgentLaunch({ key: matchedKey, run: baseArgv }, extra, prompt, null, null, "");
@@ -112,26 +115,97 @@ export async function launchOrchestrator({ batch, cx }) {
     ...spec,
   });
 
-  let createdSpace = null;
-  let createdPane = null;
-  for (let i = 0; i < 12; i++) {
-    await new Promise((r) => cx.timer.after(200, r));
-    if (!createdSpace) createdSpace = (spaces() ?? []).find((s) => !beforeSpaces.has(s.id)) ?? null;
-    if (!createdPane) createdPane = (panes() ?? []).find((p) => !beforePanes.has(p.pane)) ?? null;
-    if (createdSpace && createdPane) break;
-  }
+  const { spaceId: createdSpaceId, pane: createdPane } = await waitForTerminal(cx, {
+    findSpace: () => (spaces() ?? []).find((s) => !beforeSpaces.has(s.id)) ?? null,
+    beforePanes,
+  });
 
   batch.executionMode = "orchestrator";
   batch.isStaging = false;
   batch.status = "running";
   batch.startedAt = batch.startedAt || new Date().toISOString();
   batch.orchestrator = {
-    spaceId: createdSpace?.id ?? null,
+    spaceId: createdSpaceId,
     tabId: createdPane?.tab ?? null,
     terminalAddress: createdPane?.terminal ?? null,
+    provider: matchedKey,
+    model,
+    sessionId,
+    folder: pilotDataDir(),
     briefPath,
     startedAt: new Date().toISOString(),
   };
   await saveBatch(batch);
   return { mode: "launched", briefPath, orchestrator: batch.orchestrator };
+}
+
+/** Waits for the space and its new terminal pane. A pane of another space never counts. */
+async function waitForTerminal(cx, { findSpace, beforePanes }) {
+  let space = null;
+  let pane = null;
+  for (let i = 0; i < 50 && !pane; i++) {
+    await new Promise((r) => cx.timer.after(200, r));
+    space = findSpace();
+    const tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+    pane = (panes() ?? []).find((p) => p.terminal && !beforePanes.has(p.pane) && tabs.has(p.tab)) ?? null;
+  }
+  return { spaceId: space?.id ?? null, pane };
+}
+
+/** Changes `batch.orchestrator` on disk. The status of the batch and of its tasks stays as it is. */
+async function patchOrchestrator(batchId, patch) {
+  const fresh = await loadBatch(batchId);
+  if (!fresh?.orchestrator) return;
+  fresh.orchestrator = { ...fresh.orchestrator, ...patch };
+  await saveBatch(fresh, { touch: false });
+}
+
+/** Shows the Orchestrator agent of a started batch: its live terminal, or its session opened again. */
+export async function reopenOrchestrator({ batchId, cx }) {
+  const batch = await loadBatch(batchId);
+  const saved = batch?.orchestrator;
+  if (!saved) throw new Error("This batch has no Orchestrator.");
+  const captured = capturedSession(terminals() ?? [], saved);
+  if (captured) await patchOrchestrator(batchId, captured);
+  const o = { ...saved, ...captured };
+
+  const live = findOrchestratorTerminal(terminals() ?? [], o);
+  if (live) {
+    if (!focusTarget({ address: live.address, spaceId: o.spaceId })) {
+      throw new Error(`The Orchestrator runs in terminal ${live.address}, which no pane shows.`);
+    }
+    return { mode: "focused" };
+  }
+
+  if (!o.sessionId) {
+    throw new Error(`Pilot has no session id for this Orchestrator. Search Session Hub for ${batch.id}.`);
+  }
+  const installed = await knownAgents().catch(() => []);
+  const { matchedKey, argv: baseArgv } = resolveAgentRunArgv(installed, o.provider || "claude");
+  const resume = resumeArgs(matchedKey, o.sessionId);
+  if (!resume) throw new Error(`Pilot cannot resume a session of ${matchedKey}.`);
+  const flags = resolveProviderStartupArgs(matchedKey, providerGlobalArgs(matchedKey), {
+    autoApprove: shared("pilot.autoApprovePermissions") !== false,
+  });
+  const extra = [...(o.model ? ["--model", o.model] : []), ...resume];
+  const spec = await buildAgentLaunch({ key: matchedKey, run: baseArgv }, extra, null, null, null, "", flags);
+
+  // Claude looks for a session in the folder where it started.
+  const folder = o.folder || pilotDataDir();
+  const name = formatBatchTabName(batch, "orchestrator", 32);
+  const open = (spaces() ?? []).find((s) => s.id === o.spaceId) ?? null;
+  const beforeSpaces = new Set((spaces() ?? []).map((s) => s.id));
+  const beforePanes = new Set((panes() ?? []).map((p) => p.pane));
+  if (open) {
+    run("tab.new", { space: open.id, folder, name, ...spec });
+    run("space.select", { id: open.id });
+  } else {
+    run("space.new", { name: formatBatchTabName(batch, batch.title || "Pilot", 32), folder, machine: "", tab: name, focus: true, ...spec });
+  }
+  const { spaceId, pane } = await waitForTerminal(cx, {
+    findSpace: () => (spaces() ?? []).find((s) => (open ? s.id === open.id : !beforeSpaces.has(s.id))) ?? null,
+    beforePanes,
+  });
+  if (pane) await patchOrchestrator(batchId, { spaceId, tabId: pane.tab, terminalAddress: pane.terminal });
+  return { mode: "resumed" };
 }

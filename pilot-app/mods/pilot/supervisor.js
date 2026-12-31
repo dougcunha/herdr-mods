@@ -13,6 +13,7 @@ import { detectRateLimit, nextFallbackProfile } from "./fallback-model.js";
 import { launchTask, launchFallbackTab } from "./launch.js";
 import { buildRepoCatalog, resolveQaCommandTemplate } from "./machines.js";
 import { pollStrategyRun, getStrategyRun } from "./strategy.js";
+import { capturedSession } from "./orchestrator-model.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
 import { cleanupBatch } from "./cleanup.js";
 import { setupHandoff, observedStatus, canAutoClean, computeStatusSummary, drainInboxIntoBatch } from "./supervisor-model.js";
@@ -301,6 +302,8 @@ async function checkRateLimitsAndFallback(batch, waitMs = null) {
   return changed;
 }
 
+const liveTerminals = () => terminals() ?? [];
+
 /** Single deterministic supervisor tick called by the `pilot-status` chip timer. */
 export async function tickSupervisor({ waitMs = null } = {}) {
   if (tickInFlight) return;
@@ -316,6 +319,14 @@ export async function tickSupervisor({ waitMs = null } = {}) {
     let anyChanged = false;
 
     for (const batch of batches) {
+      // Keep the session of the Orchestrator, to open it again later.
+      const session = batch.status !== "draft" ? capturedSession(liveTerminals(), batch.orchestrator) : null;
+      if (session) {
+        Object.assign(batch.orchestrator, session);
+        await saveBatch(batch, { touch: false });
+        anyChanged = true;
+      }
+
       if (batch.status === "done" && !batch.report) {
         await generateBatchReport(batch);
         await saveBatch(batch);
