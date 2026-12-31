@@ -986,7 +986,7 @@ class SpaceIssues extends View {
         // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
         // The SDD flow does the work, so it takes the branch of the work.
         // A hotfix has its own branch: it must not continue on the branch of the unfinished work.
-        branches, branchId, tabs: { sdd: tab, hotfix: `Hotfix ${tab}`.slice(0, 150), work: tab, plan: `Plan ${tab}`.slice(0, 150), investigate: `Investigate ${tab}`.slice(0, 150) },
+        branches, branchId, tabs: { sdd: tab, hotfix: `Hotfix ${tab}`.slice(0, 150), test: `Test ${tab}`.slice(0, 150), work: tab, plan: `Plan ${tab}`.slice(0, 150), investigate: `Investigate ${tab}`.slice(0, 150) },
       });
     } catch (e) {
       notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });

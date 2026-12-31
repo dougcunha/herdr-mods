@@ -9,8 +9,8 @@ import { exec, readTextFile, shared, setShared } from "herdr";
 import { pref, setPref } from "./links.js";
 
 export const MODES = {
-  // "sdd" is first, so it is the default. The dialog shows "sdd" and "hotfix" only for a Jira issue.
-  issue: [["sdd", "SDD flow"], ["hotfix", "SDD hotfix"], ["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
+  // "sdd" is first, so it is the default. The dialog shows "sdd", "hotfix" and "test" only for a Jira issue.
+  issue: [["sdd", "SDD flow"], ["hotfix", "SDD hotfix"], ["test", "Testar"], ["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
   pr: [["review", "Review"], ["comments", "Address review comments"], ["checks", "Fix failing checks"]],
   stack: [["stack-review", "Review stack"], ["stack-fix", "Fix stack to merge"]],
 };
@@ -48,6 +48,7 @@ export const placeholdersOf = (mode) => {
 export const ABOUT = {
   sdd: "Start the SDD flow for this Jira issue: /sdd-triar in auto mode.",
   hotfix: "Fix it from the production branch with /sdd-hotfix, without the unfinished work of the main branch. The skill merges into production.",
+  test: "Test this Jira issue with the /colibri-testar-tarefa skill.",
   work: "Implement it, test it, commit on the branch.",
   plan: "Read the code and write a plan, then wait for your go.",
   investigate: "Find the cause and report it; change nothing.",
@@ -77,6 +78,7 @@ export const DEFAULTS = {
   sdd: `/sdd-triar --jira {key} --modo auto`,
   // Without "--modo auto" on purpose: the skill merges into production, so it asks when it is in doubt.
   hotfix: `/sdd-hotfix {key}`,
+  test: `/colibri-testar-tarefa {key}`,
   work: `Work on ${ISSUE_HEAD}
 
 Make the change on this branch with focused commits that mention {key}. Run the tests that cover it. Do not write to {tracker}.

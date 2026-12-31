@@ -151,8 +151,8 @@ export class AgentDialog extends View {
     this.kind = p.kind ?? "issue";
     // "Fix failing checks" only when a check fails.
     // "Fix stack to merge" only with the gh stack extension.
-    // "SDD flow" and "SDD hotfix" only for a Jira issue (their skills take a Jira key).
-    this.modes = MODES[this.kind].filter(([id]) => ((id !== "sdd" && id !== "hotfix") || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
+    // "SDD flow", "SDD hotfix" and "Testar" only for a Jira issue (their skills take a Jira key).
+    this.modes = MODES[this.kind].filter(([id]) => (!["sdd", "hotfix", "test"].includes(id) || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
     // The mode the list picked (a stack row's Review or Fix), else the first.
     this.mode = this.modes.some(([id]) => id === p.mode) ? p.mode : this.modes[0][0];
     this.agents = []; this.agent = null; this.accounts = []; this.account = null; this.useGlobalArgs = true; this.busy = false; this.error = "";
