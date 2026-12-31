@@ -92,10 +92,10 @@ export async function launch(folder, prompt, name) {
   const space = spaceFor(folder);
   if (space) {
     run("space.select", { id: space.id });
-    run("tab.new", { space: space.id, folder: native(folder), ...agentStart(argv, prompt), ...(name ? { name } : {}) });
+    run("tab.new", { space: space.id, folder: native(folder), ...agentStart(argv, prompt, { on: machine() }), ...(name ? { name } : {}) });
     return "tab";
   }
-  run("space.new", { folder: native(folder), ...agentStart(argv, prompt), machine: machine() ?? "", ...(name ? { tab: name } : {}) });
+  run("space.new", { folder: native(folder), ...agentStart(argv, prompt, { on: machine() }), machine: machine() ?? "", ...(name ? { tab: name } : {}) });
   return "space";
 }
 

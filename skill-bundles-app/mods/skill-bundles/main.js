@@ -734,7 +734,7 @@ class SkillBundles extends View {
   agentFix(agent) {
     const folder = this.on ? this.cat.dir : C.native(this.cat.dir);
     const task = "This folder is a Git clone of a skill Catalog. Commit the changes that are not committed, with a clear message. Then bring in the new commits of the remote with git pull --rebase, and push. Ask me before you discard a change.";
-    run("space.new", { name: "Catalog clone", folder, machine: this.on ?? "", ...(agent ? agentStart(agent.run, task) : {}) });
+    run("space.new", { name: "Catalog clone", folder, machine: this.on ?? "", ...(agent ? agentStart(agent.run, task, { on: this.on }) : {}) });
   }
 
   // ---- actions ----------------------------------------------------------------------------

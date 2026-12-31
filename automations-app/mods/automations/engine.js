@@ -344,7 +344,7 @@ export class Engine {
       const argv = [...agent.run, ...Sh.splitArgs(a.args)];
       const before = new Set(terminals().map((t) => t.address));
       const space = this.spaceFor(a);
-      if (space) run("tab.new", { space, folder: a.folder, ...agentStart(argv, prompt), name: a.name || undefined });
+      if (space) run("tab.new", { space, folder: a.folder, ...agentStart(argv, prompt, { on: spaces().find((s) => s.id === space)?.machine }), name: a.name || undefined });
       else run("space.new", { folder: a.folder, machine: "", ...agentStart(argv, prompt) });
       let address = null;
       for (let i = 0; i < 40 && !address; i++) {

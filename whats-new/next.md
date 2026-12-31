@@ -1,0 +1,1 @@
+- **All mods:** On Windows, every mod that starts an agent keeps the whole prompt when the text has double quotes.

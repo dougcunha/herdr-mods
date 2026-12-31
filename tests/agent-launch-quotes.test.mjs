@@ -6,12 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The mod imports "herdr", which exists only in the app: stubs take the place of the imports.
-const source = readFileSync(new URL("../issues-app/mods/issues/agent-accounts.js", import.meta.url), "utf8");
+const load = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/^import .*$/gm, "");
 const stubs = `const exec = async () => ({ code: 0 }), localHome = () => "", readTextFile = async () => "", fs = {};
+const shared = () => null, setShared = () => {};
 const appWindow = () => ({ platform: globalThis.testPlatform });
-const mergeAgentArgs = (a, b) => [...a, ...b], globalAgentSettings = () => ({});
-const agentStart = (argv, task) => (task ? { argv, task } : { argv });\n`;
-const { buildAgentLaunch, quotedLaunch } = await import(`data:text/javascript,${encodeURIComponent(stubs + source.replace(/^import .*$/gm, ""))}`);
+const mergeAgentArgs = (a, b) => [...a, ...b], globalAgentSettings = () => ({});\n`;
+// The core without its own copies of these 2 helpers, which the stubs replace.
+const core = load("../powermods-core-app/client/core.js")
+  .replace(/^export function (mergeAgentArgs|globalAgentSettings)\b/gm, "function unused_$1");
+const source = `${core}\n${load("../issues-app/mods/issues/agent-accounts.js")}`;
+const { agentStart, buildAgentLaunch, quotedLaunch } = await import(`data:text/javascript,${encodeURIComponent(stubs + source)}`);
 
 const claude = { key: "claude", run: ["claude"] };
 const quoted = '/sdd-triar --jira APP-1\n"""\n"Status" -> "Done -> x" it\'s ’ \\"f\\" $env:PATH `n\n"""';
@@ -28,6 +32,16 @@ test("a prompt with quotes gets its own shell on Windows, and nothing else chang
   assert.ok(own.startsWith("$env:CLAUDE_CONFIG_DIR='C:\\Users\\me\\.claude-work'; & 'claude' "));
   globalThis.testPlatform = "macos";
   assert.deepEqual(await buildAgentLaunch(claude, [], quoted, null, null, ""), { argv: ["claude"], task: quoted });
+});
+
+test("agentStart keeps the quotes on this computer only when it is Windows", () => {
+  globalThis.testPlatform = "windows";
+  assert.equal(agentStart(["claude"], 'say "hi"').argv[0], "powershell");
+  assert.equal(agentStart(["copilot"], 'say "hi"').argv[0], "powershell");
+  assert.deepEqual(agentStart(["claude"], 'say "hi"', { on: "server" }), { argv: ["claude"], task: 'say "hi"' });
+  assert.deepEqual(agentStart(["claude"], "no quotes"), { argv: ["claude"], task: "no quotes" });
+  globalThis.testPlatform = "linux";
+  assert.deepEqual(agentStart(["claude"], 'say "hi"'), { argv: ["claude"], task: 'say "hi"' });
 });
 
 // Like Herdr: <shell> -NoExit -Command "& 'prog' 'arg' …" (without -NoExit here).

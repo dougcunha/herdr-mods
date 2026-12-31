@@ -2,7 +2,7 @@
 // cannot import a file of another mod. This file is the same in every mod that uses the core: the source is
 // powermods-core-app/client/core.js, and `node tools/sync-core-client.mjs` copies it (--check compares).
 
-import { shared, setShared } from "herdr";
+import { shared, setShared, window as appWindow } from "herdr";
 
 const NEED = 1; // the API version that this file needs
 
@@ -29,12 +29,39 @@ export function maybeWorktrees() {
 // and OpenCode reads it only after --prompt (a bare argument is a directory or subcommand).
 const PROMPT_FLAG = { agy: "-i", copilot: "-i", opencode: "--prompt" };
 
-/** The `argv` and `task` fields for `space.new` or `tab.new` that start this agent with this first message. */
-export function agentStart(argv, task) {
+// Windows PowerShell 5.1 does not escape the double quotes inside an argument of a program: a prompt with
+// quotes breaks into several arguments ("unknown option '->'"). Herdr can start an agent in that shell, and
+// a mod cannot see which one it uses. So a command with quotes runs in a PowerShell 5.1 of its own, and its
+// text has no double quote for the outer shell to break: QUOTE_MARK stands for each one until it runs.
+const QUOTE_MARK = "\uE000";
+// PowerShell 5.1 also leaves an argument unquoted when each space of it is between double quotes. A space in
+// front makes it quote the argument.
+const padded = (s) => (/\s/.test(s) && !/\s/.test(s.replace(/"[^"]*("|$)/g, "")) ? ` ${s}` : s);
+const literal = (s) => `'${String(s).replace(/['\u2018-\u201B]/g, "$&$&")}'`;
+const quoteArg = (s) => (!String(s).includes('"') ? literal(s)
+  : `(${literal(padded(String(s)).replace(/(\\*)"/g, `$1$1\\${QUOTE_MARK}`))}.Replace([string][char]0xE000, [string][char]34))`);
+
+/** The argv that runs `argv` on Windows with every double quote kept (see `padded` for the 1 exception). `setup` is PowerShell that runs first. */
+export function quotedLaunch(argv, setup = "") {
+  return ["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `${setup}& ${argv.map(quoteArg).join(" ")}`];
+}
+
+// The system of another machine is not known here: only this computer counts as Windows without being told.
+function windowsTarget(on) {
+  if (on) return false;
+  try { return appWindow().platform === "windows"; } catch { return false; }
+}
+
+/**
+ * The `argv` and `task` fields for `space.new` or `tab.new` that start this agent with this first message.
+ * `on`: the machine where it starts (empty: this computer). `windows`: set it when the caller knows the system.
+ */
+export function agentStart(argv, task, { on = null, windows = windowsTarget(on) } = {}) {
   const prog = String(argv?.[0] ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
   const flag = prog === "opencode" && argv?.[1] === "run" ? null : PROMPT_FLAG[prog];
-  if (flag && task) return { argv: [...argv, flag, task] };
-  return task ? { argv, task } : { argv };
+  const start = flag && task ? { argv: [...argv, flag, task] } : task ? { argv, task } : { argv };
+  const all = start.task ? [...start.argv, start.task] : start.argv;
+  return windows && all?.some((a) => String(a).includes('"')) ? { argv: quotedLaunch(all) } : start;
 }
 
 export const AGENTS_KEY = "powermods-core.agents";

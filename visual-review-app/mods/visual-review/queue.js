@@ -199,7 +199,7 @@ export function startAgentWithPrompt(repo, agentDef, title, text) {
     ...(sp ? { space: sp.id } : {}),
     folder: repo?.root || sp?.folder,
     name: title || "Visual Review",
-    ...agentStart(argv, text),
+    ...agentStart(argv, text, { on: sp?.machine }),
   });
 }
 

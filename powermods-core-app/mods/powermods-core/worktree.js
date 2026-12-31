@@ -236,7 +236,7 @@ async function runCreate(cx, j, copy) {
   const notes = [cfg.error, useRepo || !cfg.run.length ? null : "The commands of .herdr/worktree.json were skipped."].filter(Boolean);
 
   if (!commands.length) {
-    run("space.new", { name, folder: path, machine: on ?? "", ...(agent?.argv ? { tab: agent.tab, ...agentStart(agent.argv, agent.task) } : {}) });
+    run("space.new", { name, folder: path, machine: on ?? "", ...(agent?.argv ? { tab: agent.tab, ...agentStart(agent.argv, agent.task, { on }) } : {}) });
     const sp = await newSpace(cx, j, before, path);
     if (r.select === false && shown) run("space.select", { id: shown });
     record(j, { state: "done", copied, log: notes.join("\n") || "No setup commands.", spaceId: sp?.id ?? null, ended: Date.now() });
@@ -288,12 +288,12 @@ async function waitSetup(cx, j, copy) {
     if (gone) {
       // The setup tab ended and closed the space with it: the agent starts in a new space in the worktree.
       const before = new Set(spaces().map((s) => s.id));
-      run("space.new", { name: String(agent?.tab ?? branch).slice(0, 40), folder: path, machine: on ?? "", ...(agent?.argv ? { tab: agent.tab, ...agentStart(agent.argv, agent.task) } : {}) });
+      run("space.new", { name: String(agent?.tab ?? branch).slice(0, 40), folder: path, machine: on ?? "", ...(agent?.argv ? { tab: agent.tab, ...agentStart(agent.argv, agent.task, { on }) } : {}) });
       const made = await newSpace(cx, j, before, path);
       opened = Boolean(made);
       if (made) record(j, { spaceId: made.id });
     } else {
-      run("tab.new", { space: sp.id, folder: path, ...(agent?.argv ? { name: agent.tab, ...agentStart(agent.argv, agent.task) } : {}) });
+      run("tab.new", { space: sp.id, folder: path, ...(agent?.argv ? { name: agent.tab, ...agentStart(agent.argv, agent.task, { on }) } : {}) });
       for (let i = 0; i < 80 && !opened; i++) {
         await cx.sleep(250);
         j.beat = Date.now();

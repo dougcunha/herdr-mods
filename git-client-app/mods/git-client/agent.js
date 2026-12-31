@@ -64,7 +64,7 @@ export class AgentDialog {
     setShared(LAST, this.agent.name);
     const argv = [...this.agent.run, ...(this.useGlobalArgs ? globalAgentArgs(this.agent.key) : [])];
     const name = p.merge ? `Merge ${p.merge.what} into ${p.merge.branch}` : `Resolve ${p.op}`;
-    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name, ...agentStart(argv, prompt) });
+    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name, ...agentStart(argv, prompt, { on: space?.machine }) });
     notify({ title: `Started ${this.agent.name}`, body: p.merge ? name : `Resolve the ${p.op} conflicts`, level: "success", timeout: 4000 });
     closeOverlay(p.overlay);
   }
