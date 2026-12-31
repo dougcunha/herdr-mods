@@ -16,7 +16,7 @@ import { BasePicker } from "./base-picker.js";
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { run, props, closeOverlay, theme, exec, knownAgents, notify, spaces, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
+import { run, props, closeOverlay, theme, exec, knownAgents, notify, spaces, panes, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
 const platform = () => { try { return appWindow().platform; } catch { return "macos"; } };
 import { fs, icon, kindColor, avatar, spaceRepo, button as kitButton, chip as kitChip, segmented, iconButton, programTile } from "./links.js";
 import { MODES, ABOUT, PLACEHOLDERS, DEFAULTS, promptModes, placeholdersOf, fill, clean, repoPrompts, trustPrompts, userPrompts, saveUserPrompts, template, mainCheckout, placeholderOf } from "./prompts.js";
@@ -25,6 +25,8 @@ import { ACCOUNT_AGENTS, detectAccounts, displayAccountDir, pathKey, buildAgentL
 import { JiraChecklist } from "./jira-checklist.js";
 import { issueBranches, namingAgent, aiName } from "./branch-name.js";
 import { suggestBase, dropSuggestion, baseWarning, spaceWarning } from "./hotfix-base.js";
+import { maybeSkillsService } from "./skills-client.js";
+import { SkillCheck } from "./skill-check.js";
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -40,6 +42,13 @@ async function homeOf(on) {
   const r = await exec("sh", ["-c", 'h=$HOME; command -v cygpath >/dev/null 2>&1 && h=$(cygpath -m "$h"); printf %s "$h"'], { on }).catch(() => null);
   const h = r?.code === 0 ? r.stdout.trim() : "";
   return /^(\/|[A-Za-z]:\/)/.test(h) ? h : null;
+}
+
+function spaceFolder(space) {
+  if (!space) return null;
+  const tabs = new Set((space.tabs ?? []).map((t) => t.id));
+  const own = panes().filter((p) => p.terminal && p.cwd && tabs.has(p.tab));
+  return own.find((p) => p.focused)?.cwd ?? own[0]?.cwd ?? space.folder ?? null;
 }
 
 async function git(cwd, args, on) {
@@ -174,7 +183,8 @@ export class AgentDialog extends View {
       this.checkBranch(cx);
     });
     this.prompt = TextareaState.new({ placeholder: "Prompt", value: "", rows: 12 });
-    this.prompt.on("change", (_e, cx) => { if (this.quiet === this.prompt.value()) return; this.edited = true; cx.notify(); });
+    this.skillCheck = new SkillCheck();
+    this.prompt.on("change", (_e, cx) => { if (this.quiet === this.prompt.value()) return; this.edited = true; this.checkSkills(cx); cx.notify(); });
     this.model = null; this.effort = null;
     this.modelText = InputState.new({ placeholder: "Model (empty: the agent's own setting)" });
     this.handle = cx.focus_handle();
@@ -235,6 +245,7 @@ export class AgentDialog extends View {
       this.loadingRepo = false;
       if (!this.edited) this.fillPrompt();
       this.checkBranch(cx);
+      this.checkSkills(cx);
       cx.notify();
     });
   }
@@ -281,6 +292,7 @@ export class AgentDialog extends View {
     this.agent = keep ?? ready.find((a) => a.name === lastAgent()) ?? ready[0] ?? null;
     this.error = this.agent ? (this.error.startsWith("No installed agent") ? "" : this.error) : "No installed agent found (programs.json `run` entries).";
     if (!keep) { this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); }
+    this.checkSkills(cx);
     cx.notify();
   }
   // Asks Herdr for the agents (it starts a shell: a second or two) and keeps the list.
@@ -321,7 +333,7 @@ export class AgentDialog extends View {
       const prevDir = this.account?.dir ?? null;
       this.accounts = list;
       this.syncAccount();
-      if (this.account?.dir !== prevDir) this.loadDefaults(cx);
+      if (this.account?.dir !== prevDir) { this.loadDefaults(cx); this.checkSkills(cx); }
       cx.notify();
     });
   }
@@ -329,6 +341,7 @@ export class AgentDialog extends View {
     this.account = acc;
     keepAccount(this.agent, props()?.on ?? null, acc.dir);
     this.loadDefaults(cx);
+    this.checkSkills(cx);
     cx.notify();
   }
 
@@ -373,12 +386,26 @@ export class AgentDialog extends View {
   pickTarget(target, cx) {
     this.target = target;
     if (!this.edited) this.fillPrompt();
+    this.checkSkills(cx);
     cx.notify();
   }
   pickSpace(id, cx) {
     this.targetSpace = id;
     if (!this.edited) this.fillPrompt();
+    this.checkSkills(cx);
     cx.notify();
+  }
+  checkSkills(cx) {
+    const project = this.target === "space" ? spaceFolder(this.chosenSpace()) : this.main;
+    this.skillCheck?.schedule(cx, {
+      prompt: this.prompt.value(),
+      agent: this.agent?.key ?? "",
+      accountDir: this.account?.isDefault ? null : (this.account?.dir ?? null),
+      target: this.target,
+      project,
+      on: props()?.on ?? null,
+      projected: this.target === "worktree",
+    });
   }
 
   // The prompt of the chosen mode from its template; an edited prompt is replaced only by Reset or another mode.
@@ -399,7 +426,7 @@ export class AgentDialog extends View {
     const b = this.branches[mode];
     if (b && !this.typed) { this.renamed = null; this.setBranch = b; this.branch.set_value(b); }
     if (!this.edited) this.fillPrompt();
-    this.checkBranch(cx); cx.notify();
+    this.checkBranch(cx); this.checkSkills(cx); cx.notify();
   }
 
   // Takes a new set of branch names (one per mode) and shows the one of the chosen mode.
@@ -409,7 +436,7 @@ export class AgentDialog extends View {
     this.setBranch = branches[this.mode] ?? "";
     this.branch.set_value(this.setBranch);
     if (!this.edited) this.fillPrompt();
-    this.checkBranch(cx); cx.notify();
+    this.checkBranch(cx); this.checkSkills(cx); cx.notify();
   }
 
   // Asks a small model for a better name from the title of the issue.
@@ -478,11 +505,21 @@ export class AgentDialog extends View {
     const extra = this.extraArgs();
     const gArgs = this.useGlobalArgs ? globalAgentArgs(this.agent.key) : [];
     const home = this.home || await homeOf(on);
-    const launch = await buildAgentLaunch(this.agent, extra, prompt, this.account, on, home, gArgs);
+    const { text: finalPrompt } = this.skillCheck.preparePrompt(prompt, this.agent.key);
+    const skillApply = this.skillCheck.applyPayload(this.target);
+    const launch = await buildAgentLaunch(this.agent, extra, finalPrompt, this.account, on, home, gArgs);
     // An open space: a new tab there, in the folder of its focused pane, on its branch. Nothing is created in git.
     if (this.target === "space") {
       const s = this.chosenSpace();
       if (!s) throw new Error("Pick an open space.");
+      if (skillApply) {
+        const svc = maybeSkillsService();
+        const spFolder = spaceFolder(s);
+        if (svc && spFolder) {
+          const res = await svc.ensure({ project: spFolder, on, ...skillApply });
+          if (res && !res.ok) throw new Error((res.errors ?? []).join("; ") || "Could not link required skills.");
+        }
+      }
       const before = spaces().find((x) => x.active)?.id;
       keepAgent(this.agent.name);
       if (this.account) keepAccount(this.agent, on, this.account.dir);
@@ -500,6 +537,14 @@ export class AgentDialog extends View {
     const tab = p.tabs?.[this.mode] ?? p.title;
     const r = await worktrees().create({
       repo: main, branch, choice: this.picker?.choice(branch), on, name: cut(tab ?? branch, 40), select: !this.stay,
+      prepare: skillApply ? async ({ path: wtPath, on: wtOn }) => {
+        const svc = maybeSkillsService();
+        if (!svc) return;
+        const res = await svc.ensure({ project: wtPath, on: wtOn, ...skillApply, persist: false });
+        if (res && !res.ok) {
+          notify({ title: "Skills link warning", body: (res.errors ?? []).join("; ") || "Could not link extra skills.", level: "warning", timeout: 6000 });
+        }
+      } : undefined,
       agent: { ...launch, tab },
     });
     keepAgent(this.agent.name);
@@ -564,7 +609,7 @@ export class AgentDialog extends View {
       return h_flex().id(`agent-${a.name}`).gap(8).items_center().px(10).py(6).rounded(7)
         .border_1().border_color(on ? t.accent : t.border).bg(on ? t.accent + "14" : t.background)
         .when(!ok, (e) => e.opacity(0.5))
-        .when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); cx.notify(); }))
+        .when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); this.checkSkills(cx); cx.notify(); }))
         // The icon of the provider, as Herdr's programs table and the repo-launcher show it.
         .child(programTile(t, a, 22))
         .child(v_flex().child(div().text_size(fs.meta).font_medium().child(a.name))
@@ -698,17 +743,18 @@ export class AgentDialog extends View {
             .child(div().flex_1().min_w(0).child("This pull request comes from a fork: the agent builds and runs its code on this machine, with your environment. Only for authors you trust.")) : null,
           this.repoTemplates?.templates?.[this.mode] && !this.repoTemplates.trusted ? h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.background).border_1().border_color(t.border).text_size(fs.meta).text_color(t.muted)
             .child(div().flex_1().min_w(0).child("This repository has its own prompts (.herdr/prompts.md). They're used only after you've read them."))
-            .child(ui.button("trust-prompts", "Show and use them", "link", true, (cx) => { trustPrompts(this.repoTemplates); this.repoTemplates.trusted = true; this.fillPrompt(); cx.notify(); })) : null,
+            .child(ui.button("trust-prompts", "Show and use them", "link", true, (cx) => { trustPrompts(this.repoTemplates); this.repoTemplates.trusted = true; this.fillPrompt(); this.checkSkills(cx); cx.notify(); })) : null,
           ui.divider(),
           v_flex().gap(4)
             .child(h_flex().gap(8).items_center().child(div().flex_1().child(ui.label("Prompt")))
               .child(ui.hint(this.edited ? `edited (was ${SOURCE[this.source]})` : `from ${SOURCE[this.source]}`))
-              .when(this.edited, (e) => e.child(ui.button("reset", "Reset", "link", true, (cx) => { this.fillPrompt(); cx.notify(); })))
+              .when(this.edited, (e) => e.child(ui.button("reset", "Reset", "link", true, (cx) => { this.fillPrompt(); this.checkSkills(cx); cx.notify(); })))
               .child(ui.button("edit", this.editing ? "Done" : "Edit", "link", true, (cx) => { this.editing = !this.editing; if (this.editing) this.prompt.focus(); cx.notify(); })))
             .child(this.editing ? div().h(240).px(8).py(5).rounded(6).border_1().border_color(t.accent).bg(t.background).child(Textarea.new(this.prompt))
               : div().id("prompt-preview").px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(fs.meta).text_color(t.muted)
                 .cursor_pointer().on_click((_e, cx) => { this.editing = true; this.prompt.focus(); cx.notify(); })
                 .child(div().max_h(96).overflow_hidden().child(preview))),
+          this.skillCheck.render(t, ui),
         ]))
         .when(Boolean(this.error), (e) => e.child(div().px(12).py(8).rounded(8).border_1().border_color(t.ansi1 + "55").bg(t.ansi1 + "14").text_size(fs.meta).text_color(t.ansi1).child(this.error))))
       .child(ui.footer([

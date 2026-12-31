@@ -47,6 +47,14 @@
       "hint": "Play Herdr's blocked alert sound once when an agent reminder becomes due."
     },
     {
+      "id": "autoLinkSkills",
+      "type": "bool",
+      "key": "powermods-core.autoLinkSkills",
+      "default": true,
+      "label": "Auto-link skills in new worktrees",
+      "hint": "Automatically run skill-bundles Manifest sync (skills.yaml) inside every newly created worktree before setup commands and agent start."
+    },
+    {
       "id": "daemon",
       "type": "bool",
       "key": "powermods-core.daemon",

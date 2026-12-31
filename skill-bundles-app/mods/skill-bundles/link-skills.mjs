@@ -1380,6 +1380,336 @@ function cli(args) {
   if (done.errors.length) process.exit(1);
 }
 
+// ---- skill availability & manifest sync --------------------------------------------------------
+
+function normalizeAgentKey(agent) {
+  const raw = String(agent ?? "").trim().toLowerCase();
+  if (raw === "antigravity") return "agy";
+  return raw;
+}
+
+function projectRootsFor(agentKey) {
+  if (agentKey === "claude") return [".claude/skills"];
+  if (agentKey === "codex") return [".agents/skills"];
+  if (agentKey === "agy") return [".agents/skills"];
+  if (agentKey === "opencode") return [".opencode/skills", ".claude/skills", ".agents/skills"];
+  return [".agents/skills", ".claude/skills", ".windsurf/skills"];
+}
+
+function globalRootsFor(agentKey, { homeDir, accountDir, warnings = null } = {}) {
+  const h = homeDir || os.homedir();
+  const acc = accountDir ? String(accountDir).trim() : "";
+  if (agentKey === "claude") {
+    return [{ dir: join(acc || join(h, ".claude"), "skills"), scope: acc ? "account" : "global" }];
+  }
+  if (agentKey === "codex") {
+    return [
+      { dir: join(acc || join(h, ".codex"), "skills"), scope: acc ? "account" : "global" },
+      { dir: join(h, ".agents", "skills"), scope: "global" },
+    ];
+  }
+  if (agentKey === "agy") {
+    const out = [
+      { dir: join(h, ".gemini", "config", "skills"), scope: "global" },
+      { dir: join(h, ".agents", "skills"), scope: "global" },
+      { dir: join(h, ".gemini", "antigravity", "skills"), scope: "global" },
+      { dir: join(h, ".gemini", "antigravity", "global_skills"), scope: "global" },
+      { dir: join(h, ".gemini", "antigravity-cli", "builtin", "skills"), scope: "global" },
+    ];
+    const pluginsDir = join(h, ".gemini", "config", "plugins");
+    if (fs.existsSync(pluginsDir)) {
+      let plugins = [];
+      try { plugins = fs.readdirSync(pluginsDir, { withFileTypes: true }); }
+      catch (e) { if (e?.code !== "ENOENT" && warnings) warnings.push(`Cannot read plugins directory: ${String(e?.message ?? e)}`); }
+      for (const p of plugins) {
+        if (!p.isDirectory() && !p.isSymbolicLink()) continue;
+        out.push({ dir: join(pluginsDir, p.name, "skills"), scope: "global" });
+        out.push({ dir: join(pluginsDir, p.name, "antigravity", "skills"), scope: "global" });
+      }
+    }
+    return out;
+  }
+  if (agentKey === "opencode") {
+    return [
+      { dir: join(h, ".config", "opencode", "skills"), scope: "global" },
+      { dir: join(h, ".claude", "skills"), scope: "global" },
+      { dir: join(h, ".agents", "skills"), scope: "global" },
+    ];
+  }
+  return [
+    { dir: join(h, ".agents", "skills"), scope: "global" },
+    { dir: join(h, ".claude", "skills"), scope: "global" },
+  ];
+}
+
+function addSkillEntry(map, folder, { nameHint = "", value = undefined } = {}) {
+  const mdPath = join(folder, "SKILL.md");
+  let raw = "";
+  try { raw = fs.readFileSync(mdPath, "utf8"); } catch { return; }
+  const parsed = parseSkillMd(raw);
+  const canonical = parsed.name || nameHint || basename(folder);
+  const keys = [basename(folder), canonical].filter(Boolean);
+  for (const k of keys) {
+    const low = k.toLowerCase();
+    if (!map.has(low)) map.set(low, value ?? canonical);
+  }
+}
+
+function scanSkillRoot(rootDir, { skipWindowsJunctions = false } = {}) {
+  const found = new Map();
+  let entries = [];
+  try { entries = fs.readdirSync(rootDir); } catch { return found; }
+  for (const name of entries) {
+    const sub = join(rootDir, name);
+    const st = lstat(sub);
+    if (!st) continue;
+    if (skipWindowsJunctions && st.isSymbolicLink()) continue;
+    if (!st.isDirectory() && !st.isSymbolicLink()) continue;
+    addSkillEntry(found, sub, { nameHint: name });
+  }
+  return found;
+}
+
+function scanAgySkillsJson(project) {
+  const found = new Map();
+  const indexPath = join(project, SKILLS_JSON);
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(indexPath, "utf8")); } catch { return found; }
+  const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+  for (const entry of entries) {
+    if (!entry?.path || typeof entry.path !== "string") continue;
+    const entryDir = resolve(project, entry.path);
+    const excludes = new Set(Array.isArray(entry.exclude) ? entry.exclude.map((x) => String(x)) : []);
+    if (Array.isArray(entry.include_only)) {
+      for (const item of entry.include_only) {
+        const name = String(item ?? "").trim();
+        if (!name || name.startsWith("/") || name.includes("..") || excludes.has(name)) continue;
+        addSkillEntry(found, join(entryDir, name), { nameHint: basename(name) });
+      }
+      continue;
+    }
+    let dirs = [];
+    try { dirs = fs.readdirSync(entryDir); } catch { continue; }
+    for (const d of dirs) {
+      if (excludes.has(d)) continue;
+      const sub = join(entryDir, d);
+      const st = lstat(sub);
+      if (!st || (!st.isDirectory() && !st.isSymbolicLink())) continue;
+      addSkillEntry(found, sub, { nameHint: d });
+    }
+  }
+  return found;
+}
+
+function trackedSkillsInRoots(project, roots) {
+  const out = new Map();
+  const list = tryGit(project, ["ls-files", "-z", "--", ...roots]);
+  for (const f of (list ?? "").split("\0")) {
+    if (!f) continue;
+    const parts = slashed(f).split("/");
+    if (parts.length !== 4 || parts[3] !== "SKILL.md") continue;
+    const skillDir = join(project, parts[0], parts[1], parts[2]);
+    addSkillEntry(out, skillDir, { nameHint: parts[2] });
+  }
+  return out;
+}
+
+function availability(input) {
+  const { project, clone, catalogRepo = null, catalogAs = null, sourcesRoot = null, skills = [], agent = "", accountDir = null, homeDir = null, projected = false } = input;
+  const projRoot = (project && tryGit(project, ["rev-parse", "--show-toplevel"])) || project;
+  const agentKey = normalizeAgentKey(agent);
+  const warnings = [];
+  const state = read({ project: projRoot, clone, catalogRepo, catalogAs, sourcesRoot, manifestText: undefined });
+  const clones = clonesOf(input);
+  const pRoots = projectRootsFor(agentKey);
+  const gRoots = globalRootsFor(agentKey, { homeDir, accountDir, warnings });
+
+  // Project skills actually discoverable by this harness right now.
+  const projectMap = new Map();
+  for (const rel of pRoots) {
+    const found = scanSkillRoot(join(projRoot, rel), { skipWindowsJunctions: WINDOWS && agentKey === "agy" });
+    for (const [k, v] of found) if (!projectMap.has(k)) projectMap.set(k, v);
+  }
+  if (agentKey === "agy") {
+    for (const [k, v] of scanAgySkillsJson(projRoot)) if (!projectMap.has(k)) projectMap.set(k, v);
+  }
+
+  // Git-tracked Local skills under this harness's project roots (used for Projected Worktree).
+  const trackedInRoots = state.git ? trackedSkillsInRoots(projRoot, pRoots) : new Map();
+
+  // Global / account skills for this harness.
+  const globalMap = new Map();
+  for (const { dir, scope } of gRoots) {
+    for (const [k, v] of scanSkillRoot(dir)) {
+      if (!globalMap.has(k)) globalMap.set(k, { name: v, scope });
+    }
+  }
+
+  // Rows from Manifest + project.
+  const rowByLow = new Map();
+  for (const r of state.rows) {
+    const low = r.name.toLowerCase();
+    if (!rowByLow.has(low)) rowByLow.set(low, r);
+  }
+
+  // Catalog skills & bundles (only when no catalogProblem).
+  const catalogSkillMap = new Map();
+  const bundlesBySkill = new Map();
+  if (clones.catalog && !state.catalogProblem) {
+    const catClone = clones.of(clones.catalog.repo);
+    for (const name of catClone?.skills.keys() ?? []) {
+      const low = name.toLowerCase();
+      if (!catalogSkillMap.has(low)) catalogSkillMap.set(low, name);
+    }
+    for (const [bundleName, members] of clones.catalog.bundles) {
+      const uniq = [...new Set(members)];
+      for (const m of uniq) {
+        const low = m.toLowerCase();
+        if (!catalogSkillMap.has(low)) continue;
+        const list = bundlesBySkill.get(low) ?? [];
+        list.push({ name: bundleName, skills: uniq, totalSkills: uniq.length });
+        bundlesBySkill.set(low, list);
+      }
+    }
+  }
+
+  // Cached Source clone skills (fallback layer after Catalog).
+  const sourceBySkill = new Map();
+  if (sourcesRoot) {
+    for (const src of listSourceClones(sourcesRoot)) {
+      for (const sk of src.skills ?? []) {
+        const low = sk.name.toLowerCase();
+        if (!sourceBySkill.has(low)) sourceBySkill.set(low, { repo: src.repo, name: sk.name });
+      }
+    }
+  }
+
+  const isAvailableForBundle = (name) => {
+    const low = name.toLowerCase();
+    const row = rowByLow.get(low);
+    if (projected) {
+      if (row?.state === "conflict" && row.tracked) return true;
+      if (row && row.from.length > 0 && row.state !== "absent" && row.state !== "unsupported") return true;
+      if (trackedInRoots.has(low)) return true;
+      return globalMap.has(low);
+    }
+    if (row?.state === "conflict") return true;
+    return projectMap.has(low) || globalMap.has(low);
+  };
+
+  const sortedBundlesFor = (low) => (bundlesBySkill.get(low) ?? [])
+    .map((b) => ({
+      name: b.name,
+      skills: b.skills,
+      totalSkills: b.totalSkills,
+      missingCount: b.skills.filter((s) => !isAvailableForBundle(s)).length,
+    }))
+    .sort((a, b) => (a.missingCount - b.missingCount) || (a.totalSkills - b.totalSkills) || a.name.localeCompare(b.name));
+
+  const catalogFallback = (reqName, low) => {
+    if (catalogSkillMap.has(low)) {
+      return {
+        name: catalogSkillMap.get(low),
+        status: "in_catalog",
+        foundIn: null,
+        sourceRepo: clones.catalog?.repo || null,
+        bundles: sortedBundlesFor(low),
+      };
+    }
+    const src = sourceBySkill.get(low);
+    if (src) {
+      return { name: src.name, status: "in_source", foundIn: null, sourceRepo: src.repo, bundles: [] };
+    }
+    return { name: reqName, status: "not_found", foundIn: null, sourceRepo: null, bundles: [] };
+  };
+
+  const items = [];
+  const seenReq = new Set();
+  for (const rawName of skills ?? []) {
+    const reqName = String(rawName ?? "").trim();
+    if (!reqName) continue;
+    const low = reqName.toLowerCase();
+    if (seenReq.has(low)) continue;
+    seenReq.add(low);
+    const row = rowByLow.get(low);
+
+    if (projected) {
+      if (row?.state === "conflict" && row.tracked) {
+        items.push({ name: row.name, status: "conflict", foundIn: "tracked_local", sourceRepo: row.repo || null, bundles: [], note: "Local skill kept (not overwritten)" });
+      } else if (row && row.from.length > 0 && row.state !== "absent" && row.state !== "unsupported") {
+        items.push({ name: row.name, status: "available", foundIn: "manifest", sourceRepo: row.repo || null, bundles: [] });
+      } else if (trackedInRoots.has(low)) {
+        items.push({ name: trackedInRoots.get(low), status: "available", foundIn: "tracked_local", sourceRepo: null, bundles: [] });
+      } else if (globalMap.has(low)) {
+        const g = globalMap.get(low);
+        items.push({ name: g.name, status: "available", foundIn: g.scope, sourceRepo: null, bundles: [] });
+      } else {
+        items.push(catalogFallback(reqName, low));
+      }
+      continue;
+    }
+
+    if (row?.state === "conflict") {
+      items.push({ name: row.name, status: "conflict", foundIn: "project", sourceRepo: row.repo || null, bundles: [], note: "Local skill kept (not overwritten)" });
+    } else if (projectMap.has(low)) {
+      items.push({ name: projectMap.get(low), status: "available", foundIn: "project", sourceRepo: row?.repo || null, bundles: [] });
+    } else if (globalMap.has(low)) {
+      const g = globalMap.get(low);
+      items.push({ name: g.name, status: "available", foundIn: g.scope, sourceRepo: null, bundles: [] });
+    } else if (row && row.from.length > 0 && (row.state === "missing" || row.state === "copy" || (agentKey === "agy" && row.state === "linked"))) {
+      items.push({ name: row.name, status: "missing_manifest", foundIn: null, sourceRepo: row.repo || null, bundles: [] });
+    } else {
+      items.push(catalogFallback(reqName, low));
+    }
+  }
+
+  const knownSet = new Set([
+    ...catalogSkillMap.keys(),
+    ...sourceBySkill.keys(),
+    ...projectMap.keys(),
+    ...trackedInRoots.keys(),
+    ...globalMap.keys(),
+  ]);
+
+  return {
+    available: true,
+    agent: agentKey,
+    projected: Boolean(projected),
+    manifest: Boolean(state.manifest),
+    catalogRepo: state.catalog?.repo ?? null,
+    catalogProblem: state.catalogProblem ?? null,
+    items,
+    knownSkills: [...knownSet].sort(),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+function syncManifest(input) {
+  const projRoot = (input.project && tryGit(input.project, ["rev-parse", "--show-toplevel"])) || input.project;
+  const scoped = { ...input, project: projRoot };
+  const state = read({ ...scoped, manifestText: undefined });
+  if (!state.git) return { ok: false, skipped: false, reason: "not_git", linked: [], converted: [], errors: ["Not a Git repository."] };
+  if (!state.manifest) return { ok: true, skipped: true, reason: "no_manifest", linked: [], converted: [], errors: [] };
+  if (state.catalogProblem) {
+    return {
+      ok: false,
+      skipped: false,
+      reason: state.catalogProblem.code,
+      linked: [],
+      converted: [],
+      errors: [catalogProblemText(state.catalogProblem)],
+      catalogProblem: state.catalogProblem,
+    };
+  }
+  const missing = state.rows.filter((r) => r.state === "missing").map((r) => r.name);
+  const copies = state.rows.filter((r) => r.state === "copy").map((r) => r.name);
+  if (!missing.length && !copies.length && !state.skillsIndexStale && !state.retired) {
+    return { ok: true, skipped: false, linked: [], converted: [], errors: [] };
+  }
+  const done = apply({ ...scoped, link: missing, remove: [] });
+  return { ok: done.errors.length === 0, skipped: false, linked: done.linked, converted: done.converted, errors: done.errors };
+}
+
 function main() {
   const last = process.argv[process.argv.length - 1] ?? "";
   if (!last.startsWith("{")) return cli(process.argv.slice(2));
@@ -1398,6 +1728,8 @@ function main() {
   else if (input.op === "init") out = initCatalog(input);
   else if (input.op === "curate") out = curate(input);
   else if (input.op === "apply") out = apply(input);
+  else if (input.op === "availability") out = availability(input);
+  else if (input.op === "sync-manifest") out = syncManifest(input);
   else throw new Error(`unknown op: ${input.op}`);
   process.stdout.write(JSON.stringify(out));
 }

@@ -13,6 +13,8 @@ import { repoConfig, trusted, trustValue, copyFilesFolder, copyIgnored, commands
 import { planBranch, addBranch } from "./bases.js";
 import { agentStart } from "./core.js";
 import { isSubmoduleRemoveRefusal } from "./bridge-helpers.js";
+import { maybeSkillsService } from "./skills-client.js";
+import { syncWorktreeSkills } from "./worktree-skills.js";
 
 export const STATE = (globalThis.__powermodsCore ??= { queue: [], jobs: new Map(), beat: 0, seq: 0 });
 
@@ -217,6 +219,14 @@ async function runCreate(cx, j, copy) {
   const cfg = await repoConfig(path, on);
   copied += await copyIgnored(main, path, on, cfg.copy);
   j.beat = Date.now();
+  const skillSync = await syncWorktreeSkills({
+    path,
+    on,
+    enabled: shared(KEY.autoLinkSkills) !== false,
+    service: maybeSkillsService(),
+    notifyFn: notify,
+  });
+  j.beat = Date.now();
   if (r.prepare) await r.prepare({ path, main, on });
 
   let useRepo = cfg.run.length > 0;
@@ -233,7 +243,7 @@ async function runCreate(cx, j, copy) {
   const name = String(r.name ?? agent?.tab ?? branch).slice(0, 40);
   const before = new Set(spaces().map((s) => s.id));
   const shown = spaces().find((s) => s.active)?.id ?? null;
-  const notes = [cfg.error, useRepo || !cfg.run.length ? null : "The commands of .herdr/worktree.json were skipped."].filter(Boolean);
+  const notes = [cfg.error, skillSync.note, useRepo || !cfg.run.length ? null : "The commands of .herdr/worktree.json were skipped."].filter(Boolean);
 
   if (!commands.length) {
     run("space.new", { name, folder: path, machine: on ?? "", ...(agent?.argv ? { tab: agent.tab, ...agentStart(agent.argv, agent.task, { on }) } : {}) });

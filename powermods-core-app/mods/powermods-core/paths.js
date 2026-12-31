@@ -10,6 +10,7 @@ export const KEY = {
   trusted: "powermods-core.trusted",
   jobs: "powermods-core.jobs",
   agents: "powermods-core.agents",
+  autoLinkSkills: "powermods-core.autoLinkSkills",
 };
 // spec-board had its own setting before the core. A value there is the root until the core has one.
 const OLD_ROOT = "spec-board.worktreeRoot";

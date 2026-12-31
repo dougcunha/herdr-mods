@@ -29,6 +29,7 @@ import { groupRows, countRows, pending, toLink, toRemove, projectBudget, filterP
 import { STR, fill } from "./text.js";
 import { panelView, statusView } from "./view.js";
 import { agentStart } from "./core.js";
+import { registerService } from "./service.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -104,6 +105,7 @@ const sourceId = (on, repo) => `${on ?? ""}|${repoId(repo)}`;
 
 class SkillBundles extends View {
   init(given, cx) {
+    registerService(kitOff);
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.part = this.props.part ?? "panel";

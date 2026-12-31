@@ -106,3 +106,21 @@ _Avoid_: active cost, lazy cost
 **Manual skill**:
 A skill with `disable-model-invocation` enabled that only enters context when explicitly invoked by the user, contributing zero Always-loaded cost.
 _Avoid_: slash-only skill, hidden skill
+
+### Availability
+
+**Skill Requirement**:
+A skill that an agent prompt or action needs in order to run, declared explicitly or referenced in the command.
+_Avoid_: required skill, prompt dependency
+
+**Skill Availability**:
+Whether a Skill Requirement can be discovered by a specific agent harness (and account) in a target project or Projected Worktree.
+_Avoid_: installed check, skill presence
+
+**Projected Worktree**:
+The expected set of skills a new worktree will have before it exists on disk — its Manifest skills, Git-tracked Local skills, and the chosen agent's global skills, excluding Extra skills of the main checkout.
+_Avoid_: virtual worktree, dry-run workspace
+
+**Worktree Sync**:
+The automatic creation of a project's Manifest Links inside a newly created worktree before setup commands or an agent start.
+_Avoid_: worktree install, link copy
