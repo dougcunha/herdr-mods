@@ -161,3 +161,12 @@ export function codexRewriteFor(prompt, agentKey, plan) {
   }
   return adaptPromptForAgent(prompt, agentKey, recognized);
 }
+
+/** The choices of a plan in a form that can be saved and given back as `prevPlan`. */
+export function planChoices(plan, previous = null) {
+  const byName = new Map((previous?.items ?? []).map((x) => [String(x.name).toLowerCase(), x]));
+  for (const x of plan?.items ?? []) {
+    byName.set(String(x.name).toLowerCase(), { name: x.name, action: x.action, selectedBundles: [...(x.selectedBundles ?? [])] });
+  }
+  return { persist: Boolean(plan?.persist), items: [...byName.values()] };
+}

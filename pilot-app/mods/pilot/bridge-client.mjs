@@ -76,6 +76,10 @@ export function parseCliArgs(argv) {
     if (opts.name) req.name = opts.name;
     req.select = Boolean(opts.select);
     req.waitSetup = !opts["no-wait-setup"];
+    const list = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (opts.skills) req.skills = list(opts.skills);
+    if (opts.bundles) req.bundles = list(opts.bundles);
+    if (opts["skill-repos"]) req.repos = Object.fromEntries(list(opts["skill-repos"]).map((x) => x.split("=")));
   } else if (action === "remove") {
     if (!opts.path) throw new Error("Missing required flag: --path <worktreePath>");
     req.path = req.on ? opts.path : path.resolve(opts.path);

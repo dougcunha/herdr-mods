@@ -7,7 +7,7 @@ import { closeOverlay, exec, props, shared, window as appWindow } from "herdr";
 import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
 import { filterJiraIssues } from "./jira-picker-model.js";
 import { formatDuration, normalizeDecisions, formatReportMarkdown } from "./report-model.js";
-import { formatElapsed } from "./strategy-model.js";
+import { formatElapsed, describeGaps } from "./strategy-model.js";
 
 export const MOD = "pilot";
 export const SPINNER = `mods/${MOD}/spinner.svg`;
@@ -74,16 +74,18 @@ export function pill(t, text, color, { id = null, onClick = null, tip = null } =
   return el;
 }
 
-export function btn(t, id, label, onClick, { kind = "plain", disabled = false, icon = null, spin = false, tip = null } = {}) {
+export function btn(t, id, label, onClick, { kind = "plain", disabled = false, icon = null, spin = false, tip = null, dimmed = false } = {}) {
+  // `dimmed` looks disabled but stays clickable, so the click can explain why.
+  const off = disabled || dimmed;
   const bg = kind === "primary" ? t.accent : kind === "danger" ? tint(t.ansi1, "20") : t.raised;
   const fg = kind === "primary" ? t.background : kind === "danger" ? t.ansi1 : t.foreground;
   const border = kind === "primary" ? t.accent : kind === "danger" ? tint(t.ansi1, "66") : t.border;
   const iconEl = spin
-    ? svg(SPINNER).size(12).text_color(disabled ? t.dim : fg).spin(900)
-    : icon ? svg(iconPath(icon)).size(12).text_color(disabled ? t.dim : fg) : null;
+    ? svg(SPINNER).size(12).text_color(off ? t.dim : fg).spin(900)
+    : icon ? svg(iconPath(icon)).size(12).text_color(off ? t.dim : fg) : null;
   return h_flex().id(id).flex_none().h(26).px(9).gap(5).items_center().rounded(6)
-    .border_1().border_color(border).bg(disabled ? t.surface : bg)
-    .text_size(12).font_medium().text_color(disabled ? t.dim : fg)
+    .border_1().border_color(border).bg(off ? t.surface : bg)
+    .text_size(12).font_medium().text_color(off ? t.dim : fg)
     .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.9)))
     .when(Boolean(tip), (e) => e.tooltip(tip))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -286,7 +288,7 @@ export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting
   return null;
 }
 
-export function renderActionBar(t, batch, { strategyRunning, strategyMode, confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onRunAgain, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
+export function renderActionBar(t, batch, { strategyRunning, strategyMode, gaps = [], confirmDelete = false, onAiFast, onAiDeep, onOrchestrator, onStart, onRunAgain, onCleanMerged, onArchive, onUnarchive, onRequestDelete, onConfirmDelete, onCancelDelete }) {
   const counts = batchCounts(batch);
   const noTasks = counts.total === 0;
   const timeRange = formatBatchTimeRange(batch);
@@ -306,16 +308,22 @@ export function renderActionBar(t, batch, { strategyRunning, strategyMode, confi
         tip: "Pre-fill strategy by inspecting local repository code",
       }))
       .child(div().flex_1())
+      .when(gaps.length > 0, (e) => e.child(
+        div().id("strategy-gaps").flex_none().text_size(11).text_color(t.ansi3).tooltip(describeGaps(gaps))
+          .child(`${gaps.length} incomplete ${gaps.length === 1 ? "task" : "tasks"}`),
+      ))
       .child(btn(t, "start-orch", "Start with Orchestrator", onOrchestrator, {
         icon: "bot",
         disabled: noTasks || strategyRunning,
-        tip: "Launch an autonomous Orchestrator Agent following these task configs",
+        dimmed: gaps.length > 0,
+        tip: gaps.length ? `Fill the execution strategy first\n${describeGaps(gaps)}` : "Launch an autonomous Orchestrator Agent following these task configs",
       }))
       .child(btn(t, "start-batch", "Start batch", onStart, {
         kind: "primary",
         icon: "play",
         disabled: noTasks || strategyRunning,
-        tip: "Run deterministically with zero idle LLM cost",
+        dimmed: gaps.length > 0,
+        tip: gaps.length ? `Fill the execution strategy first\n${describeGaps(gaps)}` : "Run deterministically with zero idle LLM cost",
       }));
   }
   if (batch.status === "running") {
@@ -451,6 +459,12 @@ export function renderTaskEditor(t, task, batch, ctx) {
           tip: "Open Jira issue details to edit fields or run actions",
         }),
       ))
+      .when(task.source === "jira" && Boolean(task.key), (e) => e.child(
+        btn(t, `ed-check-${task.id}`, "Checklist", (cx) => ctx.onOpenChecklist(task, cx), {
+          icon: "check",
+          tip: "Check and fill the Jira fields, or run an issue action",
+        }),
+      ))
       .child(div().flex_1())
       .child(pinToggle("kind")))
     // Repository (opens searchable Repo Picker modal)
@@ -572,7 +586,8 @@ export function renderTaskEditor(t, task, batch, ctx) {
         .child(pinToggle("command")))
       .child(div().w_full().px(8).py(4).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12)
         .on_mouse_down("left", (_e, cx) => { try { cmdInput.focus(); } catch { /* ignore */ } cx.stop_propagation(); })
-        .child(Input.new(cmdInput))))
+        .child(Input.new(cmdInput)))
+      .children([ctx.renderSkillCheck?.(task)].filter(Boolean)))
     // Runtime actions when locked / active
     .when(!editable || Boolean(task.runtime?.lastError), (e) => e.child(
       h_flex().min_w(0).gap(8).items_center()
@@ -921,4 +936,15 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
         .child(div().text_size(11).text_color(t.dim).child(rt.branch || "—"))
         .child(div().text_size(11).text_color(t.dim).child(`${rt.commitsCount}c`))
         .child(pill(t, rt.cleanup?.state || "pending", rt.cleanup?.state === "cleaned" ? t.ansi2 : rt.cleanup?.state === "error" ? t.ansi1 : t.dim)))));
+}
+
+/** The parts that the shared skill check (skill-check.js) draws with. */
+export function skillUi(t) {
+  return {
+    fs: { meta: 12, tiny: 11 },
+    icon: (name, color, size) => svg(iconPath(name)).size(size).flex_none().text_color(color),
+    hint: (text) => div().text_size(11).text_color(t.dim).child(text),
+    button: (id, label, _kind, enabled, onClick) => btn(t, id, label, onClick, { disabled: !enabled }),
+    chip: (id, label, on, onClick) => pill(t, label, on ? t.accent : t.muted, { id, onClick }),
+  };
 }

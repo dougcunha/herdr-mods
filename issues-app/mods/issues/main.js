@@ -31,6 +31,7 @@ import { projects, isGithub } from "./sources.js";
 import { fileComponents, wantedFor, resolveComponents } from "./components.js";
 import { AgentDialog, PromptsDialog } from "./agent-dialog.js";
 import { ActionsMenu } from "./actions-menu.js";
+import { ChecklistDialog } from "./checklist-dialog.js";
 import { ActionsConfigDialog, ActionLogDialog } from "./actions-dialog.js";
 import { ACTIONS_REV, TRUST_ACTIONS, allRuns, dismissRun, getRun, issueRunKey, loadPersonalConfig, loadRepoConfig, matchesCheapGuards, mergeConfigs, setActionModeOrOverride } from "./actions-store.js";
 import { cancelActionRun, retryCurrentStepInteractively, tickIssueActionRuns } from "./actions-runner.js";
@@ -206,6 +207,7 @@ class SpaceIssues extends View {
         : dialog === "components" ? ComponentsDialog
         : dialog === "prompts" ? PromptsDialog
         : dialog === "actions" ? ActionsMenu
+        : dialog === "checklist" ? ChecklistDialog
         : dialog === "actions-config" ? ActionsConfigDialog
         : dialog === "action-log" ? ActionLogDialog
         : dialog === "transition" ? TransitionMenu
@@ -215,6 +217,8 @@ class SpaceIssues extends View {
         : AgentDialog;
       try {
         this.dialog = cx.new(Cmp, props());
+        // No list may be mounted: the checklist polls the background actions that it starts.
+        if (dialog === "checklist") cx.timer.every(2000, (cx) => { if (!kitOff()) tickIssueActionRuns(cx); });
       } catch (e) {
         notify({ title: "Could not open dialog", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
         const o = props()?.overlay;
@@ -232,7 +236,7 @@ class SpaceIssues extends View {
     // A move made in the Move menu (transition.js) reloads that issue here: the list and an open page.
     this.seenChange = shared(CHANGED)?.at ?? 0;
     this.issues = []; this.projects = []; this.from = null; this.error = null; this.loading = false; this.capped = false;
-    this.query = ""; this.searching = false; this.searchCollapsed = new Set(); this.filter = null; this.sprint = null; this.reopened = false; this.repoNames = []; this.repoMiss = null; this.nextSprints = new Set(); this.mentions = null; this.mentionsVersion = 0; this.me = {}; this.open = null; this.page = null; this.pageError = null;
+    this.query = ""; this.searching = false; this.searchCollapsed = new Set(); this.filter = null; this.sprint = null; this.reopened = false; this.pilotOnly = false; this.repoNames = []; this.repoMiss = null; this.nextSprints = new Set(); this.mentions = null; this.mentionsVersion = 0; this.me = {}; this.open = null; this.page = null; this.pageError = null;
     this.width = lastWidth(); this.cache = null; this.signIn = null; this.version = 0; this.gen = 0;
     this.data = new Map(); this.hay = new Map(); this.saved = null; this.versions = 0; this.kept = new Map();
     // The highlight shows only while the keys move it: a clicked row isn't left marked.
@@ -545,13 +549,14 @@ class SpaceIssues extends View {
   // The filters, like GitHub's: Assigned to me, Created by me, Mentioned (Watching on
   // Jira) and Recent activity (updated in the last 7 days). None picked: every issue.
   // A sprint chip narrows first, the Reopened chip narrows further, and the segmented filter narrows what is left.
-  keep(i, { ignoreReopened = false } = {}) {
+  keep(i, { ignoreReopened = false, ignorePilot = false } = {}) {
     // Jira only: a GitHub list shows no chip to turn off.
     if (!isGithub(i) && !matchesFacets(i, this.selection, this.excluded)) return false;
     const sprint = isGithub(i) ? null : this.sprint;
     if (sprint === "current" && i.sprint?.state !== "active") return false;
     if (sprint === "next" && !(i.sprint?.state === "future" && this.nextSprints.has(i.sprint.id ?? i.sprint.name))) return false;
     if (!ignoreReopened && !isGithub(i) && this.reopened && !i.reopened) return false;
+    if (!ignorePilot && this.pilotOnly && !isGithub(i) && this.pilotSet && !isIssueInPilot(i, this.pilotSet)) return false;
     const me = this.me[i.site];
     if (!isGithub(i) && !matchesPeople(i.fields, me, this.peopleFilters)) return false;
     if (this.filter === "assigned") return (i.assignees ?? []).includes(me);
@@ -867,13 +872,17 @@ class SpaceIssues extends View {
     const saved = Object.keys(facets).map(field => [field, savedFacet(jira ? shared(this.facetKey(field)) : null)]);
     this.selection = Object.fromEntries(saved.map(([field, s]) => [field, s.names]));
     this.excluded = Object.fromEntries(saved.map(([field, s]) => [field, s.exclude]));
+    // Off when Pilot is gone or disabled: the chip is hidden then, and nothing could clear the filter.
+    // Read with the filter off too: the chip shows the count.
+    this.pilotSet = jira && this.pilotShown() ? this.pilotKeys() : null;
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
     const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
-    const k = `${JSON.stringify([this.selection, this.excluded, this.peopleFilters])}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
+    const k = `${JSON.stringify([this.selection, this.excluded, this.peopleFilters])}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.pilotOnly ? 1 : 0}|${JSON.stringify(this.pilotSet)}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
       const reopenedCount = this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
+      const pilotCount = !this.pilotSet ? 0 : this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && isIssueInPilot(i, this.pilotSet) && matches(this.hay.get(i.key), ws) && this.keep(i, { ignorePilot: true }) ? n + 1 : n), 0);
       const groups = rows(this.issues, (i) => matches(this.hay.get(i.key), ws) && this.keep(i), order(), (i) => collapsed.has(i), { groupBy: curGroup, sortBy: curSort, sortDir: curDir });
       const items = [];
       // The issue the shown branch names, pinned on top (it stays in its own group too).
@@ -898,7 +907,7 @@ class SpaceIssues extends View {
       const allCollapsed = tree && groups.every((g) => (g.node ? g.collapsed : g.rows.every((r) => !r.hasKids || r.collapsed)));
       // The key column fits the longest key shown: "#172" needs far less than "ACME0010-1156".
       const longest = items.reduce((n, i) => Math.max(n, i.data?.key.length ?? 0), 0);
-      this.cache = { k, items, flat, nodes, total, reopenedCount, tree, allCollapsed, keyW: Math.min(110, Math.max(36, Math.ceil(longest * 6.6) + 8)) };
+      this.cache = { k, items, flat, nodes, total, reopenedCount, pilotCount, tree, allCollapsed, keyW: Math.min(110, Math.max(36, Math.ceil(longest * 6.6) + 8)) };
     }
     return this.cache;
   }
@@ -1190,6 +1199,10 @@ class SpaceIssues extends View {
         });
       });
     } catch { /* the next render runs it */ this.seenAction = 0; }
+  }
+
+  pilotShown() {
+    return Boolean(this.pilotInstalled) && isPilotEnabled(shared("herdr-mods.disabled"));
   }
 
   pilotKeys() {
@@ -2012,11 +2025,11 @@ class SpaceIssues extends View {
     }
     // In a dialog of the dock, the title row of the dialog shows the name and the ×: this header leaves them out.
     const t = theme(), overlay = props()?.overlay, dock = inDockDialog(), wide = this.width >= WIDE;
-    const { items, total, reopenedCount, keyW, tree, allCollapsed } = this.projects.length ? this.items() : { items: [], total: 0, reopenedCount: 0, keyW: 36, tree: false, allCollapsed: false };
+    const { items, total, reopenedCount, pilotCount, keyW, tree, allCollapsed } = this.projects.length ? this.items() : { items: [], total: 0, reopenedCount: 0, pilotCount: 0, keyW: 36, tree: false, allCollapsed: false };
     const toggle = (id, label, _on, flip) => button(t, id, label, (cx) => { flip(cx); cx.notify(); });
     const unlinked = !this.loading && !this.error && !this.projects.length;
     const repoUi = this.projects.length > 0 && this.projects.every((p) => !isGithub(p)) && repoFilter();
-    const empty = this.signIn ? `Jira doesn't accept the sign-in for ${this.signIn}.` : this.error || (this.loading ? "Loading issues…" : unlinked ? "No issues linked to this space: link a Jira project or a GitHub repository." : repoUi && this.repoMiss ? (this.repoMiss.length ? `No Jira component matches ${this.repoMiss.join(", ")}. Set the components of this repository (cog → Repository components…), or press Reload there if the component is new.` : "This space has no git repository, so there is no component to look for.") : repoUi && !this.issues.length && this.repoNames.length ? `No open issues for the Jira component ${this.repoNames.join(", ")}.` : this.issues.length ? (this.filter === "mentioned" && this.mentionsLoading ? "Loading…" : this.reopened ? "No reopened issues match the current filters." : "Nothing matches.") : this.sprint === "current" ? "No open issues in an open sprint." : this.sprint === "next" ? "No open issues in a future sprint." : "No open issues.");
+    const empty = this.signIn ? `Jira doesn't accept the sign-in for ${this.signIn}.` : this.error || (this.loading ? "Loading issues…" : unlinked ? "No issues linked to this space: link a Jira project or a GitHub repository." : repoUi && this.repoMiss ? (this.repoMiss.length ? `No Jira component matches ${this.repoMiss.join(", ")}. Set the components of this repository (cog → Repository components…), or press Reload there if the component is new.` : "This space has no git repository, so there is no component to look for.") : repoUi && !this.issues.length && this.repoNames.length ? `No open issues for the Jira component ${this.repoNames.join(", ")}.` : this.issues.length ? (this.filter === "mentioned" && this.mentionsLoading ? "Loading…" : this.pilotSet ? "No issues of this list are in Pilot." : this.reopened ? "No reopened issues match the current filters." : "Nothing matches.") : this.sprint === "current" ? "No open issues in an open sprint." : this.sprint === "next" ? "No open issues in a future sprint." : "No open issues.");
     const source = this.projects.map((p) => (isGithub(p) ? `GitHub ${p.repo}` : p.key)).join(", ")
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
@@ -2110,7 +2123,9 @@ class SpaceIssues extends View {
         .child(chip(t, "sprint-next", "Next sprint", this.sprint === "next", (cx) => this.pickSprint("next", cx)))
         .child(chip(t, "repo", "Repo", repoFilter(), (cx) => this.pickRepo(cx))
           .tooltip(repoFilter() && this.repoNames.length ? `Jira components: ${this.repoNames.join(", ")}` : "Only the issues of this repository: its Jira component (the folder name, or the components line of .herdr/jira.toml)"))
-        .child(reopenedChip));
+        .child(reopenedChip)
+        .when(this.pilotShown(), (e) => e.child(chip(t, "pilot-only", "Pilot" + (pilotCount ? " · " + pilotCount : ""), this.pilotOnly, (cx) => { this.pilotOnly = !this.pilotOnly; cx.notify(); })
+          .tooltip("Show only the issues that are in Pilot"))));
     const dropdowns = () => filterRow()
       .children(Object.keys(roles).map(field => this.peopleButton(t, field)))
       .children(Object.keys(facets).map(field => this.facetButton(t, field)))

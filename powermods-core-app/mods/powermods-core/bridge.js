@@ -2,9 +2,11 @@
 // Processes req-<id>.json inside <appHome>/data/powermods-core/bridge/ using powermods-core's own
 // worktree service so .herdr/worktree.json, ignored file copies, trust prompts, and remote checks stay intact.
 
-import { appHome, readTextFile, writeTextFile, machines } from "herdr";
+import { appHome, readTextFile, writeTextFile, machines, notify } from "herdr";
 import * as fs from "fs/promises";
 import { create, remove, list } from "./worktree.js";
+import { maybeSkillsService } from "./skills-client.js";
+import { skillsPrepare } from "./worktree-skills.js";
 import { catalog } from "./bases.js";
 import { git, norm } from "./paths.js";
 import { validateBridgeRequest, selectBridgeChoice, BRIDGE_RES_MAX_AGE_MS } from "./bridge-helpers.js";
@@ -77,6 +79,7 @@ async function handleRequest(dir, reqId, reqPath) {
         choice,
         name: req.name || req.branch,
         select: req.select,
+        prepare: skillsPrepare(req, { service: maybeSkillsService(), notifyFn: notify }),
       });
       if (req.waitSetup && res.setup === "running") {
         const done = await res.done;

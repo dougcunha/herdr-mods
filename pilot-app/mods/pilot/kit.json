@@ -1,6 +1,6 @@
 {
   "app": "pilot-app",
-  "description": "Multi-batch AI task orchestrator fed silently from Issues multi-select. Configures Waves, Tasks, worktrees, agent profiles, and editable commands inline with AI Strategy pre-fill, a zero-token deterministic supervisor with rate-limit fallback, optional Orchestrator mode, bulk archiving, restoration and deletion of completed batches, batch reruns and individual retries, AI completion reports, and safe merged worktree/local-branch cleanup.",
+  "description": "Multi-batch AI task orchestrator fed silently from Issues multi-select. Configures Waves, Tasks, worktrees, agent profiles, and editable commands inline with AI Strategy pre-fill, a start gate for incomplete tasks, a skill check of each command (with $skill for Codex), the Jira checklist of Issues, a zero-token deterministic supervisor with rate-limit fallback, optional Orchestrator mode, bulk archiving, restoration and deletion of completed batches, batch reruns and individual retries, AI completion reports, and safe merged worktree/local-branch cleanup.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/pilot-app",
   "settings": [
     {

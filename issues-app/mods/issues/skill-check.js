@@ -5,7 +5,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, shared, setShared } from "herdr";
-import { fs, icon } from "./links.js";
 import { maybeSkillsService, extractPromptSkills } from "./skills-client.js";
 import {
   buildSkillPlan,
@@ -31,9 +30,18 @@ export class SkillCheck {
     this.prompt = "";
     this.agentKey = "";
     this.target = "worktree";
+    this.seed = null;
+    this.onChange = null;
   }
 
-  schedule(cx, { prompt = "", agent = "", accountDir = null, target = "worktree", project = null, on = null, projected = true }) {
+  // A chip changed the plan: the owner can keep the choice (Pilot stores it in the task).
+  changed(cx) {
+    this.onChange?.(this.plan, cx);
+    cx.notify();
+  }
+
+  schedule(cx, { prompt = "", agent = "", accountDir = null, target = "worktree", project = null, on = null, projected = true, seed = null }) {
+    this.seed = seed;
     this.prompt = prompt;
     this.agentKey = agent;
     this.target = target;
@@ -89,7 +97,7 @@ export class SkillCheck {
       }
       if (n !== this.seq) return;
       this.plan = res?.available
-        ? buildSkillPlan(res, { target, prevPlan: this.plan })
+        ? buildSkillPlan(res, { target, prevPlan: this.seed ?? this.plan })
         : {
           available: false,
           error: String(res?.error ?? "Could not check skills."),
@@ -114,7 +122,9 @@ export class SkillCheck {
     return codexRewriteFor(prompt, agentKey, this.plan);
   }
 
+  // `ui`: hint, button, chip, plus the text sizes `fs` and `icon(name, color, size)` of the host mod.
   render(t, ui) {
+    const { fs, icon } = ui;
     if (!this.reqSkills.length) return null;
     const isDisabled = () => {
       const v = shared("herdr-mods.disabled");
@@ -200,35 +210,35 @@ export class SkillCheck {
             `sk-${item.name}-b-${b.name}`,
             `Bundle: ${b.name} (${b.missingCount} missing)`,
             on,
-            (cx) => { this.plan = toggleBundle(this.plan, item.name, b.name); cx.notify(); },
+            (cx) => { this.plan = toggleBundle(this.plan, item.name, b.name); this.changed(cx); },
           ));
         }
         chips.push(ui.chip(
           `sk-${item.name}-only`,
           `Only ${item.name}`,
           item.action === "only",
-          (cx) => { this.plan = selectOnlySkill(this.plan, item.name); cx.notify(); },
+          (cx) => { this.plan = selectOnlySkill(this.plan, item.name); this.changed(cx); },
         ));
       } else if (item.status === "in_source") {
         chips.push(ui.chip(
           `sk-${item.name}-src`,
           `Link from ${item.sourceRepo}`,
           item.action === "source",
-          (cx) => { this.plan = toggleSkip(this.plan, item.name); cx.notify(); },
+          (cx) => { this.plan = toggleSkip(this.plan, item.name); this.changed(cx); },
         ));
       } else if (item.status === "missing_manifest") {
         chips.push(ui.chip(
           `sk-${item.name}-man`,
           "Link from skills.yaml",
           item.action === "manifest",
-          (cx) => { this.plan = toggleSkip(this.plan, item.name); cx.notify(); },
+          (cx) => { this.plan = toggleSkip(this.plan, item.name); this.changed(cx); },
         ));
       }
       chips.push(ui.chip(
         `sk-${item.name}-skip`,
         "Skip",
         item.action === "skip",
-        (cx) => { this.plan = toggleSkip(this.plan, item.name); cx.notify(); },
+        (cx) => { this.plan = toggleSkip(this.plan, item.name); this.changed(cx); },
       ));
 
       blocks.push(v_flex().gap(6).px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.background)
@@ -241,7 +251,7 @@ export class SkillCheck {
 
     if (this.target === "space" && hasPendingApply(plan)) {
       blocks.push(h_flex().id("sk-persist").gap(6).items_center().cursor_pointer()
-        .on_click((_e, cx) => { this.plan = togglePersist(this.plan, this.target); cx.notify(); })
+        .on_click((_e, cx) => { this.plan = togglePersist(this.plan, this.target); this.changed(cx); })
         .child(div().size(14).rounded(3).border_1().border_color(plan.persist ? t.accent : t.border)
           .when(Boolean(plan.persist), (e) => e.bg(t.accent))
           .flex().items_center().justify_center()

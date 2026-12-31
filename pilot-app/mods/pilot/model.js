@@ -638,3 +638,18 @@ export function lockField(task, field) {
 export function unlockField(task, field) {
   task.lockedFields = (task.lockedFields ?? []).filter((f) => f !== field);
 }
+
+/** Local checkout that a `new` worktree uses on the target machine, or "". */
+export function findRepoPath(task, repoCatalog = [], on = null) {
+  if (task.repoPath && (!on || on === "local")) return task.repoPath;
+  const want = String(task.repoRemote ?? "").trim().toLowerCase();
+  if (want) {
+    const match = repoCatalog.find((r) => String(r?.repoRemote ?? "").toLowerCase() === want)
+      ?? repoCatalog.find((r) => String(r?.name ?? "").toLowerCase() === want.split("/").pop());
+    if (match) {
+      if (!on || on === "local") return match.localPath || match.machinePaths?.local || "";
+      return match.machinePaths?.[on] || "";
+    }
+  }
+  return task.repoPath || "";
+}

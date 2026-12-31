@@ -754,7 +754,7 @@ export class AgentDialog extends View {
               : div().id("prompt-preview").px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(fs.meta).text_color(t.muted)
                 .cursor_pointer().on_click((_e, cx) => { this.editing = true; this.prompt.focus(); cx.notify(); })
                 .child(div().max_h(96).overflow_hidden().child(preview))),
-          this.skillCheck.render(t, ui),
+          this.skillCheck.render(t, { ...ui, fs, icon }),
         ]))
         .when(Boolean(this.error), (e) => e.child(div().px(12).py(8).rounded(8).border_1().border_color(t.ansi1 + "55").bg(t.ansi1 + "14").text_size(fs.meta).text_color(t.ansi1).child(this.error))))
       .child(ui.footer([

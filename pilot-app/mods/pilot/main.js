@@ -11,19 +11,22 @@ import {
   createBatch, rerunDraft, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
   renderPresetCommand, suggestBranch, lockField, unlockField, batchCounts, isTaskEditable, isTaskEligibleForAutoMerge,
   batchCode, nextBatchCode, normalizeBatchCode,
-  isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection,
+  isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection, findRepoPath,
 } from "./model.js";
 import { loadBatch, saveBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
 import { buildRepoCatalog, discoverMachines, resolveQaCommandTemplate } from "./machines.js";
 import { getJiraTargets, fetchJiraIssues } from "./jira-picker.js";
-import { buildIssueDetailDialogProps } from "./jira-picker-model.js";
+import { buildChecklistDialogProps, buildIssueDetailDialogProps } from "./jira-picker-model.js";
 import { detectAccounts } from "./agent-accounts.js";
 import { isWaveComplete } from "./scheduler.js";
 import { nextFallbackProfile } from "./fallback-model.js";
 import { tickSupervisor, drainInbox } from "./supervisor.js";
 import { getStrategyRun, startStrategyRun, pollStrategyRun, cancelStrategyRun, discardStrategyRun } from "./strategy.js";
-import { computeStrategyDiff, applyChangesToBatch } from "./strategy-model.js";
+import { computeStrategyDiff, applyChangesToBatch, strategyGaps, describeGaps } from "./strategy-model.js";
 import { launchOrchestrator } from "./orchestrator.js";
+import { SkillCheck } from "./skill-check.js";
+import { planChoices } from "./skill-check-model.js";
+import { skillParams } from "./skill-launch.js";
 import { focusTarget, launchFallbackTab } from "./launch.js";
 import { formatReportMarkdown } from "./report-model.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
@@ -32,7 +35,7 @@ import { demoBatches } from "./demo.js";
 import {
   MOD, iconPath, closeDialog, statusColor, taskKindLabel, presetLabel, pill, btn, iconBtn,
   renderStatusChip, renderSidebar, renderActionBar, renderStrategyBanner,
-  renderTaskEditor, renderRepoPickerModal, renderBranchPickerModal, renderJiraPickerModal, renderReportView,
+  renderTaskEditor, renderRepoPickerModal, renderBranchPickerModal, renderJiraPickerModal, renderReportView, skillUi,
 } from "./ui.js";
 
 const kitOff = () => {
@@ -136,6 +139,7 @@ class Pilot extends View {
     this.jiraSearchInput = InputState.new({ placeholder: "Filter or type Jira key (e.g. WIN-3730) and press Enter…" });
     this.jiraReqId = 0;
     this.batchCodeInput.on("blur", (_e, bcx) => this.commitBatchCode(bcx));
+    this.cmdInput.on("change", (_e, ccx) => ccx.notify());
     for (const inp of [this.cmdInput, this.branchInput, this.modelInput, this.fallbackModelInput]) {
       inp.on("blur", (_e, bcx) => this.flushExpandedInputs(bcx));
     }
@@ -451,6 +455,52 @@ class Pilot extends View {
     openOverlay({ mod: "issues", kind: "dialog", width: 0.62, height: 0.85, props: dialogProps });
   }
 
+  openChecklist(task) {
+    const disabled = shared("herdr-mods.disabled");
+    if (Array.isArray(disabled) && disabled.includes("issues")) {
+      notify({ title: "Issues mod is disabled", body: "Enable the Issues mod in PowerMods to open the Jira checklist.", level: "warning", timeout: 4500 });
+      return;
+    }
+    const on = task.machine && task.machine !== "local" ? task.machine : null;
+    const dialogProps = buildChecklistDialogProps(task, {
+      defaultSite: String(shared("issues.defaultJira")?.site ?? "").trim(),
+      repoMain: findRepoPath(task, this.repos, on),
+    });
+    if (!dialogProps) {
+      notify({ title: "No Jira site for this task", body: "Set the default Jira site in Issues first.", level: "warning", timeout: 4500 });
+      return;
+    }
+    openOverlay({ mod: "issues", kind: "dialog", width: 640, height: 600, props: dialogProps });
+  }
+
+  // The skill check of the expanded task. Every change of the command, agent or worktree starts a new check.
+  followSkills(batch, rcx) {
+    const task = (batch?.tasks ?? []).find((t) => t.id === this.expandedTaskId);
+    if (!task || !isTaskEditable(task)) return;
+    const folderOf = (id) => (spaces() ?? []).find((s) => s.id === id)?.folder;
+    const params = { ...skillParams(task, batch, this.repos, folderOf), prompt: this.cmdInput.value() };
+    const key = JSON.stringify([task.id, params]);
+    if (key === this.skillKey) return;
+    this.skillKey = key;
+    rcx.timer.after(0, (tcx) => {
+      // One check for each task, so the choices of a task never reach an other one.
+      if (this.skill?.taskId !== task.id) {
+        const check = new SkillCheck();
+        check.onChange = (plan, cx) => {
+          const current = this.currentBatch();
+          const target = current?.tasks.find((t) => t.id === task.id);
+          if (!target) return;
+          target.skillChoices = planChoices(plan, target.skillChoices);
+          check.seed = target.skillChoices;
+          this.persist(current, cx);
+        };
+        this.skill = { taskId: task.id, check };
+      }
+      this.skill.check.schedule(tcx, { ...params, seed: task.skillChoices ?? null });
+      tcx.notify();
+    });
+  }
+
   openJiraPicker(cx) {
     this.flushExpandedInputs(cx, { persist: false });
     this.jiraSearchInput.set_value("");
@@ -602,9 +652,20 @@ class Pilot extends View {
   }
 
   startBatch(batch, cx, mode = "deterministic") {
-    this.flushExpandedInputs(cx, { persist: false });
+    const edited = this.flushExpandedInputs(cx, { persist: false });
     if (!batch || !batch.tasks.length) {
       notify({ title: "Add at least one task first", level: "warning", timeout: 3000 });
+      return;
+    }
+    const gaps = strategyGaps(batch, buildRepoCatalog(), (spaces() ?? []).map((s) => s.id));
+    if (gaps.length) {
+      const first = batch.tasks.find((t) => t.id === gaps[0].taskId);
+      this.tab = "tasks";
+      this.expandedTaskId = first.id;
+      this.loadTaskInputs(first);
+      notify({ title: "Fill the execution strategy first", body: describeGaps(gaps), level: "warning", timeout: 6000 });
+      if (edited) this.persist(batch, cx);
+      cx.notify();
       return;
     }
     cx.spawn(async (scx) => {
@@ -663,6 +724,8 @@ class Pilot extends View {
       ? computeStrategyDiff(batch, stratForBatch.changes ?? [])
       : [];
 
+    this.followSkills(batch, rcx);
+
     const editorCtx = {
       repos: this.repos,
       machines: this.machines,
@@ -676,6 +739,8 @@ class Pilot extends View {
       onOpenRepoPicker: (task, cx) => this.openRepoPicker(task, cx),
       onOpenBranchPicker: (task, target, cx) => this.openBranchPicker(task, target, cx),
       onOpenJiraDetail: (task) => this.openJiraDetail(batch, task),
+      onOpenChecklist: (task) => this.openChecklist(task),
+      renderSkillCheck: (task) => (this.skill?.taskId === task.id ? this.skill.check.render(t, skillUi(t)) : null),
       onMoveWave: (task, cx) => {
         const waves = [...(batch.waves ?? [])].sort((a, b) => a.index - b.index);
         if (waves.length < 2) return;
@@ -1027,6 +1092,7 @@ class Pilot extends View {
           .child(renderActionBar(t, batch, {
             strategyRunning,
             strategyMode,
+            gaps: batch.status === "draft" ? strategyGaps(batch, this.repos, (spaces() ?? []).map((s) => s.id)) : [],
             confirmDelete: this.confirmDeleteBatchId === batch.id,
             onAiFast: (cx) => this.runStrategy(batch, "fast", cx),
             onAiDeep: (cx) => this.runStrategy(batch, "deep", cx),

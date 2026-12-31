@@ -203,3 +203,8 @@ The token goes to the credential store of the system (Windows Credential Manager
 - Files: `~/.config/herdr-app/data/issues-app/` (icons, avatars and, for a moment, the token before it goes to the credential store).
 
 More: [RECIPE.md](RECIPE.md).
+
+## Pilot filter and checklist dialog
+
+- When Pilot is installed, the Jira list has a **Pilot** chip that shows only the issues in Pilot, with their count.
+- The Jira checklist also opens alone (the **Checklist** button of a Pilot task). Filled fields can be changed there, and **Actions…** runs the issue actions in the repository of the task.

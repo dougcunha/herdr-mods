@@ -1,8 +1,8 @@
 // Pure AI Strategy model: payload, prompt, JSON extraction, validation, diff preview, and apply.
 // Zero herdr/gpui imports: tested directly with `node --test`.
 
-import { findShareCycles } from "./scheduler.js";
-import { ensureWave, isTaskEditable, normalizeRemote, normalizeBatchCode, batchCode } from "./model.js";
+import { findShareCycles, resolveShareRoot } from "./scheduler.js";
+import { ensureWave, isTaskEditable, normalizeRemote, normalizeBatchCode, batchCode, findRepoPath } from "./model.js";
 
 const normPath = (p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
 const baseName = (p) => normPath(p).split("/").filter(Boolean).pop() ?? "";
@@ -332,6 +332,47 @@ export function applyChangesToBatch(batch, changes = [], { batchCode: nextCode =
   }
   batch.updatedAt = new Date().toISOString();
   return applied;
+}
+
+/**
+ * Tasks that cannot start yet, with the names of the empty strategy fields.
+ * Model, effort, base branch, account and fallback have valid defaults.
+ */
+export function strategyGaps(batch, repoCatalog = [], liveSpaceIds = null) {
+  const tasks = batch?.tasks ?? [];
+  const map = new Map(tasks.map((t) => [t.id, t]));
+  const blank = (v) => !String(v ?? "").trim();
+  const gaps = [];
+  for (const t of tasks) {
+    if (!isTaskEditable(t)) continue;
+    const wt = t.worktree ?? {};
+    const on = t.machine && t.machine !== "local" ? t.machine : null;
+    const missing = [];
+    if (wt.mode === "existing") {
+      const closed = !blank(wt.existingSpaceId) && liveSpaceIds && !liveSpaceIds.includes(wt.existingSpaceId);
+      if (closed || (blank(wt.existingSpaceId) && blank(wt.existingPath))) missing.push("open space");
+    } else if (wt.mode === "share") {
+      if (blank(wt.shareWithTaskId) || wt.shareWithTaskId === t.id || !resolveShareRoot(t, map)) missing.push("shared task");
+    } else {
+      if (blank(findRepoPath(t, repoCatalog, on))) {
+        // The editor shows a repository for a remote alone, so name the checkout.
+        const named = !blank(t.repoPath) || !blank(t.repoRemote);
+        missing.push(named ? `repository checkout on ${on ?? "this machine"}` : "repository");
+      }
+      if (blank(wt.branch)) missing.push("branch");
+    }
+    if (blank(t.agent?.provider)) missing.push("agent");
+    if (blank(t.command?.text)) missing.push("command");
+    if (missing.length) gaps.push({ taskId: t.id, label: t.key || t.title || t.id, missing });
+  }
+  return gaps;
+}
+
+/** Short text for tooltips and toasts, for at most 3 tasks. */
+export function describeGaps(gaps = []) {
+  const lines = gaps.slice(0, 3).map((g) => `${g.label}: ${g.missing.join(", ")}`);
+  if (gaps.length > 3) lines.push(`and ${gaps.length - 3} more`);
+  return lines.join("\n");
 }
 
 export function formatElapsed(startedAt, now = Date.now()) {

@@ -4,6 +4,7 @@ import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
 import {
   buildStrategyPayload, buildStrategyPrompt, matchCatalogRepo,
   extractJsonProposal, validateProposal, computeStrategyDiff, applyChangesToBatch,
+  strategyGaps, describeGaps,
 } from "../mods/pilot/strategy-model.js";
 
 test("AI Strategy preserves lockedFields, rejects disallowed providers, and builds diff", () => {
@@ -159,4 +160,70 @@ test("AI Strategy suggests batchCode when unlocked and ignores it when locked", 
   assert.equal(lockedRes.batchCode, "");
   applyChangesToBatch(b, [], { batchCode: "OTHER" });
   assert.equal(b.code, "PERMS");
+});
+
+const catalog = [{ name: "api", repoRemote: "github.com/acme/api", localPath: "D:/r/api", machinePaths: {} }];
+const ready = () => {
+  const b = createBatch({ title: "Draft" });
+  const t = addTaskToBatch(b, { title: "Task", repoPath: "D:/r/api" });
+  return { b, t };
+};
+const missing = (b) => strategyGaps(b, catalog).flatMap((g) => g.missing);
+
+test("start gate accepts a complete task with default model and effort", () => {
+  const { b, t } = ready();
+  assert.equal(t.agent.model, "");
+  assert.equal(t.agent.effort, "");
+  assert.deepEqual(strategyGaps(b, catalog), []);
+});
+
+test("start gate names each empty field of a new worktree", () => {
+  const { b, t } = ready();
+  t.repoPath = "";
+  t.worktree.branch = " ";
+  t.agent.provider = "";
+  t.command.text = "  ";
+  assert.deepEqual(missing(b), ["repository", "branch", "agent", "command"]);
+});
+
+test("start gate needs a checkout on the target machine", () => {
+  const { b, t } = ready();
+  t.repoPath = "";
+  t.repoRemote = "github.com/acme/api";
+  assert.deepEqual(missing(b), []);
+  t.machine = "linux";
+  assert.deepEqual(missing(b), ["repository checkout on linux"]);
+  t.machine = "local";
+  t.repoRemote = "github.com/acme/unknown";
+  assert.deepEqual(missing(b), ["repository checkout on this machine"]);
+});
+
+test("start gate does not ask existing and shared worktrees for a repository", () => {
+  const { b, t } = ready();
+  const other = addTaskToBatch(b, { title: "Other", worktreeMode: "share" });
+  assert.deepEqual(missing(b), ["shared task"]);
+  other.worktree.shareWithTaskId = "gone";
+  assert.deepEqual(missing(b), ["shared task"]);
+  other.worktree.shareWithTaskId = t.id;
+  assert.deepEqual(missing(b), []);
+  t.worktree.mode = "share";
+  t.worktree.shareWithTaskId = other.id;
+  assert.deepEqual(missing(b), ["shared task", "shared task"]);
+  t.worktree.mode = "existing";
+  assert.deepEqual(missing(b), ["open space"]);
+  t.worktree.existingSpaceId = "s1";
+  assert.deepEqual(missing(b), []);
+  assert.deepEqual(strategyGaps(b, catalog, ["s1"]), []);
+  assert.equal(strategyGaps(b, catalog, ["s2"])[0].missing[0], "open space");
+  t.worktree.existingSpaceId = "";
+  t.worktree.existingPath = "D:/r/api";
+  assert.deepEqual(strategyGaps(b, catalog, []), []);
+});
+
+test("one incomplete task blocks the batch and the text stays short", () => {
+  const { b } = ready();
+  for (const n of [1, 2, 3, 4]) addTaskToBatch(b, { title: `Empty ${n}` });
+  const gaps = strategyGaps(b, catalog);
+  assert.equal(gaps.length, 4);
+  assert.match(describeGaps(gaps), /^Empty 1: repository\n[\s\S]*and 1 more$/);
 });

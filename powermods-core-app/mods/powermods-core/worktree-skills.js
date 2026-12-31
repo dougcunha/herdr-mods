@@ -27,3 +27,18 @@ export async function syncWorktreeSkills({ path, on = null, enabled = true, serv
     return { synced: false, note };
   }
 }
+
+/** The `prepare` step of a bridge request that names extra skills or bundles, else undefined. */
+export function skillsPrepare({ skills = [], bundles = [], repos = {} } = {}, { service = null, notifyFn = null } = {}) {
+  if (!skills.length && !bundles.length) return undefined;
+  const warn = (body) => notifyFn?.({ title: "Skills link warning", body, level: "warning", timeout: 6000 });
+  return async ({ path, on = null }) => {
+    if (!service) return warn("Skill Bundles is not running: the extra skills were not linked.");
+    try {
+      const res = await service.ensure({ project: path, on, skills, bundles, repos, persist: false });
+      if (res && !res.ok) warn((res.errors ?? []).join("; ") || "Could not link extra skills.");
+    } catch (e) {
+      warn(String(e?.message ?? e));
+    }
+  };
+}

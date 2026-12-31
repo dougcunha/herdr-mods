@@ -1,12 +1,14 @@
 // Task launching through PowerMods Core (`worktrees().create()`).
 // Never calls `git worktree add` directly.
 
-import { run, spaces, panes, knownAgents, exec, shared, home as localHome, window as appWindow } from "herdr";
+import { run, spaces, panes, knownAgents, exec, notify, shared, home as localHome, window as appWindow } from "herdr";
 import { worktrees, globalAgentArgs } from "./core.js";
 import { detectAccounts, buildAgentLaunch } from "./agent-accounts.js";
 import { resolveAgentRunArgv, resolveProviderStartupArgs } from "./orchestrator-model.js";
 import { buildContinuationPrompt } from "./fallback-model.js";
-import { pickBaseBranch, isTaskEligibleForAutoMerge, formatBatchTabName } from "./model.js";
+import { pickBaseBranch, isTaskEligibleForAutoMerge, formatBatchTabName, findRepoPath } from "./model.js";
+import { codexRewriteFor } from "./skill-check-model.js";
+import { skillParams, inspectSkills, linkSkills } from "./skill-launch.js";
 
 const norm = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const isWin = () => { try { return appWindow().platform === "windows"; } catch { return false; } };
@@ -41,7 +43,7 @@ async function findAccount(provider, accountDir, on, homeDir) {
   return accounts.find((a) => a.agent === provider && (norm(a.dir) === want || norm(a.label) === want)) ?? null;
 }
 
-export async function buildLaunchSpec(profile, prompt, on = null) {
+export async function buildLaunchSpec(profile, prompt, on = null, skillPlan = null) {
   const provider = String(profile?.provider || "claude").trim().toLowerCase();
   const all = await knownAgents({ on }).catch(() => []);
   const { matchedKey, argv: baseArgv } = resolveAgentRunArgv(all, provider);
@@ -57,7 +59,9 @@ export async function buildLaunchSpec(profile, prompt, on = null) {
       : k === "antigravity" ? (globalAgentArgs("agy") ?? []) : [];
   const autoApprove = shared("pilot.autoApprovePermissions") !== false;
   const globals = resolveProviderStartupArgs(agent.key, rawGlobals, { autoApprove });
-  return await buildAgentLaunch(agent, extra, prompt, account, on, homeDir, globals);
+  // Codex calls a skill with `$name`. The task keeps `/name`, so a fallback to an other agent still works.
+  const { text } = codexRewriteFor(prompt, agent.key, skillPlan);
+  return await buildAgentLaunch(agent, extra, text, account, on, homeDir, globals);
 }
 
 /** Build the explicit `choice` required by PowerMods Core API v2+. */
@@ -106,18 +110,9 @@ export async function resolveChoice(repo, branch, baseHint = "", preset = "work"
   };
 }
 
-function findRepoPath(task, repoCatalog = [], on = null) {
-  if (task.repoPath && (!on || on === "local")) return task.repoPath;
-  const want = String(task.repoRemote ?? "").trim().toLowerCase();
-  if (want) {
-    const match = repoCatalog.find((r) => String(r?.repoRemote ?? "").toLowerCase() === want)
-      ?? repoCatalog.find((r) => String(r?.name ?? "").toLowerCase() === want.split("/").pop());
-    if (match) {
-      if (!on || on === "local") return match.localPath || match.machinePaths?.local || "";
-      return match.machinePaths?.[on] || "";
-    }
-  }
-  return task.repoPath || "";
+// A skill that did not link never fails a task: the agent starts and the person is told.
+function warnSkills(error) {
+  if (error) notify({ title: "Skills link warning", body: error, level: "warning", timeout: 6000 });
 }
 
 function tabLabel(batch, task) {
@@ -138,9 +133,11 @@ export async function launchTask({ batch, task, repoCatalog = [], select = false
       prompt += `\n\nNote: this worktree is shared with later task(s) (${elig.blockingKeys.join(", ")}). Commit your changes locally on this branch when done and do NOT merge the PR yet — the final task using this worktree will push and enable auto-merge.`;
     }
   }
-  const spec = await buildLaunchSpec(task.agent, prompt, on);
-  const name = tabLabel(batch, task);
   const liveSpaces = new Map((spaces() ?? []).map((s) => [s.id, s]));
+  const skills = skillParams(task, batch, repoCatalog, (id) => liveSpaces.get(id)?.folder);
+  const skillPlan = await inspectSkills({ ...skills, prompt, choices: task.skillChoices });
+  const spec = await buildLaunchSpec(task.agent, prompt, on, skillPlan);
+  const name = tabLabel(batch, task);
 
   if (wt.mode === "existing") {
     let spaceId = wt.existingSpaceId;
@@ -153,6 +150,7 @@ export async function launchTask({ batch, task, repoCatalog = [], select = false
     if (!spaceId || !liveSpaces.has(spaceId)) {
       throw new Error("Selected existing space is no longer open.");
     }
+    warnSkills(await linkSkills(skillPlan, skills));
     const existingTabs = spaceTabIds(spaceId);
     const excludeTabIds = [...new Set([...(task.runtime?.previousTabIds ?? []), ...existingTabs])];
     const beforePanes = new Set((panes() ?? []).map((p) => p.pane));
@@ -181,6 +179,7 @@ export async function launchTask({ batch, task, repoCatalog = [], select = false
     if (!parent || !spaceId || !liveSpaces.has(spaceId)) {
       throw new Error("Parent task worktree/space is not available to share.");
     }
+    warnSkills(await linkSkills(skillPlan, { ...skills, project: parent.runtime.worktreePath || skills.project }));
     const existingTabs = spaceTabIds(spaceId);
     const excludeTabIds = [...new Set([...(task.runtime?.previousTabIds ?? []), ...existingTabs])];
     const beforePanes = new Set((panes() ?? []).map((p) => p.pane));
@@ -218,6 +217,9 @@ export async function launchTask({ batch, task, repoCatalog = [], select = false
     choice,
     name: formatBatchTabName(batch, task.key || task.title || task.id, 36),
     select,
+    prepare: skillPlan ? async ({ path, on: wtOn }) => {
+      warnSkills(await linkSkills(skillPlan, { target: "worktree", project: path, on: wtOn }));
+    } : undefined,
     agent: { ...spec, tab: name },
   });
   // Core resolves create() while the setup tab is still running. The agent
@@ -291,7 +293,12 @@ export async function launchFallbackTab({ batch = null, task, profile, reason, p
   }
 
   const prompt = buildContinuationPrompt({ task, previousProfile, reason, gitStatus, gitDiffStat });
-  const spec = await buildLaunchSpec(profile, prompt, on);
+  const skillPlan = wtPath ? await inspectSkills({
+    prompt, agent: profile?.provider, accountDir: profile?.accountDir || null,
+    target: "worktree", project: wtPath, on, projected: false, choices: task.skillChoices,
+  }) : null;
+  warnSkills(await linkSkills(skillPlan, { target: "worktree", project: wtPath, on }));
+  const spec = await buildLaunchSpec(profile, prompt, on, skillPlan);
   const fbRaw = `${task.key || task.title || task.id} · fb`;
   const name = batch ? formatBatchTabName(batch, fbRaw, 32) : `${tabLabel(null, task)} · fb`;
   const allExcluded = [...new Set([...(excludeTabIds ?? []), ...(task.runtime?.previousTabIds ?? []), ...spaceTabIds(spaceId), ...(task.runtime?.tabId ? [task.runtime.tabId] : [])])];

@@ -1,7 +1,7 @@
 // Optional Orchestrator Agent launcher for a Pilot Batch.
 // Launches an interactive Orchestrator tab with a guardrail brief citing `bridge-client.mjs`.
 
-import { run, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
+import { run, notify, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
 import { buildAgentLaunch } from "./agent-accounts.js";
 import { globalAgentArgs, mergeAgentArgs } from "./core.js";
 import { batchPath, pilotDataDir, makeFolder, saveBatch } from "./store.js";
@@ -9,6 +9,8 @@ import { formatBatchTabName } from "./model.js";
 import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief } from "./orchestrator-model.js";
 import { parseFallbackChain } from "./fallback-model.js";
 import { focusTarget } from "./launch.js";
+import { buildRepoCatalog } from "./machines.js";
+import { orchestratorSkills } from "./skill-launch.js";
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
@@ -73,7 +75,12 @@ export async function launchOrchestrator({ batch, cx }) {
     agentFlagsByProvider[p] = resolveProviderStartupArgs(p, providerGlobalArgs(p), { autoApprove });
   }
 
+  const folderOf = (id) => (spaces() ?? []).find((s) => s.id === id)?.folder;
+  const skills = await orchestratorSkills(batch, buildRepoCatalog(), folderOf);
+  if (skills.errors.length) notify({ title: "Skills link warning", body: skills.errors.join("; "), level: "warning", timeout: 6000 });
+
   const brief = buildOrchestratorBrief({
+    skillFlags: skills.flags,
     batch,
     batchFilePath: batchPath(batch.id),
     bridgeClientPath,

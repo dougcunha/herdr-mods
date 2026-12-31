@@ -52,7 +52,9 @@ function pickInProgress(list) {
 }
 
 export class JiraChecklist {
-  constructor(jira, { onUpdate } = {}) {
+  // `standalone` (the checklist dialog): always open, and the filled fields can be changed too.
+  constructor(jira, { onUpdate, standalone = false } = {}) {
+    this.standalone = standalone;
     this.site = jira.site;
     this.key = jira.key;
     this.url = jira.url ?? `https://${jira.site}/browse/${jira.key}`;
@@ -201,7 +203,7 @@ export class JiraChecklist {
           } catch { /* non-blocking */ }
         }
 
-        this.expanded = this.missingCount() > 0;
+        this.expanded = this.standalone || this.missingCount() > 0;
       } catch (e) {
         if (seq !== this.seq) return;
         this.loadError = String(e?.message ?? e);
@@ -745,10 +747,14 @@ export class JiraChecklist {
   }
 
   renderRow(t, item) {
-    const busy = Boolean(this.busy);
+    // The dialog starts with no values: a save before the load ends would replace the ones in Jira.
+    const busy = Boolean(this.busy) || (this.standalone && this.loading);
     const btn = (id, label, onClick, opts = {}) => kitButton(t, id, label, onClick, { small: true, disabled: busy, ...opts });
     const actions = [];
-    if (!item.ok) {
+    // Not a filled rich-text field: it is saved as plain paragraphs, which drops its headings, lists and tables.
+    const editable = this.standalone && !this.loading && (["points", "components", "versions", "sprint"].includes(item.id)
+      || (item.id === "refinement" && !this.refinementField?.rich));
+    if (!item.ok || editable) {
       if (item.id === "assignee") {
         actions.push(btn("chk-assign", this.busy === "assign" ? "Assigning…" : "Assign to me", (cx) => this.assignMe(cx), {
           tooltip: this.assignee?.name ? `Reassign from ${this.assignee.name} to you` : "Assign this issue to you",
@@ -762,7 +768,7 @@ export class JiraChecklist {
       } else if (item.id === "sprint") {
         const cur = this.preferredActiveSprint();
         const actives = this.activeSprints();
-        if (cur) {
+        if (cur && !item.ok) {
           actions.push(btn("chk-sprint-cur", this.busy === "sprint" ? "Updating…" : "Use current sprint", (cx) => this.useCurrentSprint(cx), {
             tooltip: `Move to ${cur.name}`,
           }));
@@ -796,6 +802,7 @@ export class JiraChecklist {
                   isGh: false,
                   space: this.actionContext.space,
                   repo: this.actionContext.repo,
+                  cwd: this.actionContext.cwd ?? null,
                   config: this.mergedConfig,
                   steps: [this.refinementAction],
                   label: this.refinementAction.name,
@@ -862,7 +869,7 @@ export class JiraChecklist {
             : "All set"
         ))
         .child(iconButton(t, "chk-refresh", "refresh", (cx) => this.load(cx), { spin: this.loading, size: 22, tooltip: "Recheck Jira fields" }))
-        .child(kitButton(t, "chk-toggle", this.expanded ? "Hide" : "Show", (cx) => { this.expanded = !this.expanded; cx.notify(); }, { kind: "link", small: true })))
+        .children(this.standalone ? [] : [kitButton(t, "chk-toggle", this.expanded ? "Hide" : "Show", (cx) => { this.expanded = !this.expanded; cx.notify(); }, { kind: "link", small: true })]))
       .when(Boolean(this.loadError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(`Could not check all Jira fields: ${this.loadError}`)))
       .when(this.expanded, (e) => e.child(v_flex().gap(4).pt(2).children(items.map((it) => this.renderRow(t, it)))))
       .when(Boolean(this.error), (e) => e.child(div().pt(2).text_size(fs.tiny).text_color(t.ansi1).child(this.error)));

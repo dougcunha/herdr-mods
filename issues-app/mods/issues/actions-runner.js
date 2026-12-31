@@ -290,22 +290,24 @@ async function launchBackgroundStep({ runId, stepIndex, prompt, cwd, agent, agen
   return { address, outputPath };
 }
 
-async function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent, agentCfg }) {
-  if (!space?.id) throw new Error("No open space to launch the interactive tab.");
+async function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent, agentCfg, on = space?.machine ?? null, newSpace = false }) {
+  if (!space?.id && !newSpace) throw new Error("No open space to launch the interactive tab.");
   const progKey = agentProgKey(agent, agentCfg.key);
   const baseRun = agent?.run?.length ? agent.run : [progKey];
   const flags = INTERACTIVE_OPTS[progKey]?.(agentCfg.model, agentCfg.effort) ?? [];
   const extra = splitArgs(agentCfg.extraArgs);
   const merged = mergeAgentArgs(globalAgentArgs(progKey), [...flags, ...extra]);
   // Keeps the double quotes of the prompt on Windows. A remote space has no home folder here: it starts as before.
-  const launch = await buildAgentLaunch({ key: progKey, run: baseRun }, merged, prompt, null, space.machine || null, "");
+  const launch = await buildAgentLaunch({ key: progKey, run: baseRun }, merged, prompt, null, on, "");
   const tabName = `${issueKey} · ${actionName}`.slice(0, 150);
-  run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...launch });
+  if (space?.id) run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...launch });
+  // No space on that folder: one is made, so the agent never starts in an other repository.
+  else run("space.new", { name: tabName, folder: cwd, machine: on ?? "", tab: tabName, focus: true, ...launch });
 }
 
 // ---- Public start / cancel / retry ----------------------------------------------------------------
 
-export async function startActionRun({ issue, page, isGh, space, repo, config, steps, label, forceMode = null }) {
+export async function startActionRun({ issue, page, isGh, space, repo, config, steps, label, forceMode = null, cwd: fixedCwd = null }) {
   if (!issue || !steps?.length) throw new Error("No action to run.");
   const runKey = issueRunKey(issue.site, issue.repo, issue.key);
   const existing = getRun(runKey);
@@ -313,7 +315,9 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
     throw new Error(`${issue.key} already has an action running.`);
   }
 
-  const isRemote = Boolean(space?.machine);
+  // A remote repository with no open space is remote too: its folder is not on this computer.
+  const on = space?.machine || repo?.on || null;
+  const isRemote = Boolean(on);
   const resolvedSteps = steps.map((s) => {
     const requested = forceMode ?? s.mode ?? "background";
     const mode = isRemote && requested === "background" ? "interactive" : requested;
@@ -331,14 +335,14 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
     };
   });
 
-  const cwd = resolveCwd(space, repo);
+  const cwd = fixedCwd || resolveCwd(space, repo);
   if (!cwd) throw new Error("No working folder found for this space.");
 
-  const agentsList = await getAgentsList(space?.machine ?? null);
+  const agentsList = await getAgentsList(on);
   const first = resolvedSteps[0];
   const agentCfg = effectiveAgentConfig(first.agent, config?.defaults?.agent);
   const agent = pickAgent(agentsList, agentCfg.key);
-  if (!agent) throw new Error(isRemote ? `No installed coding agent found on ${space.machine}.` : "No installed coding agent found.");
+  if (!agent) throw new Error(isRemote ? `No installed coding agent found on ${on}.` : "No installed coding agent found.");
 
   const vars = buildIssueVars(issue, page, isGh, space?.branch ?? "");
   const allInteractive = resolvedSteps.every((s) => s.mode === "interactive");
@@ -351,15 +355,15 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
 
   if (first.mode === "interactive") {
     const tabLabel = combined ? (label || resolvedSteps.map((s) => s.name).join(" → ")) : first.name;
-    await launchInteractiveStep({ actionName: tabLabel, prompt, space, cwd, issueKey: issue.key, agent, agentCfg });
+    await launchInteractiveStep({ actionName: tabLabel, prompt, space, cwd, issueKey: issue.key, agent, agentCfg, on, newSpace: Boolean(fixedCwd) });
     const reason = combined
       ? (remoteFallback
-        ? `Opened interactive tab on ${space.machine} for ${resolvedSteps.length} steps (background actions run locally only).`
+        ? `Opened interactive tab on ${on} for ${resolvedSteps.length} steps (background actions run locally only).`
         : `Opened interactive agent tab for ${resolvedSteps.length} steps.`)
       : resolvedSteps.length > 1
         ? `Opened interactive tab for "${first.name}". Run remaining steps from Actions after finishing.`
         : remoteFallback
-          ? `Opened interactive tab on ${space.machine} (background actions run locally only).`
+          ? `Opened interactive tab on ${on} (background actions run locally only).`
           : "Opened interactive agent tab.";
     setRun(runKey, {
       runId,

@@ -21,6 +21,23 @@ const SERVER = "mods/workspace-chrome/server.svg";
 const MAX_ROWS = 10;
 const ROW_H = 32;
 
+/** The issue page that an action prompt reads, with the extra fields of the prompts. */
+export async function loadIssuePage(p) {
+  if (p.page) return p.page;
+  if (p.isGh) {
+    return github.issue(p.issue, { cwd: p.repoMain, on: p.repoOn ?? null, github: p.repo });
+  }
+  const wanted = extraFieldNames();
+  const defs = wanted.length ? await extraFields(p.site, wanted).catch(() => []) : [];
+  const page = await fetchJiraIssue(p.site, p.key, defs.map((d) => d.id));
+  page.extra = defs.map((d) => {
+    const value = fieldText(page.fields[d.id]);
+    delete page.fields[d.id];
+    return { name: d.name, ph: placeholderOf(d.wanted), text: value };
+  });
+  return page;
+}
+
 export class ActionsMenu extends View {
   init(_props, cx) {
     const p = props() ?? {};
@@ -41,7 +58,9 @@ export class ActionsMenu extends View {
   }
 
   space() {
-    return spaces().find((s) => s.id === this.p.spaceId) ?? spaces().find((s) => s.active) ?? null;
+    const chosen = spaces().find((s) => s.id === this.p.spaceId) ?? null;
+    // `fixedFolder` (the checklist dialog): never the active space, which can be an other repository.
+    return this.p.fixedFolder ? chosen : chosen ?? spaces().find((s) => s.active) ?? null;
   }
 
   repoObj() {
@@ -152,20 +171,7 @@ export class ActionsMenu extends View {
   }
 
   async ensurePage() {
-    const p = this.p;
-    if (p.page) return p.page;
-    if (p.isGh) {
-      return github.issue(p.issue, { cwd: p.repoMain, on: p.repoOn ?? null, github: p.repo });
-    }
-    const wanted = extraFieldNames();
-    const defs = wanted.length ? await extraFields(p.site, wanted).catch(() => []) : [];
-    const page = await fetchJiraIssue(p.site, p.key, defs.map((d) => d.id));
-    page.extra = defs.map((d) => {
-      const value = fieldText(page.fields[d.id]);
-      delete page.fields[d.id];
-      return { name: d.name, ph: placeholderOf(d.wanted), text: value };
-    });
-    return page;
+    return loadIssuePage(this.p);
   }
 
   trigger(row, cx) {
@@ -191,6 +197,7 @@ export class ActionsMenu extends View {
           config: this.merged,
           steps: row.steps,
           label: row.label,
+          cwd: this.p.fixedFolder ? this.p.repoMain : null,
         });
         closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {

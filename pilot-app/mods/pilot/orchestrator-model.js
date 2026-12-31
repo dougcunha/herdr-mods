@@ -1,6 +1,7 @@
 // Pure Orchestrator Agent brief builder & agent CLI resolver.
 // Zero herdr/gpui imports: tested directly with `node --test`.
 
+import { adaptPromptForAgent } from "./skills-client.js";
 import { isTaskEligibleForAutoMerge, batchCode, formatBatchTabName } from "./model.js";
 
 const FALLBACK_BINS = {
@@ -94,6 +95,7 @@ export function buildOrchestratorBrief({
   fallbackChain = [],
   allowedProviders = ["claude", "codex"],
   agentFlagsByProvider = {},
+  skillFlags = {},
   autoApprovePermissions = true,
 }) {
   const waves = [...(batch?.waves ?? [])].sort((a, b) => a.index - b.index);
@@ -187,7 +189,7 @@ export function buildOrchestratorBrief({
     "   - Base branch policy: ALWAYS use `origin/main` or `origin/master` as the base branch for features and standard tasks (`preset !== \"hotfix\"`). Use `origin/production*` ONLY as the base branch for `hotfix` tasks (`preset === \"hotfix\"`).",
     "2. Respect Wave order and `pauseAfter` gates. Do NOT start tasks in Wave N+1 until Wave N finishes (and wait for approval if `pauseAfter: true`).",
     "3. Tasks targeting distinct worktrees in the same Wave may run in parallel. Tasks with `worktree.mode: \"share\"` or targeting the same existing worktree MUST run sequentially.",
-    "4. Respect each task's configured provider, model, effort, account, fallback override, startup permission flags, and initial command.",
+    "4. Respect each task's configured provider, model, effort, account, fallback override, startup permission flags, and initial command. Codex calls a skill with `$name` and the other agents with `/name`: change the prefix when a fallback changes the provider.",
     "5. If a worker hits token/rate limits, open a continuation tab in the SAME worktree using the next fallback profile in the chain below.",
     "6. Close finished Herdr spaces/tabs immediately as tasks complete cleanly (per step 5 above — closing a space does not remove its worktree). On disk, update task statuses in the Batch JSON and for every clean, **merged** Pilot-created worktree and task branch created during this batch: (a) remove the worktree via `bridge-client.mjs remove` (PowerMods Core handles clean submodule worktrees automatically; if Git still refuses removal due to submodules, verify `git status --porcelain --ignore-submodules=none` is empty and retry `bridge-client.mjs remove ... --force` — never use `--force` on dirty or unmerged worktrees), and (b) ALWAYS delete **both** the local branch (`git branch -d <branch>`, or `-D` after verifying merged) **and** the remote branch (`git push origin --delete <branch>`, ignoring `remote ref does not exist`). NEVER touch main checkouts, reused `existing` spaces, dirty worktrees, unmerged branches, or protected/shared branches (`main`, `master`, `production*`, `develop`).",
     "7. For implementation tasks (`kind: \"impl\"`), NEVER transition a Jira issue to `Ready to test`, `Done`, or `Closed` (nor instruct a worker to do so) unless the PR is merged into the main branch, the package build is complete, and the test script comment is posted on the issue. After pushing a branch or opening a PR, keep the issue in `In Progress`. QA tasks (`kind: \"qa\"`) follow their QA test skill workflow (e.g., moving `Ready to test` → `In test` and posting test results).",
@@ -253,7 +255,8 @@ export function buildOrchestratorBrief({
         `  - Agent: \`${t.agent?.provider || "claude"}\`${t.agent?.model ? ` / \`${t.agent.model}\`` : ""}${t.agent?.effort ? ` (${t.agent.effort})` : ""}`,
         ...(taskFlags.length ? [`  - Startup flags: \`${taskFlags.join(" ")}\``] : []),
         ...(mergeLine ? [mergeLine] : []),
-        `  - Command: \`${t.command?.text || ""}\``,
+        ...(skillFlags[t.id] ? [`  - Extra skills: add \`${skillFlags[t.id]}\` to the bridge \`create\` command of this task.`] : []),
+        `  - Command: \`${adaptPromptForAgent(t.command?.text || "", taskProv).text}\``,
       );
       if (t.url) lines.push(`  - URL: ${t.url}`);
       const metaBits = [

@@ -12,6 +12,7 @@ export function demoBatches() {
     site: "acme.atlassian.net",
     title: "Add export filter by date range",
     repoRemote: "github.com/acme/web-app",
+    repoPath: "D:/MyProjects/web-app",
     priority: "High",
     issueType: "Story",
   }, { preset: "sdd", provider: "claude", model: "sonnet" });
@@ -19,6 +20,7 @@ export function demoBatches() {
     source: "github",
     key: "#88",
     repoRemote: "github.com/acme/api",
+    repoPath: "D:/MyProjects/api",
     title: "Cache user permissions in Redis",
     priority: "Medium",
   }, { preset: "work", provider: "codex", model: "gpt-5-codex" });
@@ -31,6 +33,7 @@ export function demoBatches() {
     suggestedPreset: "hotfix",
     waveId: w2.id,
     repoRemote: "github.com/acme/api",
+    repoPath: "D:/MyProjects/api",
   }, { provider: "claude", model: "opus" });
 
   const running = createBatch({ id: "demo_running", title: "Hotfix Batch" });

@@ -198,3 +198,12 @@ export function buildIssueDetailDialogProps(batch, task, { defaultSite = "" } = 
     repo,
   };
 }
+
+/** Props of the Jira checklist dialog of `issues`. `repoMain` is the checkout that issue actions run in. */
+export function buildChecklistDialogProps(task, { defaultSite = "", repoMain = "" } = {}) {
+  if (!task || task.source !== "jira" || !task.key) return null;
+  const site = resolveTaskJiraSite(task, defaultSite);
+  if (!site) return null;
+  const on = task.machine && task.machine !== "local" ? task.machine : null;
+  return { dialog: "checklist", from: "pilot", site, key: task.key, repo: repoMain ? { main: repoMain, on } : null };
+}
