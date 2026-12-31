@@ -26,6 +26,7 @@ import {
   KEY, launch, openSession, sendToSession, resolveSkill, promptFor, quoteArg, triageNames, flowNames, branchFrom, branchPrefix, checkBranch,
   agentArgv, commitState, isTracked, copySpec, trash,
 } from "./actions.js";
+import { removeSpecs } from "./batch.js";
 import { worktrees, maybeWorktrees } from "./core.js";
 import { demoSpecs } from "./demo.js";
 import { sanitizeMarkdown } from "./markdown.js";
@@ -90,6 +91,13 @@ const STR = {
     launched: "Agent started", launchedBody: "{skill} for {name}", wtMade: "Worktree created: the agent starts after the setup",
     failed: "Spec Board", badBranch: "That is not a valid branch name.", emptyRequest: "Write the request first.",
     deleted: "Moved to the Recycle Bin", demoNo: "Example specs: nothing changes on disk.",
+    pick: "Select specs", picked: "{n} selected", pickAll: "Select all", pickNone: "Clear", delPicked: "Delete",
+    delManyTitle: "Delete {n} specs?", delManyHint: "These folders go to the Recycle Bin.",
+    delManyOpen: "Not done: {list}. Their agents lose the checkpoint and the plan.",
+    delManyTracked: "Git tracks files of: {list}. Git shows the delete as a change.",
+    delManyOthers: "The copies in other worktrees stay: {list}.",
+    deletedMany: "{n} specs moved to the Recycle Bin", delStopped: "Delete stopped: {done} moved, {left} left",
+    delPartial: "{done} moved, {failed} failed",
   },
   pt: {
     title: "Specs", refresh: "Atualizar", newSpec: "Nova spec", sort: "Ordenar", search: "Buscar specs…",
@@ -135,6 +143,13 @@ const STR = {
     launched: "Agente iniciado", launchedBody: "{skill} para {name}", wtMade: "Worktree criado: o agente inicia depois do setup",
     failed: "Spec Board", badBranch: "Este nome de branch não é válido.", emptyRequest: "Escreva o pedido antes.",
     deleted: "Movida para a Lixeira", demoNo: "Specs de exemplo: nada muda no disco.",
+    pick: "Selecionar specs", picked: "{n} selecionadas", pickAll: "Todas", pickNone: "Limpar", delPicked: "Apagar",
+    delManyTitle: "Apagar {n} specs?", delManyHint: "Estas pastas vão para a Lixeira.",
+    delManyOpen: "Não concluídas: {list}. Os agentes perdem o checkpoint e o plano.",
+    delManyTracked: "O git controla arquivos de: {list}. O git mostra a remoção como mudança.",
+    delManyOthers: "As cópias em outros worktrees ficam: {list}.",
+    deletedMany: "{n} specs movidas para a Lixeira", delStopped: "Remoção interrompida: {done} movidas, {left} restantes",
+    delPartial: "{done} movidas, {failed} com erro",
   },
 };
 
@@ -224,6 +239,8 @@ class SpecBoard extends View {
     this.edit = null; // { path, state, original }
     this.sheet = null;
     this.menu = null; // the mode menu of the open spec
+    this.picked = null; // a Set of slugs (lower case) while the list is in selection mode
+    this.deleting = false;
     this.sortOpen = false;
     this.openRounds = new Map();
     this.watched = new Set();
@@ -264,8 +281,15 @@ class SpecBoard extends View {
         if (c === "back" || c.startsWith("tab-") || c.startsWith("doc-")) this.leaveEdit(cx);
         if (c === "refresh") this.refresh(cx);
         else if (c === "new") this.openNew(cx);
-        else if (c === "demo") { this.demo = this.demo ? null : demoSpecs(); this.sel = null; this.refresh(cx); }
-        else if (c === "back") { this.sheet = null; if (this.doc) this.doc = null; else this.select(null, cx); }
+        else if (c === "demo") { this.demo = this.demo ? null : demoSpecs(); this.sel = null; this.picked = null; this.refresh(cx); }
+        else if (c === "back") {
+          if (this.picked && !this.sheet) this.picked = null;
+          else { this.sheet = null; if (this.doc) this.doc = null; else this.select(null, cx); }
+        }
+        else if (c === "select") this.togglePicking(cx);
+        else if (c === "select-all" && this.picked) this.pickAll(cx);
+        else if (c.startsWith("pick-") && this.picked) this.pick(c.slice(5).toLowerCase(), cx);
+        else if (c === "delete-selected") this.askDeleteMany(cx);
         else if (c.startsWith("open-")) this.select(this.specs.find((s) => s.slug.toLowerCase() === c.slice(5).toLowerCase()) ?? null, cx);
         else if (c.startsWith("tab-")) { this.tab = c.slice(4); this.doc = null; }
         else if (c.startsWith("doc-") && this.selected) { this.doc = c.slice(4); }
@@ -503,6 +527,7 @@ class SpecBoard extends View {
     this.doc = null;
     this.edit = null;
     this.sheet = null;
+    this.picked = null;
     // A read of the old folder that still runs is of no use now: do not wait for it.
     this.reads++;
     this.loading = false;
@@ -831,6 +856,92 @@ class SpecBoard extends View {
     });
   }
 
+  // ---- selection and batch delete --------------------------------------------
+
+  togglePicking(cx) {
+    if (this.picked) {
+      this.picked = null;
+      if (this.sheet?.kind === "delete-many") this.sheet = null; // this stops a delete that runs
+    } else {
+      this.select(null, cx);
+      this.sortOpen = false;
+      this.picked = new Set();
+    }
+    cx.notify();
+  }
+
+  pick(key, cx) {
+    if (!this.picked.delete(key)) this.picked.add(key);
+    cx.notify();
+  }
+
+  /** The picked specs that the list shows: a spec that the search hides is not deleted. */
+  pickedSpecs() {
+    return this.picked ? this.visible().filter((s) => this.picked.has(s.slug.toLowerCase())) : [];
+  }
+
+  /** Picks every shown spec; when all of them are picked, clears the selection. */
+  pickAll(cx) {
+    const keys = this.visible().map((s) => s.slug.toLowerCase());
+    const all = keys.every((k) => this.picked.has(k));
+    this.picked = new Set(all ? [] : keys);
+    cx.notify();
+  }
+
+  askDeleteMany(cx) {
+    const specs = this.pickedSpecs();
+    if (this.deleting || !specs.length) return;
+    this.leaveEdit(cx);
+    const sh = { kind: "delete-many", specs, tracked: [], busy: false, error: "" };
+    this.sheet = sh;
+    this.menu = null;
+    if (!this.demo && this.repo?.git) {
+      cx.spawn(async (cx) => {
+        for (const spec of specs) {
+          if (this.sheet !== sh) return;
+          if (await isTracked(spec).catch(() => false)) { sh.tracked.push(spec.slug); cx.notify(); }
+        }
+      });
+    }
+    cx.notify();
+  }
+
+  doDeleteMany(cx) {
+    const sh = this.sheet;
+    if (this.demo) { this.toast(this.s("demo"), this.s("demoNo")); return; }
+    if (this.deleting) return;
+    this.deleting = true;
+    sh.busy = true;
+    sh.error = "";
+    // trash() runs on the machine of the board: stop when the board moves, or when the sheet closes.
+    const loc = this.loc;
+    const on = machine();
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { done, failed, stopped } = await removeSpecs(sh.specs, {
+        remove: (spec) => trash(spec.path),
+        stillHere: () => this.sheet === sh && this.loc === loc && machine() === on,
+      });
+      this.deleting = false;
+      sh.busy = false;
+      const gone = new Set(done.map((s) => s.slug.toLowerCase()));
+      for (const key of gone) this.picked?.delete(key);
+      if (this.loc === loc && gone.has(this.sel)) { this.sel = null; this.doc = null; this.edit = null; }
+      if (stopped) {
+        this.toast(this.s("failed"), this.s("delStopped", { done: done.length, left: sh.specs.length - done.length - failed.length }), "warning");
+      } else if (failed.length) {
+        this.toast(this.s("failed"), this.s("delPartial", { done: done.length, failed: failed.length }), "error");
+        sh.specs = failed.map((f) => f.spec);
+        sh.error = failed.map((f) => `${f.spec.slug}: ${errText(f.error)}`).join("\n");
+      } else {
+        this.toast(this.s("deletedMany", { n: done.length }), done.map((s) => s.slug).join(", "), "success");
+        if (this.sheet === sh) { this.sheet = null; this.picked = null; }
+      }
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
+
   openFolder(spec) {
     if (this.demo || this.machine) return;
     if (isWin()) exec("explorer", [native(spec.path)]).catch(() => {});
@@ -952,6 +1063,7 @@ class SpecBoard extends View {
       if (this.docSearchOpen) { this.closeDocSearch(cx); cx.stop_propagation(); return; }
       if (this.sheet) { this.sheet = null; cx.stop_propagation(); cx.notify(); return; }
       if (this.menu || this.sortOpen) { this.menu = null; this.sortOpen = false; cx.stop_propagation(); cx.notify(); return; }
+      if (this.picked) { this.picked = null; cx.stop_propagation(); cx.notify(); return; }
       if (!this.edit && this.closeDialog()) cx.stop_propagation();
       return;
     }
@@ -1021,6 +1133,7 @@ class SpecBoard extends View {
     return (e, cx) => {
       if (e.key !== "escape") return;
       if (this.sheet) { this.sheet = null; cx.notify(); }
+      else if (this.picked) { this.picked = null; cx.notify(); }
       else if (this.search.value()) { this.search.set_value(""); cx.notify(); }
       else if (!this.closeDialog()) state?.blur();
       cx.stop_propagation();
@@ -1114,6 +1227,7 @@ class SpecBoard extends View {
         .child(div().text_size(13).font_medium().child(this.s("title")))
         .when(Boolean(sub), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(sub))))
       .child(this.iconBtn(t, "sb-new", "plus", this.s("newSpec"), (cx) => this.openNew(cx), { active: this.sheet?.kind === "new" }))
+      .when(Boolean(this.picked) || this.specs.length > 0, (e) => e.child(this.iconBtn(t, "sb-pick", "check", this.s("pick"), (cx) => this.togglePicking(cx), { active: Boolean(this.picked) })))
       .child(this.iconBtn(t, "sb-sort", "sort", this.s("sort"), (cx) => { this.sortOpen = !this.sortOpen; cx.notify(); }, { active: this.sortOpen }))
       .child(this.iconBtn(t, "sb-refresh", "refresh", this.s("refresh"), (cx) => this.refresh(cx), { spin: this.loading }))
       .when(Boolean(ownDialog()), (e) => e.child(this.iconBtn(t, "sb-close", "close", "Close", () => closeOverlay(ownDialog()))));
@@ -1156,21 +1270,41 @@ class SpecBoard extends View {
             .child(div().size(11).rounded(6).bg(t.background).when(showDone, (e) => e.ml(11))))
           .child(div().text_size(11).text_color(t.muted).child(`${this.s("showDone")} (${doneCount})`)))
         .child(div().flex_1())
-        .child(div().text_size(11).text_color(t.dim).child(this.s("specs", { n: this.specs.length }))));
+        .child(div().text_size(11).text_color(t.dim).child(this.s("specs", { n: this.specs.length }))))
+      .when(Boolean(this.picked), (e) => e.child(this.pickBar(t)));
+  }
+
+  pickBar(t) {
+    const n = this.pickedSpecs().length;
+    const shown = this.visible().length;
+    return h_flex().gap(6).flex_wrap().items_center()
+      .child(div().text_size(11).font_medium().text_color(t.muted).child(this.s("picked", { n })))
+      .child(div().flex_1())
+      .child(this.btn(t, "sb-pick-all", this.s(n && n === shown ? "pickNone" : "pickAll"), (cx) => this.pickAll(cx), { compact: true, disabled: !shown }))
+      .child(this.btn(t, "sb-pick-del", this.s("delPicked"), (cx) => this.askDeleteMany(cx), { compact: true, tone: "danger", symbol: "trash", disabled: !n || this.deleting }))
+      .child(this.btn(t, "sb-pick-cancel", this.s("cancel"), (cx) => this.togglePicking(cx), { compact: true }));
+  }
+
+  checkBox(t, checked) {
+    return div().size(16).flex_none().rounded(4).flex().items_center().justify_center().border_1()
+      .border_color(checked ? t.accent : t.input ?? t.border).bg(checked ? t.accent : t.background)
+      .when(checked, (x) => x.child(svg(icon("check")).size(11).text_color(t.accent_foreground)));
   }
 
   card(t, spec, inGroup) {
-    const on = spec.slug.toLowerCase() === this.sel;
+    const key = spec.slug.toLowerCase();
+    const on = this.picked ? this.picked.has(key) : key === this.sel;
     const c = this.statusColor(t, spec.status);
     const hil = spec.status === "waiting" ? hilText(spec.checkpoint?.pending_hil) : "";
     const label = inGroup ? spec.slug.slice(inGroup.length + 1) : spec.slug;
     return h_flex().id(`sb-card-${spec.slug}`).mx(10).mb(6).rounded(10).overflow_hidden().cursor_pointer()
       .bg(on ? tint(t.accent, "14") : t.surface ?? t.raised).border_1().border_color(on ? tint(t.accent, "88") : t.border)
       .hover((s) => s.border_color(tint(t.accent, "66")))
-      .on_click((_e, cx) => this.select(spec, cx))
+      .on_click((_e, cx) => (this.picked ? this.pick(key, cx) : this.select(spec, cx)))
       .child(div().w(3).h_full().flex_none().bg(c))
       .child(v_flex().flex_1().min_w(0).px(10).py(9).gap(7)
         .child(h_flex().gap(6).items_center()
+          .when(Boolean(this.picked), (e) => e.child(this.checkBox(t, on)))
           .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(label))
           .when(!spec.where.main, (e) => e.child(this.wtBadge(t, spec))))
         .child(h_flex().gap(6).items_center()
@@ -1623,6 +1757,26 @@ class SpecBoard extends View {
           .child(this.btn(t, "sb-del-go", this.s("delBtn"), (cx) => this.doDelete(cx), { tone: "danger", symbol: "trash", disabled: sh.busy }))
           .child(div().flex_1()).child(cancel));
     }
+    if (sh.kind === "delete-many") {
+      const list = (specs) => specs.map((s) => s.slug).join(", ");
+      const open = sh.specs.filter((s) => s.status !== "done");
+      const others = sh.specs.filter((s) => s.others?.length > 0);
+      const tracked = sh.tracked.filter((slug) => sh.specs.some((s) => s.slug === slug));
+      return box.child(title(this.s("delManyTitle", { n: sh.specs.length })))
+        .child(hint(this.s("delManyHint")))
+        .child(v_flex().gap(4).p(10).rounded(9).bg(t.raised).border_1().border_color(t.border)
+          .children(sh.specs.map((s) => v_flex().min_w(0)
+            .child(div().text_size(12).font_medium().child(s.slug))
+            .child(div().text_size(11).text_color(t.dim).child(native(s.path))))))
+        .when(open.length > 0, (e) => e.child(hint(this.s("delManyOpen", { list: list(open) }), t.ansi1)))
+        .when(Boolean(this.machine) && !isWin(), (e) => e.child(hint(this.s("delRemoteUnix", { machine: this.machine }), t.ansi1)))
+        .when(tracked.length > 0, (e) => e.child(hint(this.s("delManyTracked", { list: tracked.join(", ") }), t.blocked)))
+        .when(others.length > 0, (e) => e.child(hint(this.s("delManyOthers", { list: list(others) }), t.dim)))
+        .when(Boolean(sh.error), (e) => e.child(err(sh.error)))
+        .child(h_flex().gap(8)
+          .child(this.btn(t, "sb-delmany-go", this.s("delBtn"), (cx) => this.doDeleteMany(cx), { tone: "danger", symbol: sh.busy ? "spinner" : "trash", disabled: sh.busy }))
+          .child(div().flex_1()).child(cancel));
+    }
     return box;
   }
 
@@ -1669,6 +1823,7 @@ class SpecBoard extends View {
       .on_mouse_down("left", () => { if (this.recovery?.record || this.props?.overlay || shared("kanban.panelDialog")?.id) this.keys.focus(); })
       .on_mouse_down("back", (_e, cx) => {
         if (this.sheet) { this.sheet = null; cx.stop_propagation(); cx.notify(); return; }
+        if (this.picked) { this.picked = null; cx.stop_propagation(); cx.notify(); return; }
         if (this.edit) return;
         if (this.doc) { this.forwardDoc = this.doc; this.doc = null; cx.stop_propagation(); cx.notify(); return; }
         if (this.sel && this.width < WIDE) { this.forwardSel = this.sel; this.select(null, cx); cx.stop_propagation(); }

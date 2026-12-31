@@ -37,6 +37,7 @@ In **Reviews**, click the heading of **Code review**, **QA**, **Design review** 
 - **Start** (a spec that is not started) and **Continue** (a spec with a checkpoint). The agent starts with `/sdd-orquestrar-fluxo --prd <name>` in the folder of the spec: a new tab of the space that works there, else a new space. The arrow next to the button adds `--modo auto` or `--modo monitorado`. When an open session of the agent is idle in the folder of the spec, the arrow also shows **Continue in open session** (or **Start in open session**): the prompt goes to that session (`hc send`) and its terminal comes to the front. The button itself always starts a new agent.
 - **Start in worktree** (a spec that is not started). You edit the branch (`feat/<name>`). [PowerMods Core](../powermods-core-app/README.md) makes the worktree in `<worktree folder>/<repository>/<branch>` (the folder of its settings, `~/.herdr/worktrees` by default; slashes of the branch become `-`), runs its setup in a new space, and then the agent starts there. Choose a base for the new branch. If the specification is missing or different at the final commit, change the base or explicitly confirm copying the local files. The original stays.
 - **Delete** (trash icon). The folder goes to the Recycle Bin after a confirmation. A spec that is not done, and a folder that git tracks, show a warning.
+- **Delete many** (check icon in the header). Click the cards to select specs, or **Select all** for all the specs of the list. A spec that the search or **Show done** hides is not deleted. **Delete** shows the names, the folders and the warnings before it moves the folders to the Recycle Bin, one at a time. A failure does not stop the others: the sheet keeps the specs that failed. **Cancel** stops the specs that are not deleted yet.
 - **Open folder** opens the folder of the spec in the file manager.
 
 ## Commands
@@ -49,7 +50,8 @@ Run `herdr-app do spec-board.<command>`, or bind one in `keys.json`:
 | `new` | Opens **New spec**. |
 | `open-<name>` | Opens the spec `<name>` (the folder name without `prd-`). |
 | `tab-<id>` | Shows a tab of the open spec: `prd`, `techspec`, `tasks`, `reviews`, `workflow`, `snapshot`, `brief`. |
-| `back` | Closes the sheet, the file or the detail. |
+| `back` | Closes the sheet, the selection, the file or the detail. |
+| `select`, `select-all`, `pick-<name>`, `delete-selected` | Selection mode: turns it on or off, selects all, selects one spec, opens the delete sheet. |
 | `edit`, `delete`, `worktree`, `menu` | The same as the buttons of the open spec. |
 | `demo` | Shows example specs (run it again to show yours). Nothing changes on disk in the demo. |
 

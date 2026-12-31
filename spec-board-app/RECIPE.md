@@ -29,7 +29,8 @@ A Herdr panel that lists the SDD specs (`tasks/prd-<name>/`) of the shown space'
 - **Edit.** `writeTextFile(path, text, original)`; a rejection is a conflict message.
 - **Delete.** `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(path, 'OnlyErrorDialogs', 'SendToRecycleBin')`; elsewhere `gio trash` or `rm -rf`.
 - **Keys.** Esc closes a sheet or a menu, else the panel dialog (`props().overlay`, else `shared("kanban.panelDialog").id`). A text field handles Esc itself (the field keeps it from Herdr): it closes the sheet, clears the search, or closes the dialog. Backspace or ← closes the shown file, then the narrow detail. In a dialog, a left click on the panel gives the root focus handle the keyboard.
-- **Commands** (`nextCommand`): `refresh`, `new`, `demo`, `back`, `open-<slug>`, `tab-<id>`, `doc-<rel>`, `edit`, `delete`, `worktree`, `menu`.
+- **Commands** (`nextCommand`): `refresh`, `new`, `demo`, `back`, `open-<slug>`, `tab-<id>`, `doc-<rel>`, `edit`, `delete`, `worktree`, `menu`, `select`, `select-all`, `pick-<slug>`, `delete-selected`.
+- **Batch delete.** A check icon in the header turns the selection mode on. A confirmation sheet lists the picked specs that the list shows; they go to the trash one at a time, and the loop stops when the space changes.
 - **Language**: `shared("herdr-mods.lang")` (`en`/`pt`), else `props.lang`, else English.
 
 ## Built from
