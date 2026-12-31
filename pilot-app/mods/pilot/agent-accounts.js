@@ -190,15 +190,35 @@ async function powershell(on) {
 
 const psQuote = (s) => `'${String(s).replace(/['\u2018-\u201B]/g, "$&$&")}'`;
 
+// Windows PowerShell 5.1 does not escape the double quotes inside an argument of a program: a prompt with
+// quotes breaks into several arguments ("unknown option '->'"). Herdr can start an agent in that shell, and
+// a mod cannot see which one it uses. So a command with quotes runs in a PowerShell 5.1 of its own, and its
+// text has no double quote for the outer shell to break: QUOTE_MARK stands for each one until it runs.
+const QUOTE_MARK = "\uE000";
+// PowerShell 5.1 also leaves an argument unquoted when each space of it is between double quotes. A space in
+// front makes it quote the argument.
+const padded = (s) => (/\s/.test(s) && !/\s/.test(s.replace(/"[^"]*("|$)/g, "")) ? ` ${s}` : s);
+const psArg = (s) => (!String(s).includes('"') ? psQuote(s)
+  : `(${psQuote(padded(String(s)).replace(/(\\*)"/g, `$1$1\\${QUOTE_MARK}`))}.Replace([string][char]0xE000, [string][char]34))`);
+
+/** The argv that runs `argv` on Windows with every double quote kept (see `padded` for the 1 exception). `setup` is PowerShell that runs first. */
+export function quotedLaunch(argv, setup = "") {
+  return ["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `${setup}& ${argv.map(psArg).join(" ")}`];
+}
+
 export async function buildAgentLaunch(agent, extra, prompt, account, on, homeDir, globalArgs = []) {
   const merged = mergeAgentArgs(globalArgs, extra);
   const baseArgv = [...(agent.run ?? [agent.key]), ...merged];
   const spec = ACCOUNT_AGENTS[agent?.key];
-  if (!account || account.isDefault || !spec) return agentStart(baseArgv, prompt);
+  const isWin = on ? Boolean(homeDir && /^[A-Za-z]:[\\/]/.test(homeDir)) : platform() === "windows";
+  const start = agentStart(baseArgv, prompt);
+  const startArgv = start.task ? [...start.argv, start.task] : start.argv;
+  const hasQuotes = isWin && startArgv.some((a) => String(a).includes('"'));
+  if (!account || account.isDefault || !spec) return hasQuotes ? { argv: quotedLaunch(startArgv) } : start;
 
   const fullArgv = prompt ? [...baseArgv, prompt] : baseArgv;
-  const isWin = on ? Boolean(homeDir && /^[A-Za-z]:\//.test(homeDir)) : platform() === "windows";
   if (isWin) {
+    if (hasQuotes) return { argv: quotedLaunch(fullArgv, `$env:${spec.env}=${psQuote(account.dir.replace(/\//g, "\\"))}; `) };
     const ps = await powershell(on);
     const dir = account.dir.replace(/\//g, "\\");
     const command = `$env:${spec.env}=${psQuote(dir)}; & ${fullArgv.map(psQuote).join(" ")}`;
