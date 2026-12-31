@@ -1,0 +1,1 @@
+- **issues, prs, handoff, pilot:** On Windows, an agent starts with its whole prompt when the text has double quotes. Before, Windows PowerShell 5.1 broke the prompt, and Claude Code stopped with `unknown option`.
