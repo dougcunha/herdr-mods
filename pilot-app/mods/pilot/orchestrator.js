@@ -2,7 +2,8 @@
 // Launches an interactive Orchestrator tab with a guardrail brief citing `bridge-client.mjs`.
 
 import { run, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
-import { agentStart, globalAgentArgs, mergeAgentArgs } from "./core.js";
+import { buildAgentLaunch } from "./agent-accounts.js";
+import { globalAgentArgs, mergeAgentArgs } from "./core.js";
 import { batchPath, pilotDataDir, makeFolder, saveBatch } from "./store.js";
 import { formatBatchTabName } from "./model.js";
 import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief } from "./orchestrator-model.js";
@@ -90,7 +91,8 @@ export async function launchOrchestrator({ batch, cx }) {
   const startupFlags = resolveProviderStartupArgs(matchedKey, providerGlobalArgs(matchedKey), { autoApprove });
   const extra = mergeAgentArgs(startupFlags, model ? ["--model", model] : []);
   const prompt = `Read and execute the Pilot Orchestrator brief at "${briefPath}". Operate in Autonomous Mode: do NOT call AskUserQuestion or forward worker questions/approvals to the user for routine steps (local commits, submodules, feature branch pushes/PRs, shared-worktree handoffs, partial/OOM test caveats). Monitor workers with hc ls/hc read, consult task and repository context, answer workers directly with hc send/hc keys to keep them working, record every autonomous decision in batch.decisions in the Batch JSON, and include all decisions taken in your final report.`;
-  const spec = agentStart([...baseArgv, ...extra], prompt);
+  // The prompt quotes the brief path: on Windows the launch keeps those quotes.
+  const spec = await buildAgentLaunch({ key: matchedKey, run: baseArgv }, extra, prompt, null, null, "");
 
   const beforeSpaces = new Set((spaces() ?? []).map((s) => s.id));
   const beforePanes = new Set((panes() ?? []).map((p) => p.pane));

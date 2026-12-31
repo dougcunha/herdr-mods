@@ -3,7 +3,8 @@
 
 import { appHome, exec, hc, knownAgents, notify, panes, readTextFile, run, setShared, shared, spaces, window as appWindow, writeTextFile } from "herdr";
 import { adfToMarkdown } from "./adf.js";
-import { agentStart, globalAgentArgs, mergeAgentArgs } from "./core.js";
+import { buildAgentLaunch } from "./agent-accounts.js";
+import { globalAgentArgs, mergeAgentArgs } from "./core.js";
 import { editMeta, extraFields, issue as fetchJiraIssue, issueFields } from "./jira.js";
 import { extraFieldNames, fill, placeholderOf } from "./prompts.js";
 import { CHANGED } from "./transition.js";
@@ -289,16 +290,17 @@ async function launchBackgroundStep({ runId, stepIndex, prompt, cwd, agent, agen
   return { address, outputPath };
 }
 
-function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent, agentCfg }) {
+async function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent, agentCfg }) {
   if (!space?.id) throw new Error("No open space to launch the interactive tab.");
   const progKey = agentProgKey(agent, agentCfg.key);
   const baseRun = agent?.run?.length ? agent.run : [progKey];
   const flags = INTERACTIVE_OPTS[progKey]?.(agentCfg.model, agentCfg.effort) ?? [];
   const extra = splitArgs(agentCfg.extraArgs);
   const merged = mergeAgentArgs(globalAgentArgs(progKey), [...flags, ...extra]);
-  const argv = [...baseRun, ...merged];
+  // Keeps the double quotes of the prompt on Windows. A remote space has no home folder here: it starts as before.
+  const launch = await buildAgentLaunch({ key: progKey, run: baseRun }, merged, prompt, null, space.machine || null, "");
   const tabName = `${issueKey} · ${actionName}`.slice(0, 150);
-  run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...agentStart(argv, prompt) });
+  run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...launch });
 }
 
 // ---- Public start / cancel / retry ----------------------------------------------------------------
@@ -349,7 +351,7 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
 
   if (first.mode === "interactive") {
     const tabLabel = combined ? (label || resolvedSteps.map((s) => s.name).join(" → ")) : first.name;
-    launchInteractiveStep({ actionName: tabLabel, prompt, space, cwd, issueKey: issue.key, agent, agentCfg });
+    await launchInteractiveStep({ actionName: tabLabel, prompt, space, cwd, issueKey: issue.key, agent, agentCfg });
     const reason = combined
       ? (remoteFallback
         ? `Opened interactive tab on ${space.machine} for ${resolvedSteps.length} steps (background actions run locally only).`
@@ -464,7 +466,7 @@ export async function retryCurrentStepInteractively(runKey, { space, repo } = {}
     prompt = rawSaved.split("\n---\nNon-interactive background execution rule:")[0].trim() || step.prompt;
   }
 
-  launchInteractiveStep({ actionName: step.name, prompt, space: targetSpace, cwd: r.cwd, issueKey: r.issueKey, agent, agentCfg });
+  await launchInteractiveStep({ actionName: step.name, prompt, space: targetSpace, cwd: r.cwd, issueKey: r.issueKey, agent, agentCfg });
   patchRun(runKey, { status: "ok", mode: "interactive", reason: `Retried "${step.name}" interactively.`, endedAt: Date.now() });
 }
 
@@ -542,7 +544,7 @@ async function advanceOrFinish(runKey, r) {
   const prompt = buildActionPrompt(nextStep, vars, nextStep.mode, Boolean(agentCfg.allowAutoApprove));
   if (nextStep.mode === "interactive") {
     try {
-      launchInteractiveStep({ actionName: nextStep.name, prompt, space, cwd: r.cwd, issueKey: r.issueKey, agent, agentCfg });
+      await launchInteractiveStep({ actionName: nextStep.name, prompt, space, cwd: r.cwd, issueKey: r.issueKey, agent, agentCfg });
       patchRun(runKey, { stepIndex: nextIdx, mode: "interactive", address: null, status: "ok", reason: `Opened interactive tab for "${nextStep.name}".`, endedAt: Date.now() });
       notify({ title: `${r.issueKey}: ${nextStep.name}`, body: "Opened interactive agent tab.", level: "info", timeout: 4000 });
     } catch (e) {

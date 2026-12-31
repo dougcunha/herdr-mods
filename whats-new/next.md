@@ -1,0 +1,1 @@
+- **issues, pilot:** On Windows, interactive issue actions and the Pilot orchestrator also start the agent with the whole prompt when the text has double quotes.
