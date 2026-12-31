@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchesFacets, optionsFor, releaseFields } from "../mods/issues/facets.js";
+import { facetValue, matchesFacets, optionsFor, releaseFields, savedFacet } from "../mods/issues/facets.js";
 
 const issue = { fields: { components: ["Web", "API"], fixVersions: ["2.1", "2.2"] } };
 
@@ -19,6 +19,31 @@ test("counts skip context parents, count issues once and retain stale selections
     { id: "Mobile", name: "Mobile", note: "0" },
     { id: "Web", name: "Web", note: "1" },
   ]);
+});
+
+test("the status filter reads the name of the status object", () => {
+  const status = (name) => ({ fields: { status: { name, statusCategory: { key: "indeterminate" } }, components: ["Web"] } });
+  const issues = [status("In Progress"), status("Open"), { ...status("Open"), parentOnly: true }, { fields: {} }];
+  assert.ok(matchesFacets(issues[0], { status: ["Open", "In Progress"], components: ["Web"] }));
+  assert.equal(matchesFacets(issues[0], { status: ["Open"] }), false);
+  assert.equal(matchesFacets(issues[0], { status: ["In Progress"], components: ["API"] }), false);
+  assert.equal(matchesFacets(issues[3], { status: ["Open"] }), false);
+  assert.deepEqual(optionsFor(issues, "status", ["Blocked"]), [
+    { id: "Blocked", name: "Blocked", note: "0" },
+    { id: "In Progress", name: "In Progress", note: "1" },
+    { id: "Open", name: "Open", note: "1" },
+  ]);
+});
+
+test("an inverted filter hides the selected values and survives a save", () => {
+  const open = { fields: { status: { name: "Open" } } };
+  assert.equal(matchesFacets(open, { status: ["Open"] }, { status: true }), false);
+  assert.ok(matchesFacets(open, { status: ["Blocked"] }, { status: true }));
+  assert.ok(matchesFacets({ fields: {} }, { status: ["Open"] }, { status: true }));
+  assert.ok(matchesFacets(open, { status: [] }, { status: true }));
+  assert.deepEqual(savedFacet(facetValue(["Open"], true)), { names: ["Open"], exclude: true });
+  assert.deepEqual(savedFacet(facetValue(["Open"], false)), { names: ["Open"], exclude: false });
+  assert.deepEqual(savedFacet(facetValue([], true)), { names: [], exclude: false });
 });
 
 test("release fields are identified by name without matching unrelated fields", () => {

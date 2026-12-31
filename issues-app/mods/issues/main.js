@@ -37,7 +37,7 @@ import { cancelActionRun, retryCurrentStepInteractively, tickIssueActionRuns } f
 import { TransitionMenu, CHANGED } from "./transition.js";
 import { peopleLabel, peopleOptions, matchesPeople, roles, testerFields, testerPeople } from "./people-filter.js";
 import { FilterMenu } from "./filter-menu.js";
-import { facets, matchesFacets, optionsFor, releaseFields } from "./facets.js";
+import { facets, matchesFacets, optionsFor, releaseFields, savedFacet } from "./facets.js";
 import { FieldMenu } from "./field-menu.js";
 import { saveAttachments, fileNames, isArchive, sizeText, shownPath, openFolder } from "./attachments.js";
 import { RowMenu, rowAction } from "./row-menu.js";
@@ -546,7 +546,7 @@ class SpaceIssues extends View {
   // A sprint chip narrows first, the Reopened chip narrows further, and the segmented filter narrows what is left.
   keep(i, { ignoreReopened = false } = {}) {
     // Jira only: a GitHub list shows no chip to turn off.
-    if (!isGithub(i) && !matchesFacets(i, this.selection)) return false;
+    if (!isGithub(i) && !matchesFacets(i, this.selection, this.excluded)) return false;
     const sprint = isGithub(i) ? null : this.sprint;
     if (sprint === "current" && i.sprint?.state !== "active") return false;
     if (sprint === "next" && !(i.sprint?.state === "future" && this.nextSprints.has(i.sprint.id ?? i.sprint.name))) return false;
@@ -843,16 +843,16 @@ class SpaceIssues extends View {
   }
 
   facetButton(t, field) {
-    const selected = this.selection[field];
+    const selected = this.selection[field], exclude = this.excluded[field];
     const anchor = "filterAt" + field;
-    const label = facets[field] + (selected.length ? " · " + selected.length : "") + " ▾";
+    const label = facets[field] + (selected.length ? (exclude ? " · not " : " · ") + selected.length : "") + " ▾";
     return chip(t, "filter-" + field, label, selected.length > 0, () => {
       openOverlay({ mod: "issues", kind: "popup", width: 320, at: this[anchor], props: {
-        dialog: "filter", field, storage: this.facetKey(field), selected,
+        dialog: "filter", field, storage: this.facetKey(field), selected, exclude,
         items: optionsFor(this.issues, field, selected),
       } });
     }).on_mouse_down("left", (event, cx) => { this[anchor] = event.position; cx.stop_propagation(); })
-      .tooltip(selected.length ? selected.join(", ") : "Filter by " + facets[field].toLowerCase());
+      .tooltip(selected.length ? (exclude ? "Hidden: " : "") + selected.join(", ") : "Filter by " + facets[field].toLowerCase());
   }
 
   // GitHub issues have no fix version and no sprint: a list with only those falls back to the epic groups.
@@ -863,12 +863,13 @@ class SpaceIssues extends View {
     const jira = this.projects.length && this.projects.every(p => !isGithub(p));
     this.peopleFilters = Object.fromEntries(Object.keys(roles).map(field =>
       [field, jira ? shared(this.facetKey(field)) : null]));
-    this.selection = Object.fromEntries(Object.keys(facets).map(field =>
-      [field, jira ? shared(this.facetKey(field)) ?? [] : []]));
+    const saved = Object.keys(facets).map(field => [field, savedFacet(jira ? shared(this.facetKey(field)) : null)]);
+    this.selection = Object.fromEntries(saved.map(([field, s]) => [field, s.names]));
+    this.excluded = Object.fromEntries(saved.map(([field, s]) => [field, s.exclude]));
     const here = this.branchKey();
     const collapsed = this.activeCollapsed();
     const curGroup = this.grouping(), curSort = sortBy(), curDir = sortDir(curSort);
-    const k = `${JSON.stringify([this.selection, this.peopleFilters])}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
+    const k = `${JSON.stringify([this.selection, this.excluded, this.peopleFilters])}|${this.version}|${this.query}|${this.filter}|${this.sprint}|${this.reopened ? 1 : 0}|${this.mentionsVersion}|${here}|${collapsed.sig}|${curGroup}|${curSort}|${curDir}`;
     if (this.cache?.k !== k) {
       const ws = words(this.query);
       const reopenedCount = this.issues.reduce((n, i) => ((curGroup === "epic" || !i.parentOnly) && !isGithub(i) && i.reopened && matches(this.hay.get(i.key), ws) && this.keep(i, { ignoreReopened: true }) ? n + 1 : n), 0);
