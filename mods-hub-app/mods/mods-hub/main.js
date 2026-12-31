@@ -20,7 +20,7 @@ import { loadEnvNames } from "./checks.js";
 import { loadPlugins } from "./plugins.js";
 import { tint } from "./ui.js";
 import { actionOf, chordOf, bindKey } from "./keys.js";
-import { readField, writeField, sameFolder, normFolder } from "./fields.js";
+import { optionsOf, readField, writeField, sameFolder, normFolder } from "./fields.js";
 import {
   MOD, REPO, CHECK_EVERY, icon, channel, stateMatchesChannel, buildUpdateTask,
   download, downloadNotes, downloadNotesIndex, downloadReadme, noteVersions, compareVersions, canReturnToStable, installedVersion, readRecord,
@@ -558,7 +558,7 @@ class ModsUpdate extends View {
     return list.map((s) => ({
       ...s,
       found: s.fields.map((f, i) => ({ f, i })).filter(({ f }) => {
-        const text = [s.label, s.id, f.group, f.label, f.hint, f.button, f.placeholder, ...(f.options ?? []).map((o) => o.label ?? o.value)]
+        const text = [s.label, s.id, f.group, f.label, f.hint, f.button, f.placeholder, ...optionsOf(f).map((o) => o.label ?? o.value)]
           .filter((x) => x != null).join(" ").toLowerCase();
         return words.every((w) => text.includes(w));
       }),

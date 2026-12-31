@@ -1,9 +1,20 @@
 // Small parts that the panel draws again and again.
-import { div, svg } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { pictureOf } from "./icon-sets.js";
 
 // An icon of this mod. `color` is a color of the theme by name, or a hex color.
 export const icon = (t, name, size, color) => svg(`mods/files-md/${name}.svg`).size(size).flex_none().text_color(color.startsWith("#") ? color : t[color]);
+
+// The icon of a file or a folder: `kind` comes from kindOf(). An icon set (null: none) draws its picture, 2 px larger than
+// a line icon, because its details need the space.
+export function fileIcon(t, set, kind, size) {
+  const picture = pictureOf(set, kind);
+  if (!picture) return icon(t, kind.icon, size, kind.color);
+  const px = size + 2;
+  return div().relative().size(px).flex_none().child(image(picture.path).size(px))
+    .when(Boolean(picture.overlay), el => el.child(div().absolute().left(-2).bottom(-1).size(9).child(image(picture.overlay).size(9))));
+}
 
 // A square button with an icon and a tooltip. `on`: the button shows a state that is on.
 export const iconButton = (t, id, name, tip, onClick, { on = false, disabled = false } = {}) => h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(6)

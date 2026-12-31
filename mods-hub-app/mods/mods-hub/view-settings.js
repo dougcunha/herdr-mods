@@ -8,7 +8,7 @@ import { appHome, notify, playSound, run } from "herdr";
 import { envNames, renderTest } from "./checks.js";
 import { boundKeys, prettyKeys } from "./keys.js";
 import { renderPlugins } from "./plugins.js";
-import { readField, writeField, sameFolder } from "./fields.js";
+import { optionsOf, readField, writeField, sameFolder } from "./fields.js";
 import { emptyState, ico, kbd, keepFocus, searchBox, segmented, stepper, textButton, tint, toggle } from "./ui.js";
 
 /** The width of the fields from which they show in 2 columns. */
@@ -118,9 +118,9 @@ function fieldControl(t, view, id, f) {
       return toggle(t, id, on, (cx) => { writeField(f, !on); cx.notify(); });
     }
     case "enum":
-      return segmented(t, id, f.options ?? [], readField(f), (v, cx) => {
+      return segmented(t, id, optionsOf(f), readField(f), (v, cx) => {
         writeField(f, v);
-        const sound = (f.options ?? []).find((o) => o.value === v)?.sound;
+        const sound = optionsOf(f).find((o) => o.value === v)?.sound;
         if (typeof sound === "string" && sound) { try { playSound(sound); } catch {} }
         cx.notify();
       });

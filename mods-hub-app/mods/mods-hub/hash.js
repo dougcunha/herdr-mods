@@ -6,8 +6,9 @@
 // must give the same result, so this file has no imports and uses only plain
 // JavaScript.
 
-/** Files that Herdr writes into a mod folder by itself. They are never compared. */
+/** Files that Herdr writes into a mod folder by itself, and the icon sets that the person adds to files-md. They are never compared. */
 export function ignoredFile(path) {
+  if (String(path).split("/")[0] === "icon-sets") return true;
   const name = String(path).split("/").pop();
   return name === "gpui-kit.d.ts" || name === "jsconfig.json" || name.startsWith(".") || name.endsWith(".error");
 }

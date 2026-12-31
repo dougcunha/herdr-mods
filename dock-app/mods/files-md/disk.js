@@ -1,10 +1,12 @@
 // Lists folders and files, here or on another machine.
 import { exec, window } from "herdr";
+import { cmdEntries } from "./links.js";
 
 // PowerShell also takes the curly quotes ‘ ’ ‚ ‛ as single quotes: they are doubled too.
 export const quote = s => "'" + s.replace(/['\u2018-\u201B]/g, "$&$&") + "'";
 
-// The folders and files of several folders, in one program: [{ entries: [{ name, dir }] } | { error }], one for each path.
+// The folders and files of several folders, in one program: [{ entries: [{ name, dir, link, target }] } | { error }], one for each path.
+// `link` ("symlink" or "junction") is only on a link; `target` too, but sh does not give it (1 more program for each link).
 const LIST_TIMEOUT = 15000; // ms
 const BATCH = 40; // folders in one command line: Windows allows 32,767 characters
 export async function directories(paths, on) {
@@ -25,13 +27,13 @@ async function windowsFolders(paths) {
 
 async function cmdFolder(path) {
   if (/^[\\/]{2}/.test(path)) return null;
-  // The folders, a line with ":" (no name can have it), then the files. cmd reads its code page only when it starts, so a
-  // second cmd writes the names as UTF-8.
-  const r = await exec("cmd", ["/d", "/c", "chcp 65001>nul&&cmd /d /c dir /b /ad 2>nul&echo :&cmd /d /c dir /b /a-d 2>nul"], { cwd: path, timeout: LIST_TIMEOUT }).catch(e => ({ failed: String(e?.message ?? e) }));
+  // The folders, a line with ":" (no name can have it), then the files, ":" and the links with
+  // their type and target. cmd reads its code page only when it starts, so a second cmd ("^" gives it the whole line)
+  // writes the names as UTF-8.
+  const r = await exec("cmd", ["/d", "/c", "chcp 65001>nul&&cmd /d /c dir /b /ad 2^>nul^&echo :^&dir /b /a-d 2^>nul^&echo :^&dir /al 2^>nul"], { cwd: path, timeout: LIST_TIMEOUT }).catch(e => ({ failed: String(e?.message ?? e) }));
   if (r.failed) return /time/i.test(r.failed) ? { error: r.failed } : null;
-  const lines = r.stdout.split(/\r?\n/), at = lines.indexOf(":");
-  if (at < 0) return null;
-  const entries = lines.map((name, i) => ({ name, dir: i < at })).filter((e, i) => e.name && i !== at && e.name !== ".git");
+  const entries = cmdEntries(r.stdout);
+  if (!entries) return null;
   if (entries.length) return { entries };
   // No names: an empty folder, or no access. Without /b, dir finds "." and ".." in a folder that it can read.
   const empty = await exec("cmd", ["/d", "/c", "dir /a >nul 2>nul&&echo ok"], { cwd: path, timeout: LIST_TIMEOUT }).catch(() => null);
@@ -58,13 +60,14 @@ async function listBatch(paths, on) {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
     // Links keep directory attributes even when dangling; check their target.
     // Other reparse points (OneDrive's folders) have no LinkType and are folders.
-    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($list) $all = @(foreach ($p in $list) { try { @{ e = @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) } } catch { @{ x = $_.Exception.Message } } }); ConvertTo-Json -Compress -Depth 4 -InputObject $all } @(" + paths.map(quote).join(",") + ")"], { on, timeout: LIST_TIMEOUT });
+    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($list) $all = @(foreach ($p in $list) { try { @{ e = @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))); link=[string]$(if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { switch ($_.LinkType) { 'Junction' { 'junction' } 'SymbolicLink' { 'symlink' } } }); target=[string]@($_.Target)[0] } }) } } catch { @{ x = $_.Exception.Message } } }); ConvertTo-Json -Compress -Depth 4 -InputObject $all } @(" + paths.map(quote).join(",") + ")"], { on, timeout: LIST_TIMEOUT });
     if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
     return JSON.parse(r.stdout).map((d) => (d.e ? { entries: d.e } : { error: d.x || "Cannot list this folder" }));
   };
   if (!on && window()?.platform === "windows") return windowsList();
-  // Pairs of fields that end with a null byte: ">" starts a folder ("1": it can be listed), "d" and "f" are its entries.
-  const script = 'for q in "$@"; do if [ -d "$q" ] && [ -r "$q" ]; then ok=1; else ok=0; fi; printf ">\\0%s\\0" "$ok"; [ "$ok" = 1 ] || continue; n=0; for p in "$q"/* "$q"/.[!.]* "$q"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; done; exit 0';
+  // Pairs of fields that end with a null byte: ">" starts a folder ("1": it can be listed), "d" and "f" are its entries,
+  // "dl" and "fl" the ones that are symbolic links.
+  const script = 'for q in "$@"; do if [ -d "$q" ] && [ -r "$q" ]; then ok=1; else ok=0; fi; printf ">\\0%s\\0" "$ok"; [ "$ok" = 1 ] || continue; n=0; for p in "$q"/* "$q"/.[!.]* "$q"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; [ -L "$p" ] && kind=${kind}l; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; done; exit 0';
   let r;
   try { r = await exec("sh", ["-c", script, "files", ...paths], { on, timeout: LIST_TIMEOUT }); }
   catch (e) {
@@ -75,7 +78,7 @@ async function listBatch(paths, on) {
   const fields = r.stdout.split("\0"), out = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     if (fields[i] === ">") out.push(fields[i + 1] === "1" ? { entries: [] } : { error: "Cannot list this folder" });
-    else out.at(-1)?.entries?.push({ name: fields[i + 1], dir: fields[i] === "d" });
+    else out.at(-1)?.entries?.push({ name: fields[i + 1], dir: fields[i][0] === "d", ...(fields[i][1] === "l" ? { link: "symlink" } : {}) });
   }
   return out;
 }

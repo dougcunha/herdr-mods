@@ -6,6 +6,7 @@
 // Field: { id, type, label, hint?, key?, path?, default?, ... }
 //   bool        values?: [on, off] when the key holds other values than true/false
 //   enum        options: [{ value, label, sound? }]; a value of null or "" removes the key; sound plays on pick
+//               optionsKey?: a shared() key with more options, a list that the mod writes ([{ value, label }])
 //   number      min, max, step, scale? (shown = stored / scale), unit?
 //   text        placeholder?, env?: a pattern (RegExp, any case). The variables of the environment with a matching name
 //               show above the field; a click writes the name (never the value) into it. See checks.js.
@@ -45,6 +46,13 @@ function stored(f) {
   return isObject(v) ? v[f.path] : undefined;
 }
 
+/** The options of an `enum` field: the list in kit.json, then the ones that the mod wrote to `optionsKey`. */
+export function optionsOf(f) {
+  const own = f.options ?? [], more = f.optionsKey ? shared(f.optionsKey) : null;
+  if (!Array.isArray(more)) return own;
+  return [...own, ...more.filter((o) => o && typeof o.value === "string" && !own.some((x) => x.value === o.value))];
+}
+
 /** The value that the field shows: the stored value, else its default. */
 export function readField(f) {
   const v = stored(f);
@@ -53,7 +61,7 @@ export function readField(f) {
       if (Array.isArray(f.values)) return v === f.values[0] ? true : v === f.values[1] ? false : f.default === true;
       return typeof v === "boolean" ? v : f.default === true;
     case "enum":
-      return (f.options ?? []).some((o) => o.value === v) ? v : (f.default ?? null);
+      return optionsOf(f).some((o) => o.value === v) ? v : (f.default ?? null);
     case "number": {
       const n = Number(v);
       return v != null && Number.isFinite(n) ? n : (f.default ?? 0);

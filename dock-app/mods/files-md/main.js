@@ -10,12 +10,14 @@ import { withDialog, openOverlay } from "./resizable-dialog.js";
 // of the chosen file or the list of the chosen folder. In a narrow space (the side panel) the preview replaces the tree.
 // The bar below the filter shows the root folder: a button goes 1 folder up, and another goes back to the project folder.
 // The keyboard works as in the yazi file manager (keys.js): the arrows or h j k l move, and the second pane follows.
+import * as nodeFs from "fs/promises";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle } from "gpui-base";
 import { layout, setShared, spaces, panes, focused, readTextFile, watchFolder, theme, settings, window, run, closeOverlay, appHome, shared, props, hc, notify, checking, nextCommand } from "herdr";
 import { WatchTracker, companionContext, isPanelSuspended, publishReady, shouldDiscardRead, unsupportedContextNotice } from "./panel-bridge.js";
 import { tokens, matchEntry, segments } from "./fuzzy.js";
 import { sanitizeMarkdown } from "./markdown.js";
+import { linkTip } from "./links.js";
 import { isMarkdown, isImage, isNonText, LANG, kindOf } from "./kinds.js";
 import { lineRangeOf, lineStart, findDocMatches } from "./doc.js";
 import { quote, directory, directories, fileIndex, INDEX_MAX, RESULTS_MAX } from "./disk.js";
@@ -24,7 +26,8 @@ import { IMAGE_DIR, IMAGE_MAX, ZOOM_STEPS, kb, hash, stageImage, removeFile, swe
 import { REMOTE_EDITOR_TTL, REMOTE_EDITOR_RETRY, remoteEditorsCache, remoteEditorsPending, probeRemoteEditors } from "./editors.js";
 import { parentOf, nameOf, inside, ancestorsOf, treeRows, crumbsOf, placeOf, withPlace, stepRow, joinRoot, aboveRoot } from "./tree.js";
 import { actionOf } from "./keys.js";
-import { icon, iconButton, machineChip } from "./ui.js";
+import { fileIcon, icon, iconButton, machineChip } from "./ui.js";
+import { SET_KEY, SETS_DIR, SETS_KEY, readSet, validId } from "./icon-sets.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -113,6 +116,7 @@ class Files extends View {
       return;
     }
     if (checking()) return;
+    this.listIconSets().catch(() => {});
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -137,6 +141,33 @@ class Files extends View {
     sweepImages();
     // The optional third-party reader adds a menu item when it is installed.
     this.findReader();
+  }
+
+  // The icon set of the setting "Icon set", or null for the line icons. render() calls it: a set loads in the background,
+  // and the line icons show until it is there (or when it is gone or broken).
+  useIconSet(cx) {
+    const value = shared(SET_KEY) ?? this.props.iconSet, id = validId(value) ? value : null;
+    if (id === (this.iconSetId ?? null)) return;
+    this.iconSetId = id; this.iconSet = null;
+    if (!id || checking()) return;
+    cx.spawn(async cx => {
+      const text = await readTextFile(`${appHome()}/${SETS_DIR}/${id}/set.json`).catch(() => null);
+      if (this.iconSetId !== id) return;
+      this.iconSet = text ? readSet(id, text) : null;
+      cx.notify();
+    });
+  }
+
+  // Tells the Settings tab of mods-hub which sets are installed. The window of PowerDock leaves that to the main window.
+  async listIconSets() {
+    if (this.companion) return;
+    const dir = `${appHome()}/${SETS_DIR}`, options = [];
+    const names = await nodeFs.readdir(dir).catch(() => []);
+    for (const id of names.filter(validId).sort()) {
+      const text = await readTextFile(`${dir}/${id}/set.json`).catch(() => null), set = text ? readSet(id, text) : null;
+      if (set) options.push({ value: id, label: set.name });
+    }
+    if (JSON.stringify(shared(SETS_KEY) ?? []) !== JSON.stringify(options)) setShared(SETS_KEY, options);
   }
 
   findReader() {
@@ -658,7 +689,7 @@ class Files extends View {
         .when(i === this.pick, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.pick = i; this.keepKeys(); this.openResult(r, cx); })
         .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.contextMenu({ name, dir }, path, e); })
-        .child(icon(t, kind.icon, 14, kind.color))
+        .child(fileIcon(t, this.iconSet, kind, 14))
         .child(div().flex_none().max_w_full().child(this.highlighted(name, r.m.name, t.foreground, t)))
         .child(div().flex_1().min_w(0).text_size(11.5).child(this.highlighted(parent, r.m.path.filter(k => k < parent.length), t.dim, t)));
     });
@@ -1064,16 +1095,17 @@ class Files extends View {
 
   rows(t) {
     return treeRows(this.entries, this.folders, TOTAL).map(row => {
-      const { entry, path, depth } = row, open = this.folders.has(path), kind = kindOf(entry.name, entry.dir, open);
+      const { entry, path, depth } = row, open = this.folders.has(path), kind = kindOf(entry.name, entry.dir, open, entry.link), tip = linkTip(entry);
       return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
         .when(this.sel?.path === path, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .when(Boolean(tip), el => el.tooltip(tip))
         .on_click((_e, cx) => this.clickRow(row, cx))
         .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.contextMenu(entry, path, e); })
         // The arrow opens or closes the folder and does not change what the second pane shows.
         .child(entry.dir ? h_flex().id(`arrow-${path}`).w(12).h(28).flex_none().items_center()
           .on_click((_e, cx) => { cx.stop_propagation(); this.keepKeys(); this.toggle(path, cx); this.remember(); })
           .child(icon(t, `chevron-${open ? "down" : "right"}`, 12, "dim")) : div().w(12).flex_none())
-        .child(icon(t, kind.icon, 14, kind.color))
+        .child(fileIcon(t, this.iconSet, kind, 14))
         .child(div().flex_1().min_w(0).truncate().child(entry.name));
     });
   }
@@ -1117,11 +1149,11 @@ class Files extends View {
       .when(!here, el => el.flex_none().max_w(150).cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.keepKeys(); this.openFolder(to, cx); }))
       .child(label);
     return h_flex().id("files-crumbs").flex_1().min_w(0).overflow_hidden().items_center().gap(1)
-      .child(icon(t, "folder", 14, "#e0a526"))
+      .child(fileIcon(t, this.iconSet, kindOf("", true), 14))
       .child(crumb("crumb-root", this.rootName(), "", !parts.length))
       .children(parts.flatMap((p, i) => {
         const here = i === last, kind = here && this.file ? kindOf(p.label, false) : null;
-        return [icon(t, "chevron-right", 11, "dim"), ...(kind ? [icon(t, kind.icon, 14, kind.color)] : []), crumb(`crumb-${i}`, p.label, p.path, here)];
+        return [icon(t, "chevron-right", 11, "dim"), ...(kind ? [fileIcon(t, this.iconSet, kind, 14)] : []), crumb(`crumb-${i}`, p.label, p.path, here)];
       }));
   }
 
@@ -1168,7 +1200,7 @@ class Files extends View {
     const at = this.direct?.line ? `:${this.direct.line}${this.direct.column ? `:${this.direct.column}` : ""}` : "";
     return bar
       .when(!this.direct, el => el.child(iconButton(t, "files-back", "arrow-left", "Back to the files (Esc)", cx => this.back(cx))))
-      .child(icon(t, kind.icon, 15, kind.color))
+      .child(fileIcon(t, this.iconSet, kind, 15))
       .child(div().id("files-name").flex_1().min_w(0).tooltip(path).child(div().truncate().font_medium().child(name + at)))
       .when(true, chip)
       .when(Boolean(size), el => el.child(note(size)))
@@ -1188,8 +1220,9 @@ class Files extends View {
       .when(Boolean(parentOf(folder)), el => el.child(row("list-up", false).on_click((_e, cx) => { this.keepKeys(); this.openFolder(parentOf(folder), cx); })
         .child(icon(t, "up", 15, "dim")).child(div().text_color(t.muted).child(nameOf(parentOf(folder))))))
       .children((list ?? []).map(entry => {
-        const path = `${folder}/${entry.name}`, kind = kindOf(entry.name, entry.dir, false);
+        const path = `${folder}/${entry.name}`, kind = kindOf(entry.name, entry.dir, false, entry.link), tip = linkTip(entry);
         return row(`list-${path}`, this.sel?.path === path)
+          .when(Boolean(tip), el => el.tooltip(tip))
           .on_click((_e, cx) => {
             this.keepKeys();
             if (entry.dir) return this.openFolder(path, cx);
@@ -1197,7 +1230,7 @@ class Files extends View {
             this.reveal(path, cx);
           })
           .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.contextMenu(entry, path, e); })
-          .child(icon(t, kind.icon, 16, kind.color))
+          .child(fileIcon(t, this.iconSet, kind, 16))
           .child(div().flex_1().min_w(0).truncate().child(entry.name))
           .when(entry.dir, el => el.child(icon(t, "chevron-right", 12, "dim")));
       }))
@@ -1272,6 +1305,7 @@ class Files extends View {
       }
       if (this.resumeDue || JSON.stringify(this.source()) !== this.context?.key) this.resume(cx, true);
     }
+    this.useIconSet(cx);
     const t = theme(), wide = this.wide();
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)

@@ -30,8 +30,15 @@ const KINDS = [
   ["file-config", "muted", /(^\.[^.]+$|\.(ya?ml|toml|ini|cfg|conf|sln|props)$|^dockerfile$)/i],
   ["file-text", "muted", /\.(txt|log|rst|pdf|docx?)$/i],
 ];
-export function kindOf(name, dir, open) {
+// A link (see links.js) has its own icon. The icon of a file link keeps the color of the file type.
+// `line` is the name of the icon without the link, for an icon set (icon-sets.js).
+export function kindOf(name, dir, open, link) {
+  const kind = lineKind(name, dir, open, link);
+  return { ...kind, name, dir: Boolean(dir), open: Boolean(open), link: link ?? null };
+}
+function lineKind(name, dir, open, link) {
+  if (dir && link) return link === "junction" ? { icon: "folder-junction", color: "ansi5" } : { icon: "folder-symlink", color: "ansi6" };
   if (dir) return { icon: open ? "folder-open" : "folder", color: "#e0a526" };
   const [icon, color] = KINDS.find(k => k[2].test(name)) ?? ["file", "dim"];
-  return { icon, color };
+  return { icon: link ? "file-symlink" : icon, color, line: icon };
 }
