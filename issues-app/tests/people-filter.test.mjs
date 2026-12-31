@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchesPeople, peopleOptions, peopleLabel, testerFields, testerPeople, testers } from "../mods/issues/people-filter.js";
+import { matchesPeople, peopleOptions, peopleLabel, testerFields, testerPeople, testers, testersInTest } from "../mods/issues/people-filter.js";
 
 const matchesAssignee = (assignee, me, selection) => matchesPeople({ assignee }, me, { assignee: selection });
 
@@ -50,4 +50,13 @@ test("issue details retain each tester's avatar and support missing pictures", (
     { name: "Sam", id: "s", url: "" },
   ]);
   assert.deepEqual(testerPeople({ x: null }, ["x"]), []);
+});
+
+test("a list row shows the testers, with their pictures, only in test", () => {
+  const user = { accountId: "1", displayName: "Sam Park", avatarUrls: { "48x48": "https://a.atl-paas.net/sam" } };
+  const testedBy = testers({ cf: user }, ["cf"]);
+  assert.equal(testedBy[0].pic, user.avatarUrls["48x48"]);
+  assert.deepEqual(testersInTest({ status: { name: "In Test" }, testedBy }), testedBy);
+  assert.deepEqual(testersInTest({ status: { name: "In Progress" }, testedBy }), []);
+  assert.deepEqual(testersInTest({ status: { name: "In test" } }), []);
 });

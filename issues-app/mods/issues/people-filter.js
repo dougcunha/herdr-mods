@@ -15,7 +15,13 @@ export function testerFields(fields) {
 export function testers(fields, ids) {
   return ids.flatMap(id => [fields[id]].flat()).filter(Boolean).map(user => ({
     accountId: user.accountId, displayName: user.displayName ?? user.value ?? user.name ?? String(user),
+    ...(user.avatarUrls?.["48x48"] && { pic: user.avatarUrls["48x48"] }),
   }));
+}
+
+// The testers that a list row shows: only while the issue is in test.
+export function testersInTest(fields) {
+  return /^in[\s_-]*test(ing)?$/i.test(fields.status?.name?.trim() ?? "") ? fields.testedBy ?? [] : [];
 }
 
 function usersFor(fields, field) {

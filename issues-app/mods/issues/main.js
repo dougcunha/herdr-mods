@@ -35,7 +35,7 @@ import { ActionsConfigDialog, ActionLogDialog } from "./actions-dialog.js";
 import { ACTIONS_REV, TRUST_ACTIONS, allRuns, dismissRun, getRun, issueRunKey, loadPersonalConfig, loadRepoConfig, matchesCheapGuards, mergeConfigs, setActionModeOrOverride } from "./actions-store.js";
 import { cancelActionRun, retryCurrentStepInteractively, tickIssueActionRuns } from "./actions-runner.js";
 import { TransitionMenu, CHANGED } from "./transition.js";
-import { peopleLabel, peopleOptions, matchesPeople, roles, testerFields, testerPeople } from "./people-filter.js";
+import { peopleLabel, peopleOptions, matchesPeople, roles, testerFields, testerPeople, testersInTest } from "./people-filter.js";
 import { FilterMenu } from "./filter-menu.js";
 import { facets, matchesFacets, optionsFor, releaseFields, savedFacet } from "./facets.js";
 import { FieldMenu } from "./field-menu.js";
@@ -141,6 +141,7 @@ const rowData = (i) => ({
   kind: issueKind(i.fields.issuetype?.name, i.fields.labels ?? []),
   points: typeof i.points === "number" ? points(i.points) : null,
   updated: i.fields.updated, age: ago(i.fields.updated),
+  testers: testersInTest(i.fields).map((u) => u.displayName),
 });
 
 // Markdown is laid out again on every render, and a long text takes the render past the
@@ -511,7 +512,7 @@ class SpaceIssues extends View {
         }
         if (this.filter === "mentioned") this.loadMentions(cx);
         // The pictures of the assignees (Jira; GitHub's come with the page), after the list shows.
-        this.people = this.issues.map((x) => x.fields.assignee).filter((a) => a?.pic).map((a) => ({ name: a.displayName, id: a.accountId, url: a.pic }));
+        this.people = this.issues.flatMap((x) => [x.fields.assignee, ...testersInTest(x.fields)]).filter((a) => a?.pic).map((a) => ({ name: a.displayName, id: a.accountId, url: a.pic }));
       } catch (e) {
         if (!current()) return;
         this.error = String(e?.message ?? e);
@@ -1040,6 +1041,8 @@ class SpaceIssues extends View {
     const t = s.t;
     const status = div().flex_none().max_w(110).truncate().px(6).py(1).rounded(4).text_size(fs.tiny)
       .bg(d.active ? s.activeBg : t.raised).text_color(d.active ? t.accent : t.muted).child(d.status);
+    // Who tests an issue in test: next to the status.
+    const testerFaces = (size) => d.testers.map((name) => div().flex_none().tooltip(`Tested by ${name}`).child(avatar(name, t, size)));
     const blocked = (e) => (d.blocked ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(t.border).text_size(fs.tiny).text_color(t.ansi1).child("blocked")) : e);
     const reopened = (e) => (d.reopened
       ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(tint(t.ansi3, "66")).bg(tint(t.ansi3, "1a")).text_size(fs.tiny).font_medium().text_color(t.ansi3)
@@ -1103,8 +1106,9 @@ class SpaceIssues extends View {
     if (s.two) return base(v_flex()).h(fs.row2).justify_center().gap(3)
       .child(h_flex().gap(8).items_center().when(Boolean(checkbox), (e) => e.child(checkbox)).child(kind).child(key).child(title).child(age))
       .child(sp(count(pilotPill(actPill(agent(reopened(blocked(h_flex().pl(s.keyW + 30 + (s.tree ? 20 : 0) + (s.selectMode ? 24 : 0)).gap(6).items_center().child(avatar(d.assignee, t, 16))
-        .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).text_color(t.muted).child(d.assignee ?? "Unassigned"))))))))).child(status));
+        .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).text_color(t.muted).child(d.assignee ?? "Unassigned"))))))))).child(status).children(testerFaces(16)));
     return sp(count(pilotPill(actPill(agent(reopened(blocked(base(h_flex()).h(fs.row).gap(8).when(Boolean(checkbox), (e) => e.child(checkbox)).child(kind).child(key).child(title)))))))).child(status)
+      .children(testerFaces(18))
       .child(avatar(d.assignee, t))
       .child(age);
   }
