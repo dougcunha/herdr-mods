@@ -11,7 +11,8 @@ import { loadAllBatches, loadBatch, saveBatch, ensureStagingBatch } from "./stor
 import { computeReadyTasks, isBatchComplete } from "./scheduler.js";
 import { detectRateLimit, nextFallbackProfile } from "./fallback-model.js";
 import { launchTask, launchFallbackTab } from "./launch.js";
-import { buildRepoCatalog, resolveQaCommandTemplate } from "./machines.js";
+import { buildRepoCatalog } from "./machines.js";
+import { readWorkspaceConfig } from "./workspace.js";
 import { pollStrategyRun, getStrategyRun } from "./strategy.js";
 import { capturedSession } from "./orchestrator-model.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
@@ -50,12 +51,12 @@ export async function drainInbox() {
     if (!Array.isArray(inbox) || inbox.length === 0) return false;
     const all = await loadAllBatches();
     const staging = await ensureStagingBatch();
-    const qaCommandTemplate = await resolveQaCommandTemplate();
+    const wsCfg = await readWorkspaceConfig();
     const res = drainInboxIntoBatch({
       stagingBatch: staging,
       allBatches: all,
       inbox,
-      defaults: { ...defaultTaskSettings(), qaCommandTemplate },
+      defaults: { ...defaultTaskSettings(), ...wsCfg.commandTemplates },
     });
     setShared(KEY_PILOT_INBOX, []);
     if (res.addedCount > 0) {

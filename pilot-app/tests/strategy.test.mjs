@@ -10,6 +10,7 @@ import {
 test("AI Strategy preserves lockedFields, rejects disallowed providers, and builds diff", () => {
   const b = createBatch({ title: "Draft" });
   const t1 = addTaskToBatch(b, { source: "jira", key: "WIN-1", site: "s", title: "API change", lockedFields: ["command"] });
+  const initialCmd = t1.command.text;
   const t2 = addTaskToBatch(b, { source: "jira", key: "WIN-2", site: "s", title: "UI change" });
 
   const raw = '```json\n' + JSON.stringify({
@@ -32,7 +33,8 @@ test("AI Strategy preserves lockedFields, rejects disallowed providers, and buil
 
   applyChangesToBatch(b, res.changes);
   assert.equal(t1.agent.provider, "codex");
-  assert.equal(t1.command.text, "/sdd-triar --jira WIN-1 --modo auto");
+  assert.equal(t1.command.text, initialCmd);
+  assert.notEqual(t1.command.text, "SHOULD BE IGNORED");
   assert.equal(t2.worktree.mode, "share");
   assert.equal(t2.worktree.shareWithTaskId, t1.id);
   assert.equal(b.waves.length, 2);
@@ -87,23 +89,44 @@ test("AI Strategy payload, prompt, repo resolution, QA status, and hotfix routin
     machines: [],
     allowedProviders: ["claude", "codex"],
     mode: "fast",
+    sddCommandTemplate: "/sdd-triar --jira {key} --modo auto",
+    hotfixCommandTemplate: "/sdd-hotfix {key}",
     qaCommandTemplate: "/colibri-testar-tarefa {key}",
   });
   assert.equal(payload.repos[0].localPath, "D:/Projetos/dconnect");
+  assert.equal(payload.sddCommandTemplate, "/sdd-triar --jira {key} --modo auto");
+  assert.equal(payload.hotfixCommandTemplate, "/sdd-hotfix {key}");
   assert.equal(payload.qaCommandTemplate, "/colibri-testar-tarefa {key}");
   assert.equal(payload.tasks[0].issueMeta.status, "Ready to test");
   assert.deepEqual(payload.tasks[0].issueMeta.components, ["DConnect"]);
+
+  const genericPrompt = buildStrategyPrompt({
+    mode: "fast",
+    contextFile: "C:/tmp/ctx.json",
+    outputFile: "C:/tmp/out.json",
+  });
+  assert.doesNotMatch(genericPrompt, /DConnect/);
+  assert.doesNotMatch(genericPrompt, /Ok p\/ teste/);
+  assert.doesNotMatch(genericPrompt, /sdd-triar/);
+  assert.doesNotMatch(genericPrompt, /sdd-hotfix/);
+  assert.doesNotMatch(genericPrompt, /Team \/ Workspace Strategy Rules/);
 
   const prompt = buildStrategyPrompt({
     mode: "fast",
     contextFile: "C:/tmp/ctx.json",
     outputFile: "C:/tmp/out.json",
+    sddCommandTemplate: "/sdd-triar --jira {key} --modo auto",
+    hotfixCommandTemplate: "/sdd-hotfix {key}",
     qaCommandTemplate: "/colibri-testar-tarefa {key}",
+    strategyInstructions: "Infer Colibri repos from [DConnect].",
   });
   assert.match(prompt, /Repository discovery/);
   assert.match(prompt, /Ready to test/);
+  assert.match(prompt, /\/sdd-triar --jira \{key\} --modo auto/);
   assert.match(prompt, /\/colibri-testar-tarefa \{key\}/);
-  assert.match(prompt, /\/sdd-hotfix <KEY>/);
+  assert.match(prompt, /\/sdd-hotfix \{key\}/);
+  assert.match(prompt, /Team \/ Workspace Strategy Rules:/);
+  assert.match(prompt, /Infer Colibri repos from \[DConnect\]\./);
 
   assert.equal(matchCatalogRepo({ repoName: "dconnect" }, repoCatalog)?.localPath, "D:/Projetos/dconnect");
 

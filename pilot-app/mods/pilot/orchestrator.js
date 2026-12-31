@@ -1,7 +1,7 @@
 // Optional Orchestrator Agent launcher for a Pilot Batch. It keeps the session, to open it again later.
 // Launches an interactive Orchestrator tab with a guardrail brief citing `bridge-client.mjs`.
 
-import { run, notify, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
+import { run, notify, exec, spaces, panes, agents, terminals, shared, appHome, knownAgents, readTextFile, writeTextFile } from "herdr";
 import { randomUUID } from "crypto";
 import { buildAgentLaunch } from "./agent-accounts.js";
 import { globalAgentArgs, mergeAgentArgs } from "./core.js";
@@ -12,6 +12,8 @@ import { parseFallbackChain } from "./fallback-model.js";
 import { focusTarget } from "./launch.js";
 import { buildRepoCatalog } from "./machines.js";
 import { orchestratorSkills } from "./skill-launch.js";
+import { maybeSkillsService } from "./skills-client.js";
+import { resolveCurrentWorkspace, readWorkspaceConfig } from "./workspace.js";
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
@@ -42,6 +44,41 @@ export function orchestratorStatus(batch) {
   return { running: false, status: "stopped", address: null, spaceId: o.spaceId ?? null };
 }
 
+/** Clone or fast-forward pull the configured Orchestrator workspace repo inside the home cache. */
+async function ensureOrchestratorRepo(slug, dir) {
+  const head = await exec("git", ["-C", dir, "rev-parse", "--git-dir"], { timeout: 15000 }).catch(() => ({ code: -1 }));
+  if (head.code !== 0) {
+    const useGh = (await exec("gh", ["auth", "status"], { timeout: 15000 }).catch(() => ({ code: -1 }))).code === 0;
+    const r = useGh
+      ? await exec("gh", ["repo", "clone", slug, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }))
+      : await exec("git", ["clone", "--", `git@github.com:${slug}.git`, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
+    if (r.code !== 0) {
+      const msg = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.trim().split(/\r?\n/).filter((l) => l.trim()).slice(-4).join("\n");
+      throw new Error(msg || "Clone failed.");
+    }
+    return;
+  }
+  const st = await exec("git", ["-C", dir, "status", "--porcelain"], { timeout: 15000 }).catch(() => ({ code: -1, stdout: "" }));
+  if (st.code === 0 && !String(st.stdout ?? "").trim()) {
+    await exec("git", ["-C", dir, "pull", "--ff-only"], { timeout: 30000 }).catch(() => null);
+  }
+}
+
+/** Sync `skills.yaml` inside the Orchestrator workspace via Skill Bundles when available. */
+async function syncWorkspaceSkills(dir) {
+  const svc = maybeSkillsService();
+  if (!svc || typeof svc.syncManifest !== "function") return;
+  const res = await svc.syncManifest({ project: dir }).catch((e) => ({ ok: false, reason: "error", errors: [String(e?.message ?? e)] }));
+  if (res && !res.ok && !res.skipped && res.reason !== "not_git" && res.reason !== "no_manifest") {
+    notify({
+      title: "Orchestrator skills sync warning",
+      body: (res.errors ?? []).join("; ") || "Could not sync skills.yaml in Orchestrator workspace.",
+      level: "warning",
+      timeout: 6000,
+    });
+  }
+}
+
 export async function launchOrchestrator({ batch, cx }) {
   if (!batch?.id) throw new Error("Missing batch.");
   const st = orchestratorStatus(batch);
@@ -49,6 +86,13 @@ export async function launchOrchestrator({ batch, cx }) {
     focusTarget({ address: st.address, spaceId: st.spaceId });
     return { mode: "focused", status: st };
   }
+
+  const ws = resolveCurrentWorkspace();
+  if (ws.mode === "invalid_repo") throw new Error(ws.error);
+  if (ws.mode === "repo") await ensureOrchestratorRepo(ws.repoSlug, ws.folder);
+  if (ws.mode === "repo" || ws.mode === "local") await syncWorkspaceSkills(ws.folder);
+  const folder = ws.folder;
+  const wsCfg = await readWorkspaceConfig(folder);
 
   const dir = `${pilotDataDir()}/orchestrator`;
   await makeFolder(dir);
@@ -89,6 +133,12 @@ export async function launchOrchestrator({ batch, cx }) {
     allowedProviders,
     agentFlagsByProvider,
     autoApprovePermissions: autoApprove,
+    playbook: wsCfg.orchestratorPlaybook,
+    playbookPath: wsCfg.orchestratorPlaybookPath,
+    extraInstructions: wsCfg.orchestratorInstructions,
+    workerPlaybook: wsCfg.workerPlaybook,
+    workerPlaybookPath: wsCfg.workerPlaybookPath,
+    workerInstructions: wsCfg.workerInstructions,
   });
   const before = await readTextFile(briefPath).catch(() => null);
   await writeTextFile(briefPath, brief, before);
@@ -108,7 +158,7 @@ export async function launchOrchestrator({ batch, cx }) {
   const beforePanes = new Set((panes() ?? []).map((p) => p.pane));
   run("space.new", {
     name: formatBatchTabName(batch, batch.title || "Pilot", 32),
-    folder: pilotDataDir(),
+    folder,
     machine: "",
     tab: formatBatchTabName(batch, "orchestrator", 32),
     focus: true,
@@ -131,7 +181,7 @@ export async function launchOrchestrator({ batch, cx }) {
     provider: matchedKey,
     model,
     sessionId,
-    folder: pilotDataDir(),
+    folder,
     briefPath,
     startedAt: new Date().toISOString(),
   };

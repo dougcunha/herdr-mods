@@ -10,6 +10,8 @@
 //   number      min, max, step, scale? (shown = stored / scale), unit?
 //   text        placeholder?, env?: a pattern (RegExp, any case). The variables of the environment with a matching name
 //               show above the field; a click writes the name (never the value) into it. See checks.js.
+//               folderPicker?: show a Pick folder… button next to the input.
+//               workspaceRepo?: show a Clone / Sync button next to the input (clones into cache/<cacheSubdir>/<owner>/<name> and syncs skills.yaml).
 //               homeWarn?, homeCacheKey?, gitUrlKey?, cacheSubdir?: warn when outside home and offer cloning to cache.
 //   folder-list (an array of folders with forward slashes)
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field

@@ -49,7 +49,7 @@ test("fallback keeps the command at a line start, so codex gets the $ prefix", (
 
 test("orchestrator brief uses $ for a codex task and keeps the stored command", () => {
   const b = createBatch({ title: "Draft" });
-  const task = addTaskToBatch(b, { source: "jira", key: "A-1", title: "T" }, { provider: "codex", preset: "sdd" });
+  const task = addTaskToBatch(b, { source: "jira", key: "A-1", title: "T" }, { provider: "codex", preset: "sdd", sddCommandTemplate: "/sdd-triar --jira {key} --modo auto" });
   const brief = buildOrchestratorBrief({ batch: b, batchFilePath: "b.json", bridgeClientPath: "c.mjs" });
   assert.match(brief, /Command: `\$sdd-triar --jira A-1/);
   assert.match(task.command.text, /^\/sdd-triar/);
@@ -66,7 +66,7 @@ test("orchestrator gets the skill flags of a new worktree, and the bridge reads 
   globalThis.skillBundles = fakeService([]);
   t.after(() => { delete globalThis.skillBundles; });
   const b = createBatch({ title: "Draft" });
-  const a = addTaskToBatch(b, { source: "jira", key: "A-1", title: "T", repoPath: "D:/r" }, { preset: "sdd" });
+  const a = addTaskToBatch(b, { source: "jira", key: "A-1", title: "T", repoPath: "D:/r" }, { preset: "sdd", sddCommandTemplate: "/sdd-triar --jira {key} --modo auto" });
   const { flags } = await orchestratorSkills(b);
   assert.equal(flags[a.id], '--bundles "sdd"');
   assert.match(buildOrchestratorBrief({ batch: b, batchFilePath: "b", bridgeClientPath: "c", skillFlags: flags }), /Extra skills: add `--bundles "sdd"`/);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createBatch, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
-  renderPresetCommand, suggestBranch, pickBaseBranch, collectActiveDedupeKeys,
+  renderPresetCommand, appendWorkerInstructions, suggestBranch, pickBaseBranch, collectActiveDedupeKeys,
   isTaskEditable, isTaskEligibleForAutoMerge, batchCounts, batchIndexEntry, sortBatchesForSidebar, lockField, unlockField,
   isBatchArchived, canArchiveBatch, canUnarchiveBatch, canDeleteBatch, archiveBatch, unarchiveBatch,
   formatBatchTimeRange,
@@ -22,7 +22,7 @@ test("batch creation, wave/task management, and share cleanup on task removal", 
     site: "acme.atlassian.net",
     title: "Fix login timeout",
     repoRemote: "github.com/acme/web",
-  }, { provider: "codex", model: "gpt-5-codex" });
+  }, { provider: "codex", model: "gpt-5-codex", sddCommandTemplate: "/sdd-triar --jira {key} --modo auto" });
   assert.equal(t1.command.preset, "sdd");
   assert.equal(t1.command.text, "/sdd-triar --jira WIN-101 --modo auto");
   assert.equal(t1.agent.provider, "codex");
@@ -36,7 +36,7 @@ test("batch creation, wave/task management, and share cleanup on task removal", 
     suggestedPreset: "hotfix",
     worktreeMode: "share",
     shareWithTaskId: t1.id,
-  });
+  }, { hotfixCommandTemplate: "/sdd-hotfix {key}" });
   assert.equal(t2.command.text, "/sdd-hotfix WIN-102");
   assert.equal(t2.worktree.branch.startsWith("hotfix/WIN-102"), true);
 
@@ -50,8 +50,11 @@ test("batch creation, wave/task management, and share cleanup on task removal", 
 });
 
 test("preset commands, branch suggestions, active dedupe keys, locks, and sidebar sort", () => {
-  assert.equal(renderPresetCommand("sdd", { source: "jira", key: "ABC-1", title: "X" }), "/sdd-triar --jira ABC-1 --modo auto");
-  assert.equal(renderPresetCommand("hotfix", { source: "jira", key: "ABC-2", title: "Y" }), "/sdd-hotfix ABC-2");
+  assert.match(renderPresetCommand("sdd", { source: "jira", key: "ABC-1", title: "X" }), /spec-driven workflow/);
+  assert.match(renderPresetCommand("hotfix", { source: "jira", key: "ABC-2", title: "Y" }), /targeted hotfix/);
+  assert.equal(renderPresetCommand("sdd", { source: "jira", key: "ABC-1", title: "X" }, { sddCommandTemplate: "/sdd-triar --jira {key} --modo auto" }), "/sdd-triar --jira ABC-1 --modo auto");
+  assert.equal(renderPresetCommand("hotfix", { source: "jira", key: "ABC-2", title: "Y" }, { hotfixCommandTemplate: "/sdd-hotfix {key}" }), "/sdd-hotfix ABC-2");
+  assert.equal(renderPresetCommand("qa", { source: "jira", key: "ABC-3", title: "Z" }, { qaCommandTemplate: "/qa-verify {key}" }), "/qa-verify ABC-3");
   assert.match(renderPresetCommand("plan", { source: "github", key: "#42", title: "Refactor" }), /Plan the work on GitHub #42/);
   assert.match(suggestBranch("github", "#42", "Add cache", "work"), /^agent\/issue-42-add-cache/);
 
@@ -120,10 +123,27 @@ test("Jira status and issueType route QA and hotfix defaults cleanly", () => {
     title: "Crash on invoice close",
     issueType: "Emergency",
     status: "Ready to start",
-  });
+  }, { hotfixCommandTemplate: "/sdd-hotfix {key}" });
   assert.equal(tHf.kind, "impl");
   assert.equal(tHf.command.preset, "hotfix");
   assert.equal(tHf.command.text, "/sdd-hotfix WIN-3731");
+});
+
+test("appendWorkerInstructions appends playbook and extra instructions only when provided", () => {
+  assert.equal(appendWorkerInstructions("Run task"), "Run task");
+  assert.equal(appendWorkerInstructions("Run task", { workerPlaybook: "  ", workerInstructions: "" }), "Run task");
+  assert.equal(
+    appendWorkerInstructions("Run task", { workerPlaybook: "- Commit submodules." }),
+    "Run task\n\n## Worker Playbook\n\n- Commit submodules.",
+  );
+  assert.equal(
+    appendWorkerInstructions("Run task", { workerInstructions: "Keep PR draft." }),
+    "Run task\n\n## Extra Worker Instructions\n\nKeep PR draft.",
+  );
+  assert.equal(
+    appendWorkerInstructions("Run task\n", { workerPlaybook: "- Rule A", workerInstructions: "Rule B" }),
+    "Run task\n\n## Worker Playbook\n\n- Rule A\n\n## Extra Worker Instructions\n\nRule B",
+  );
 });
 
 test("pickBaseBranch uses main/master for features and production only for hotfixes", () => {

@@ -1,37 +1,14 @@
 // Runtime machine discovery, remote OS detection, and repository catalog builder.
 // Reads `machines()`, `agents()`, `panes()`, and `shared("repo-launcher.cache")`.
 
-import { machines as liveMachines, agents as liveAgents, panes as livePanes, shared, exec, home, readTextFile, window as appWindow } from "herdr";
+import { machines as liveMachines, agents as liveAgents, panes as livePanes, shared, exec, readTextFile, window as appWindow } from "herdr";
 import * as fs from "fs/promises";
 import { normalizeRemote } from "./model.js";
 import { parseExcludedMachines, parseJsonMap, detectRepoOsFromSignals } from "./machines-model.js";
 
 const osCache = new Map();
 const stackCache = new Map();
-let qaSkillDetected = null;
 const norm = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
-
-/** Resolve the command template used for QA / Ready to test tasks. */
-export async function resolveQaCommandTemplate() {
-  const configured = String(shared("pilot.qaCommand") ?? "").trim();
-  if (configured) return configured;
-  if (qaSkillDetected !== null) return qaSkillDetected ? "/colibri-testar-tarefa {key}" : "";
-  const h = norm(home());
-  const candidates = [
-    `${h}/.claude/skills/colibri-testar-tarefa/SKILL.md`,
-    `${h}/.agents/skills/colibri-testar-tarefa/SKILL.md`,
-    `${h}/.config/herdr-app/cache/skill-bundles/ColibriAgile/agents-skills/SKILLS/colibri-testar-tarefa/SKILL.md`,
-  ];
-  for (const p of candidates) {
-    const found = await readTextFile(p).then(() => true, () => false);
-    if (found) {
-      qaSkillDetected = true;
-      return "/colibri-testar-tarefa {key}";
-    }
-  }
-  qaSkillDetected = false;
-  return "";
-}
 const baseName = (p) => norm(p).split("/").filter(Boolean).pop() ?? "";
 const STACK_FILE_RE = /\.(dpr|dproj|groupproj|dfm|vbp|vbproj|vcxproj|csproj|sln|xcodeproj|xcworkspace)$|(?:^|\/)(package\.json|Cargo\.toml|go\.mod|pyproject\.toml|requirements\.txt)$/i;
 

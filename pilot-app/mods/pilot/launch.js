@@ -6,9 +6,10 @@ import { worktrees, globalAgentArgs } from "./core.js";
 import { detectAccounts, buildAgentLaunch } from "./agent-accounts.js";
 import { resolveAgentRunArgv, resolveProviderStartupArgs } from "./orchestrator-model.js";
 import { buildContinuationPrompt } from "./fallback-model.js";
-import { pickBaseBranch, isTaskEligibleForAutoMerge, formatBatchTabName, findRepoPath } from "./model.js";
+import { pickBaseBranch, isTaskEligibleForAutoMerge, formatBatchTabName, findRepoPath, appendWorkerInstructions } from "./model.js";
 import { codexRewriteFor } from "./skill-check-model.js";
 import { skillParams, inspectSkills, linkSkills } from "./skill-launch.js";
+import { readWorkspaceConfig } from "./workspace.js";
 
 const norm = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const isWin = () => { try { return appWindow().platform === "windows"; } catch { return false; } };
@@ -124,18 +125,21 @@ function tabLabel(batch, task) {
 export async function launchTask({ batch, task, repoCatalog = [], select = false, waitMs = null }) {
   const on = task.machine && task.machine !== "local" ? task.machine : null;
   const wt = task.worktree ?? {};
-  let prompt = task.command?.text || `Work on ${task.title || task.key || task.id}.`;
+  const baseCommand = task.command?.text || `Work on ${task.title || task.key || task.id}.`;
+  let prompt = baseCommand;
   if (batch?.autoMergePr) {
     const elig = isTaskEligibleForAutoMerge(batch, task);
     if (elig.eligible) {
-      prompt += `\n\nAuto-merge PR is enabled for this task (${elig.reason}): once implementation and tests pass, commit, push the branch, open a PR to the base branch, and enable GitHub PR auto-merge (\`gh pr merge --auto --merge\`, or merge once checks pass). Keep the Jira issue in \`In Progress\` unless the package build and test script comment are also completed.`;
+      prompt += `\n\nAuto-merge PR is enabled for this task (${elig.reason}): once implementation and tests pass, commit, push the branch, open a PR to the base branch, and enable GitHub PR auto-merge (\`gh pr merge --auto --merge\`, or merge once checks pass). Follow any issue-tracker rules in the worker instructions or repository AGENTS.md.`;
     } else if (elig.blockingKeys.length > 0) {
       prompt += `\n\nNote: this worktree is shared with later task(s) (${elig.blockingKeys.join(", ")}). Commit your changes locally on this branch when done and do NOT merge the PR yet — the final task using this worktree will push and enable auto-merge.`;
     }
   }
   const liveSpaces = new Map((spaces() ?? []).map((s) => [s.id, s]));
   const skills = skillParams(task, batch, repoCatalog, (id) => liveSpaces.get(id)?.folder);
-  const skillPlan = await inspectSkills({ ...skills, prompt, choices: task.skillChoices });
+  const skillPlan = await inspectSkills({ ...skills, prompt: baseCommand, choices: task.skillChoices });
+  const wsCfg = await readWorkspaceConfig();
+  prompt = appendWorkerInstructions(prompt, wsCfg);
   const spec = await buildLaunchSpec(task.agent, prompt, on, skillPlan);
   const name = tabLabel(batch, task);
 
@@ -292,12 +296,13 @@ export async function launchFallbackTab({ batch = null, task, profile, reason, p
     if (df?.code === 0) gitDiffStat = df.stdout || "";
   }
 
-  const prompt = buildContinuationPrompt({ task, previousProfile, reason, gitStatus, gitDiffStat });
+  const basePrompt = buildContinuationPrompt({ task, previousProfile, reason, gitStatus, gitDiffStat });
   const skillPlan = wtPath ? await inspectSkills({
-    prompt, agent: profile?.provider, accountDir: profile?.accountDir || null,
+    prompt: basePrompt, agent: profile?.provider, accountDir: profile?.accountDir || null,
     target: "worktree", project: wtPath, on, projected: false, choices: task.skillChoices,
   }) : null;
   warnSkills(await linkSkills(skillPlan, { target: "worktree", project: wtPath, on }));
+  const prompt = appendWorkerInstructions(basePrompt, await readWorkspaceConfig());
   const spec = await buildLaunchSpec(profile, prompt, on, skillPlan);
   const fbRaw = `${task.key || task.title || task.id} · fb`;
   const name = batch ? formatBatchTabName(batch, fbRaw, 32) : `${tabLabel(null, task)} · fb`;

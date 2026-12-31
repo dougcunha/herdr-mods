@@ -143,13 +143,25 @@ function fieldControl(t, view, id, f) {
       // prepareInputs() makes the state; render must not create it.
       const input = view.inputs.get(id);
       if (!input) return div().text_size(12).text_color(t.dim).child("Loading…");
-      const box = h_flex().id(`${id}-box`).w_full().h(30).px(10).items_center().rounded(7).bg(t.popover).border_1()
+      const boxBase = h_flex().id(`${id}-box`).h(30).px(10).items_center().rounded(7).bg(t.popover).border_1()
         .border_color(t.input).cursor_text().on_mouse_down("left", keepFocus)
         .child(Input.new(input).h_full().flex_1().min_w(0).text_size(12));
+      const hasBtn = Boolean(f.folderPicker || f.workspaceRepo);
+      const box = hasBtn ? boxBase.flex_1().min_w(0) : boxBase.w_full();
+      const row = hasBtn
+        ? h_flex().w_full().gap(6).items_center()
+            .child(box)
+            .when(Boolean(f.folderPicker), (el) => el.child(textButton(t, `${id}-pick`, "Pick folder…", (cx) => view.pickTextFieldFolder(f, id, cx), { icon: "folder" })))
+            .when(Boolean(f.workspaceRepo), (el) => el.child(textButton(t, `${id}-sync`, "Clone / Sync", (cx) => view.syncWorkspaceRepo(f, id, cx), {
+              tone: "primary",
+              icon: "download",
+              busy: view.cloneBusy === id,
+            })))
+        : box;
       const found = envNames(f);
       const val = readField(f);
       const outside = Boolean(f.homeWarn && val.trim() && !isInsideHome(val, home()));
-      if (!found.length && !outside) return box;
+      if (!found.length && !outside) return row;
       return v_flex().w_full().gap(7)
         .when(found.length > 0, (el) => el.child(h_flex().w_full().gap(6).items_center().flex_wrap()
           .child(div().text_size(11.5).text_color(t.dim).child("Found:"))
@@ -161,7 +173,7 @@ function fieldControl(t, view, id, f) {
               .on_click((_e, cx) => { input.set_value(name); writeField(f, name); cx.notify(); })
               .child(ico(on ? "check" : "plus", 11, on ? t.accent : t.muted)).child(name);
           }))))
-        .child(box)
+        .child(row)
         .when(outside, (el) => el.child(homeWarning(t, OUTSIDE_HOME_MSG, [
           textButton(t, `${id}-use-cache`, "Use home cache", (cx) => view.useTextFieldCache(f, id, cx), {
             tone: "primary",

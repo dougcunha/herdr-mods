@@ -88,6 +88,25 @@ const providerKey = (p) => {
 };
 const folderKey = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
+/** Resolve the configured Orchestrator working folder, expanding leading `~` and falling back when empty. */
+export function resolveOrchestratorFolder(configured, homeDir = "", fallbackDir = "") {
+  let raw = String(configured ?? "").trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (!raw) return fallbackDir;
+  const cleanHome = String(homeDir ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (raw === "~") {
+    raw = cleanHome || raw;
+  } else if ((raw.startsWith("~/") || raw.startsWith("~\\")) && cleanHome) {
+    raw = `${cleanHome}/${raw.slice(2)}`;
+  }
+  const normalized = raw.replace(/\\/g, "/");
+  if (/^[A-Za-z]:\/+$/.test(normalized)) return `${normalized.slice(0, 2)}/`;
+  if (/^\/+$/.test(normalized)) return "/";
+  return normalized.replace(/\/+$/, "");
+}
+
 /** The arguments that open a session again, or null for a provider that Pilot cannot resume. */
 export function resumeArgs(provider, sessionId) {
   const make = RESUME_ARGS[providerKey(provider)];
@@ -137,6 +156,38 @@ function excerptText(text, max = 600) {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
+/** Parse a GitHub repository slug (`owner/name`) or GitHub HTTPS/SSH URL. */
+export function parseOrchestratorRepoSlug(raw) {
+  const s = String(raw ?? "").trim();
+  const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(s);
+  if (!m) return null;
+  const [, owner, name] = m;
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(name)) return null;
+  if (owner === "." || owner === ".." || name === "." || name === "..") return null;
+  return `${owner}/${name}`;
+}
+
+/** Resolve the Orchestrator working folder from local override, GitHub workspace repo, or default fallback. */
+export function resolveOrchestratorWorkspace({ repo = "", folder = "", homeDir = "", cacheRoot = "", fallbackDir = "" } = {}) {
+  const localFolder = resolveOrchestratorFolder(folder, homeDir, "");
+  if (localFolder) return { mode: "local", folder: localFolder, repoSlug: null };
+  const rawRepo = String(repo ?? "").trim();
+  if (rawRepo) {
+    const slug = parseOrchestratorRepoSlug(rawRepo);
+    if (!slug) {
+      return {
+        mode: "invalid_repo",
+        folder: fallbackDir,
+        repoSlug: null,
+        error: `Invalid Orchestrator workspace repo "${rawRepo}". Write owner/name or a GitHub URL.`,
+      };
+    }
+    const base = String(cacheRoot ?? "").replace(/\\/g, "/").replace(/\/+$/, "") || fallbackDir;
+    return { mode: "repo", folder: `${base}/${slug}`, repoSlug: slug };
+  }
+  return { mode: "default", folder: fallbackDir, repoSlug: null };
+}
+
 /** Build the autonomous Orchestrator Agent brief markdown. */
 export function buildOrchestratorBrief({
   batch,
@@ -147,6 +198,12 @@ export function buildOrchestratorBrief({
   agentFlagsByProvider = {},
   skillFlags = {},
   autoApprovePermissions = true,
+  playbook = "",
+  playbookPath = "",
+  extraInstructions = "",
+  workerPlaybook = "",
+  workerPlaybookPath = "",
+  workerInstructions = "",
 }) {
   const waves = [...(batch?.waves ?? [])].sort((a, b) => a.index - b.index);
   const flagProviders = [...new Set([
@@ -189,9 +246,9 @@ export function buildOrchestratorBrief({
     "",
     "### Pre-Authorized Autonomous Actions (Never Ask)",
     "",
-    "1. **Commits on task branches (including submodules):** ALWAYS commit a finished task's changes on its feature/task branch (including modified submodules such as `_lib`) before closing its session or starting a `share` child task in the same worktree, so tasks never mix uncommitted diffs.",
+    "1. **Commits on task branches (including submodules):** ALWAYS commit a finished task's changes on its feature/task branch (including modified submodules) before closing its session or starting a `share` child task in the same worktree, so tasks never mix uncommitted diffs.",
     autoMergeEnabled
-      ? "2. **Pushing feature branches, PRs & auto-merge:** Pushing a task's own feature/hotfix branch (`git push -u origin <task-branch>`), opening a PR into `main`/`master` (or `production*` for hotfixes), and enabling GitHub PR auto-merge (`gh pr merge <url> --auto --merge`, falling back to `gh pr merge <url> --merge` once required checks pass if auto-merge is disabled on the repo) are pre-authorized **ONLY** for tasks marked `Auto-merge PR: YES` below. Do **NOT** merge PRs for tasks marked `Auto-merge PR: NO (shared worktree ...)` — those must commit locally and let the final task sharing that worktree push and auto-merge. Do NOT force-push shared branches, and keep Jira issues in `In Progress` unless the package build and test script comment are also completed."
+      ? "2. **Pushing feature branches, PRs & auto-merge:** Pushing a task's own feature/hotfix branch (`git push -u origin <task-branch>`), opening a PR into `main`/`master` (or `production*` for hotfixes), and enabling GitHub PR auto-merge (`gh pr merge <url> --auto --merge`, falling back to `gh pr merge <url> --merge` once required checks pass if auto-merge is disabled on the repo) are pre-authorized **ONLY** for tasks marked `Auto-merge PR: YES` below. Do **NOT** merge PRs for tasks marked `Auto-merge PR: NO (shared worktree ...)` — those must commit locally and let the final task sharing that worktree push and auto-merge. Do NOT force-push shared branches."
       : "2. **Pushing feature branches & opening PRs:** Pushing a task's own feature/hotfix branch (`git push -u origin <task-branch>`) and opening a Pull Request into `main`/`master` (or `production*` for hotfixes) are pre-authorized. Do NOT force-push shared branches or merge PRs into `main`/`master`/`production*` unless the task explicitly requires it.",
     "3. **Partial/OOM test runs & advancing waves:** If a full test suite OOMs or hangs on environment limits while targeted tests for the changed code pass, commit the verified work, record the OOM/partial-test caveat in `batch.decisions` and the final report, and keep the batch moving (respecting only explicit `pauseAfter: true` wave gates).",
     "4. **Worker prompts & plan approvals:** Answer all worker questions, clarifications, plan approvals, and option pickers directly via `hc send`/`hc keys` and record every non-trivial decision in `batch.decisions`.",
@@ -218,7 +275,7 @@ export function buildOrchestratorBrief({
     "2. Prefer the smallest focused, idiomatic change that satisfies the task without unrelated refactors.",
     "3. Prefer the safest, backward-compatible, reversible option (additive changes, preserving existing APIs/data, adding tests).",
     "4. Require workers to run relevant tests/checks and fix failures before finishing.",
-    "5. Approve sound worker plans/gates and answer technical/scoping choices yourself so automated flows (`--modo auto`, SDD steps) keep moving.",
+    "5. Approve sound worker plans/gates and answer technical/scoping choices yourself so automated flows and spec steps keep moving.",
     "",
     "## Narrow Escalation Boundary (Hard Stops Only)",
     "",
@@ -230,6 +287,30 @@ export function buildOrchestratorBrief({
     "",
     "**Non-blocking rule:** if one task hits a hard stop, keep all other independent tasks running; only surface hard stops once no autonomous work remains.",
     "",
+    ...(String(playbook ?? "").trim() ? [
+      "## Team / Workspace Playbook",
+      "",
+      ...(playbookPath ? [`Source: \`${playbookPath}\``, ""] : []),
+      "Follow these team/workspace policies alongside the Pilot technical guardrails below. Where they define repository, git, testing, or issue-tracker rules, they take precedence over generic defaults.",
+      "",
+      String(playbook).trim(),
+      "",
+    ] : []),
+    ...(String(extraInstructions ?? "").trim() ? [
+      "## Extra Orchestrator Instructions",
+      "",
+      String(extraInstructions).trim(),
+      "",
+    ] : []),
+    ...((String(workerPlaybook ?? "").trim() || String(workerInstructions ?? "").trim()) ? [
+      "## Worker Instructions (apply to every worker)",
+      "",
+      ...(workerPlaybookPath ? [`Source: \`${workerPlaybookPath}\``, ""] : []),
+      "Ensure every worker follows these instructions in addition to its task command:",
+      ...(String(workerPlaybook ?? "").trim() ? ["", String(workerPlaybook).trim()] : []),
+      ...(String(workerInstructions ?? "").trim() ? ["", String(workerInstructions).trim()] : []),
+      "",
+    ] : []),
     "## Mandatory Guardrails",
     "",
     "1. NEVER run raw `git worktree add` or `git worktree remove`. Always use PowerMods Core via the bridge CLI:",
@@ -242,8 +323,8 @@ export function buildOrchestratorBrief({
     "4. Respect each task's configured provider, model, effort, account, fallback override, startup permission flags, and initial command. Codex calls a skill with `$name` and the other agents with `/name`: change the prefix when a fallback changes the provider.",
     "5. If a worker hits token/rate limits, open a continuation tab in the SAME worktree using the next fallback profile in the chain below.",
     "6. Close finished Herdr spaces/tabs immediately as tasks complete cleanly (per step 5 above — closing a space does not remove its worktree). On disk, update task statuses in the Batch JSON and for every clean, **merged** Pilot-created worktree and task branch created during this batch: (a) remove the worktree via `bridge-client.mjs remove` (PowerMods Core handles clean submodule worktrees automatically; if Git still refuses removal due to submodules, verify `git status --porcelain --ignore-submodules=none` is empty and retry `bridge-client.mjs remove ... --force` — never use `--force` on dirty or unmerged worktrees), and (b) ALWAYS delete **both** the local branch (`git branch -d <branch>`, or `-D` after verifying merged) **and** the remote branch (`git push origin --delete <branch>`, ignoring `remote ref does not exist`). NEVER touch main checkouts, reused `existing` spaces, dirty worktrees, unmerged branches, or protected/shared branches (`main`, `master`, `production*`, `develop`).",
-    "7. For implementation tasks (`kind: \"impl\"`), NEVER transition a Jira issue to `Ready to test`, `Done`, or `Closed` (nor instruct a worker to do so) unless the PR is merged into the main branch, the package build is complete, and the test script comment is posted on the issue. After pushing a branch or opening a PR, keep the issue in `In Progress`. QA tasks (`kind: \"qa\"`) follow their QA test skill workflow (e.g., moving `Ready to test` → `In test` and posting test results).",
-    `8. **Tab & space naming:** Prefix EVERY worker tab, fallback tab, and Pilot-created space name (\`--name\` in \`bridge-client.mjs create\`, and \`tab\`/\`name\` in \`tab.new\`/\`space.new\`) with \`[${code}]\` (e.g., \`[${code}] WIN-3730\`, \`[${code}] WIN-3730 · fb\`).`,
+    "7. Respect issue-tracker transition rules defined in the Team / Workspace Playbook or target repository `AGENTS.md`. Do not mark implementation tickets as done or QA-ready before required team completion steps are finished; QA tasks (`kind: \"qa\"`) follow their configured QA command/skill and team playbook.",
+    `8. **Tab & space naming:** Prefix EVERY worker tab, fallback tab, and Pilot-created space name (\`--name\` in \`bridge-client.mjs create\`, and \`tab\`/\`name\` in \`tab.new\`/\`space.new\`) with \`[${code}]\` (e.g., \`[${code}] TASK-123\`, \`[${code}] TASK-123 · fb\`).`,
     "",
     "## Agent Startup & Permission Flags (Mandatory)",
     "",

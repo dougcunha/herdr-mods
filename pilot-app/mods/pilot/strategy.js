@@ -6,7 +6,8 @@ import {
   notify, playSound, window as appWindow,
 } from "herdr";
 import { makeFolder } from "./store.js";
-import { buildRepoCatalog, resolveQaCommandTemplate } from "./machines.js";
+import { buildRepoCatalog } from "./machines.js";
+import { readWorkspaceConfig } from "./workspace.js";
 import { KEY_PILOT_STRATEGY_RUN } from "./model.js";
 import {
   buildStrategyPayload, buildStrategyPrompt, extractJsonProposal, validateProposal,
@@ -72,8 +73,15 @@ export async function startStrategyRun({ batch, repoCatalog = [], machines = [],
     ? [...new Set((repoCatalog ?? []).map((r) => r.localPath).filter(Boolean))].slice(0, 6)
     : [];
 
-  const qaCommandTemplate = await resolveQaCommandTemplate();
-  const payload = buildStrategyPayload({ batch, repoCatalog, machines, allowedProviders, mode: resolvedMode, qaCommandTemplate });
+  const wsCfg = await readWorkspaceConfig();
+  const payload = buildStrategyPayload({
+    batch,
+    repoCatalog,
+    machines,
+    allowedProviders,
+    mode: resolvedMode,
+    ...wsCfg.commandTemplates,
+  });
   const metaContextFile = `${metaDir}/context.json`;
   const metaPromptFile = `${metaDir}/prompt.md`;
   const contextFile = isWindows() ? `${workDir}/context.json` : metaContextFile;
@@ -82,7 +90,14 @@ export async function startStrategyRun({ batch, repoCatalog = [], machines = [],
   const stdoutFile = `${workDir}/output.txt`;
 
   await writeSafe(metaContextFile, JSON.stringify(payload, null, 2) + "\n");
-  await writeSafe(metaPromptFile, buildStrategyPrompt({ mode: resolvedMode, contextFile, outputFile, repoPaths, qaCommandTemplate }));
+  await writeSafe(metaPromptFile, buildStrategyPrompt({
+    mode: resolvedMode,
+    contextFile,
+    outputFile,
+    repoPaths,
+    ...wsCfg.commandTemplates,
+    strategyInstructions: wsCfg.strategyInstructions,
+  }));
 
   const words = [...HEADLESS[provider]];
   if (model) words.push("--model", model);

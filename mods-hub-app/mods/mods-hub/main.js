@@ -709,6 +709,95 @@ class ModsUpdate extends View {
     });
   }
 
+  /** Picks a local folder for a text field and updates both shared state and the InputState. */
+  pickTextFieldFolder(f, id, cx) {
+    cx.spawn(async (cx) => {
+      const dir = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+      if (!dir) return;
+      const folder = normFolder(dir);
+      writeField(f, folder);
+      this.inputs.get(id)?.set_value?.(folder);
+      cx.notify();
+    });
+  }
+
+  /** Clones or pulls a GitHub workspace repo into the home cache and syncs `skills.yaml` via Skill Bundles. */
+  syncWorkspaceRepo(f, id, cx) {
+    if (this.cloneBusy) return;
+    const raw = String(this.inputs.get(id)?.value?.() ?? readField(f) ?? "").trim();
+    const slug = parseRepoSlug(raw);
+    if (!slug) {
+      notify({ title: "Invalid repository", body: "Write owner/name (or a GitHub URL).", level: "error" });
+      return;
+    }
+    writeField(f, slug);
+    this.inputs.get(id)?.set_value?.(slug);
+    this.cloneBusy = id;
+    cx.notify();
+    const cacheRoot = this.cacheRootFor(f);
+    const dir = `${cacheRoot}/${slug}`;
+    cx.spawn(async (cx) => {
+      let gitAction = "ready";
+      const head = await exec("git", ["-C", dir, "rev-parse", "--git-dir"], { timeout: 15000 }).catch(() => ({ code: -1 }));
+      if (head.code !== 0) {
+        const useGh = (await exec("gh", ["auth", "status"], { timeout: 15000 }).catch(() => ({ code: -1 }))).code === 0;
+        const r = useGh
+          ? await exec("gh", ["repo", "clone", slug, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: errorText(e) }))
+          : await exec("git", ["clone", "--", `git@github.com:${slug}.git`, dir], { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: errorText(e) }));
+        if (r.code !== 0) {
+          this.cloneBusy = null;
+          const msg = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.trim().split(/\r?\n/).filter((l) => l.trim()).slice(-4).join("\n");
+          notify({ title: `Could not clone ${slug}`, body: msg || "Clone failed.", level: "error", timeout: 10000 });
+          cx.notify();
+          return;
+        }
+        gitAction = "cloned";
+      } else {
+        const st = await exec("git", ["-C", dir, "status", "--porcelain"], { timeout: 15000 }).catch(() => ({ code: -1, stdout: "" }));
+        if (st.code === 0 && !String(st.stdout ?? "").trim()) {
+          const pull = await exec("git", ["-C", dir, "pull", "--ff-only"], { timeout: 30000 }).catch(() => ({ code: -1 }));
+          gitAction = pull.code === 0 ? "pulled" : "kept (pull skipped)";
+        } else {
+          gitAction = "kept (local edits)";
+        }
+      }
+
+      let syncNote = "";
+      let syncWarning = false;
+      const sb = globalThis.skillBundles;
+      if (sb?.alive?.() && typeof sb.syncManifest === "function") {
+        const res = await sb.syncManifest({ project: dir }).catch((e) => ({ ok: false, reason: "error", errors: [errorText(e)] }));
+        if (res?.skipped && res.reason === "no_manifest") {
+          syncNote = "No skills.yaml found.";
+        } else if (res?.ok) {
+          const count = (res.linked?.length ?? 0) + (res.converted?.length ?? 0);
+          syncNote = count > 0 ? `Synced ${count} skill link(s).` : "Skills already up to date.";
+        } else if (res && !res.skipped) {
+          syncWarning = true;
+          syncNote = `Skills sync warning: ${(res.errors ?? []).join("; ") || res.reason || "failed"}.`;
+        }
+      }
+
+      const foundFiles = [];
+      for (const name of ["ORCHESTRATOR.md", "WORKER.md", "pilot.json"]) {
+        if ((await readTextFile(`${dir}/${name}`).catch(() => null)) !== null) foundFiles.push(name);
+      }
+      this.cloneBusy = null;
+      const parts = [
+        dir,
+        foundFiles.length ? `Found: ${foundFiles.join(", ")}.` : "No ORCHESTRATOR.md, WORKER.md, or pilot.json yet.",
+        syncNote,
+      ].filter(Boolean);
+      notify({
+        title: `${slug} ${gitAction}`,
+        body: parts.join(" "),
+        level: syncWarning ? "warning" : "success",
+        timeout: 10000,
+      });
+      cx.notify();
+    });
+  }
+
   /** Clones the default Catalog into the home cache and clears the custom folder text field. */
   useTextFieldCache(f, id, cx) {
     if (this.cloneBusy) return;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief, resumeArgs, canPresetSession, findOrchestratorTerminal, capturedSession } from "../mods/pilot/orchestrator-model.js";
+import { resolveAgentRunArgv, resolveProviderStartupArgs, buildOrchestratorBrief, resumeArgs, canPresetSession, findOrchestratorTerminal, capturedSession, resolveOrchestratorFolder, parseOrchestratorRepoSlug, resolveOrchestratorWorkspace } from "../mods/pilot/orchestrator-model.js";
 import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
 
 test("resolveAgentRunArgv picks installed match or clean fallback binary", () => {
@@ -47,8 +47,6 @@ test("buildOrchestratorBrief empowers autonomous operation, decision logging, an
   assert.match(brief, /NEVER run raw `git worktree add`/);
   assert.match(brief, /origin\/main.*origin\/master.*base branch for features/i);
   assert.match(brief, /origin\/production\*.*ONLY.*hotfix/i);
-  assert.match(brief, /NEVER transition a Jira issue to `Ready to test`/);
-  assert.match(brief, /keep the issue in `In Progress`/);
   assert.match(brief, /## Agent Startup & Permission Flags \(Mandatory\)/);
   assert.match(brief, /`claude`: `--dangerously-skip-permissions`/);
   assert.match(brief, /`codex`: `--yolo`/);
@@ -58,7 +56,7 @@ test("buildOrchestratorBrief empowers autonomous operation, decision logging, an
   assert.match(brief, /Do \*\*NOT\*\* forward worker questions/);
   assert.match(brief, /Do \*\*NOT\*\* call `AskUserQuestion`/);
   assert.match(brief, /Pre-Authorized Autonomous Actions \(Never Ask\)/);
-  assert.match(brief, /including modified submodules such as `_lib`/);
+  assert.match(brief, /including modified submodules/);
   assert.match(brief, /starting a `share` child task in the same worktree/);
   assert.match(brief, /full test suite OOMs or hangs/);
   assert.match(brief, /hc read <addr> --lines 80/);
@@ -66,6 +64,13 @@ test("buildOrchestratorBrief empowers autonomous operation, decision logging, an
   assert.match(brief, /herdr-app do space\.close --id <spaceId> --confirmed true/);
   assert.match(brief, /herdr-app do tab\.close --id <tabId> --confirmed true/);
   assert.match(brief, /does \*\*NOT\*\* delete the git worktree or branch on disk/);
+  assert.match(brief, /Respect issue-tracker transition rules/);
+  assert.match(brief, /TASK-123/);
+  assert.doesNotMatch(brief, /_lib/);
+  assert.doesNotMatch(brief, /WIN-3730/);
+  assert.doesNotMatch(brief.split("## Execution plan")[0], /--modo auto/);
+  assert.doesNotMatch(brief, /## Team \/ Workspace Playbook/);
+  assert.doesNotMatch(brief, /## Extra Orchestrator Instructions/);
   assert.match(brief, /Narrow Escalation Boundary/);
   assert.match(brief, /"decisions"/);
   assert.match(brief, /DEC-01/);
@@ -145,4 +150,96 @@ test("capturedSession takes a new label of the same agent only", () => {
   assert.equal(capturedSession([labels("new", "codex")], orch), null);
   assert.equal(capturedSession([term()], orch), null, "an empty label keeps the saved id");
   assert.equal(capturedSession([labels("new")], null), null);
+});
+
+test("resolveOrchestratorFolder falls back, expands ~, strips quotes and trailing slashes", () => {
+  const fb = "C:/Users/dougc/.config/herdr-app/data/pilot";
+  assert.equal(resolveOrchestratorFolder("", "C:\\Users\\dougc", fb), fb);
+  assert.equal(resolveOrchestratorFolder(null, "C:\\Users\\dougc", fb), fb);
+  assert.equal(resolveOrchestratorFolder("   ", "C:\\Users\\dougc", fb), fb);
+  assert.equal(resolveOrchestratorFolder('""', "C:\\Users\\dougc", fb), fb);
+
+  assert.equal(resolveOrchestratorFolder("~", "C:\\Users\\dougc", fb), "C:/Users/dougc");
+  assert.equal(resolveOrchestratorFolder("~/", "C:\\Users\\dougc", fb), "C:/Users/dougc");
+  assert.equal(resolveOrchestratorFolder("~/skills/orch", "C:\\Users\\dougc", fb), "C:/Users/dougc/skills/orch");
+  assert.equal(resolveOrchestratorFolder("~\\skills\\orch\\", "C:\\Users\\dougc\\", fb), "C:/Users/dougc/skills/orch");
+  assert.equal(resolveOrchestratorFolder("~/skills/orch", "/home/dev/", fb), "/home/dev/skills/orch");
+  assert.equal(resolveOrchestratorFolder("~", "", fb), "~");
+
+  assert.equal(resolveOrchestratorFolder("D:\\skills\\orch\\", "C:\\Users\\dougc", fb), "D:/skills/orch");
+  assert.equal(resolveOrchestratorFolder("D:/skills/orch///", "C:\\Users\\dougc", fb), "D:/skills/orch");
+  assert.equal(resolveOrchestratorFolder("D:\\", "C:\\Users\\dougc", fb), "D:/");
+  assert.equal(resolveOrchestratorFolder("/", "/home/dev", fb), "/");
+
+  assert.equal(resolveOrchestratorFolder('"D:\\skills\\orch"', "C:\\Users\\dougc", fb), "D:/skills/orch");
+  assert.equal(resolveOrchestratorFolder("'~/orch'", "C:\\Users\\dougc", fb), "C:/Users/dougc/orch");
+});
+
+test("parseOrchestratorRepoSlug parses GitHub slugs and URLs and rejects invalid values", () => {
+  assert.equal(parseOrchestratorRepoSlug("ColibriAgile/pilot-orchestrator"), "ColibriAgile/pilot-orchestrator");
+  assert.equal(parseOrchestratorRepoSlug("https://github.com/ColibriAgile/pilot-orchestrator"), "ColibriAgile/pilot-orchestrator");
+  assert.equal(parseOrchestratorRepoSlug("https://github.com/ColibriAgile/pilot-orchestrator.git/"), "ColibriAgile/pilot-orchestrator");
+  assert.equal(parseOrchestratorRepoSlug("git@github.com:ColibriAgile/pilot-orchestrator.git"), "ColibriAgile/pilot-orchestrator");
+  assert.equal(parseOrchestratorRepoSlug("not-a-repo"), null);
+  assert.equal(parseOrchestratorRepoSlug("a/b/c"), null);
+  assert.equal(parseOrchestratorRepoSlug("../evil"), null);
+  assert.equal(parseOrchestratorRepoSlug(""), null);
+});
+
+test("resolveOrchestratorWorkspace prioritizes local folder, then repo cache, then fallback", () => {
+  const opts = {
+    homeDir: "C:\\Users\\dougc",
+    cacheRoot: "C:\\Users\\dougc\\.config\\herdr-app\\cache\\pilot\\",
+    fallbackDir: "C:/Users/dougc/.config/herdr-app/data/pilot",
+  };
+  assert.deepEqual(
+    resolveOrchestratorWorkspace({ ...opts, repo: "owner/repo", folder: "~/custom" }),
+    { mode: "local", folder: "C:/Users/dougc/custom", repoSlug: null },
+  );
+  assert.deepEqual(
+    resolveOrchestratorWorkspace({ ...opts, repo: "https://github.com/owner/repo.git", folder: "" }),
+    { mode: "repo", folder: "C:/Users/dougc/.config/herdr-app/cache/pilot/owner/repo", repoSlug: "owner/repo" },
+  );
+  const bad = resolveOrchestratorWorkspace({ ...opts, repo: "bad/path/extra", folder: "" });
+  assert.equal(bad.mode, "invalid_repo");
+  assert.equal(bad.folder, opts.fallbackDir);
+  assert.match(bad.error, /Invalid Orchestrator workspace repo/);
+  assert.deepEqual(
+    resolveOrchestratorWorkspace({ ...opts, repo: "", folder: "" }),
+    { mode: "default", folder: opts.fallbackDir, repoSlug: null },
+  );
+});
+
+test("buildOrchestratorBrief includes playbook and extra instructions when provided", () => {
+  const b = createBatch({ title: "Playbook Batch" });
+  const brief = buildOrchestratorBrief({
+    batch: b,
+    batchFilePath: "C:/data/pilot/batches/b3.json",
+    bridgeClientPath: "C:/mods/pilot/bridge-client.mjs",
+    playbook: "- Keep Jira issues in `In Progress` until package build finishes.",
+    playbookPath: "C:/cache/pilot/team/orch/ORCHESTRATOR.md",
+    extraInstructions: "Prefer targeted tests when full suite exceeds memory limits.",
+  });
+  assert.match(brief, /## Team \/ Workspace Playbook/);
+  assert.match(brief, /Source: `C:\/cache\/pilot\/team\/orch\/ORCHESTRATOR\.md`/);
+  assert.match(brief, /Keep Jira issues in `In Progress`/);
+  assert.match(brief, /## Extra Orchestrator Instructions/);
+  assert.match(brief, /Prefer targeted tests when full suite exceeds memory limits\./);
+  assert.doesNotMatch(brief, /## Worker Instructions/);
+  assert.ok(brief.indexOf("## Team / Workspace Playbook") < brief.indexOf("## Mandatory Guardrails"));
+  assert.ok(brief.indexOf("## Extra Orchestrator Instructions") < brief.indexOf("## Mandatory Guardrails"));
+
+  const withWorker = buildOrchestratorBrief({
+    batch: b,
+    batchFilePath: "C:/data/pilot/batches/b3.json",
+    bridgeClientPath: "C:/mods/pilot/bridge-client.mjs",
+    workerPlaybook: "- Always commit modified submodules.",
+    workerPlaybookPath: "C:/cache/pilot/team/orch/WORKER.md",
+    workerInstructions: "Never merge unverified PRs.",
+  });
+  assert.match(withWorker, /## Worker Instructions \(apply to every worker\)/);
+  assert.match(withWorker, /Source: `C:\/cache\/pilot\/team\/orch\/WORKER\.md`/);
+  assert.match(withWorker, /Always commit modified submodules\./);
+  assert.match(withWorker, /Never merge unverified PRs\./);
+  assert.ok(withWorker.indexOf("## Worker Instructions") < withWorker.indexOf("## Mandatory Guardrails"));
 });

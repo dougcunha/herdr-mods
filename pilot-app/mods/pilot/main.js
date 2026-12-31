@@ -14,7 +14,8 @@ import {
   isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection, findRepoPath,
 } from "./model.js";
 import { loadBatch, saveBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
-import { buildRepoCatalog, discoverMachines, resolveQaCommandTemplate } from "./machines.js";
+import { buildRepoCatalog, discoverMachines } from "./machines.js";
+import { readWorkspaceConfig } from "./workspace.js";
 import { getJiraTargets, fetchJiraIssues } from "./jira-picker.js";
 import { buildChecklistDialogProps, buildIssueDetailDialogProps } from "./jira-picker-model.js";
 import { detectAccounts } from "./agent-accounts.js";
@@ -123,7 +124,7 @@ class Pilot extends View {
     this.repos = [];
     this.machines = [];
     this.accounts = [];
-    this.qaCommandTemplate = "";
+    this.commandTemplates = { sddCommandTemplate: "", hotfixCommandTemplate: "", qaCommandTemplate: "" };
     this.picker = null;
     this.demo = false;
     this.demoStrategy = null;
@@ -159,14 +160,14 @@ class Pilot extends View {
     cx.spawn(async (scx) => {
       await this.reload(scx);
       this.repos = buildRepoCatalog();
-      const [dm, accs, qaTpl] = await Promise.all([
+      const [dm, accs, wsCfg] = await Promise.all([
         discoverMachines(this.repos),
         detectAccounts(null, home()).catch(() => []),
-        resolveQaCommandTemplate().catch(() => ""),
+        readWorkspaceConfig().catch(() => null),
       ]);
       this.machines = dm.machines;
       this.accounts = accs;
-      this.qaCommandTemplate = qaTpl;
+      if (wsCfg?.commandTemplates) this.commandTemplates = wsCfg.commandTemplates;
       scx.notify();
     });
 
@@ -265,7 +266,8 @@ class Pilot extends View {
         this.historyIds = new Set(valid.map(b => b.id));
         this.confirmHistoryDelete = false;
       }
-      this.qaCommandTemplate = await resolveQaCommandTemplate().catch(() => this.qaCommandTemplate || "");
+      const wsCfg = await readWorkspaceConfig().catch(() => null);
+      if (wsCfg?.commandTemplates) this.commandTemplates = wsCfg.commandTemplates;
       const focus = shared(KEY_PILOT_FOCUS);
       if (focus?.batchId && this.batches.some((b) => b.id === focus.batchId)) {
         this.selectedId = focus.batchId;
@@ -837,7 +839,7 @@ class Pilot extends View {
           task.command.text = renderPresetCommand(
             "qa",
             { source: task.source, key: task.key, title: task.title, url: task.url },
-            { qaCommandTemplate: this.qaCommandTemplate || "" },
+            this.commandTemplates,
           );
           task.command.customized = false;
           task.worktree.branch = suggestBranch(task.source, task.key, task.title, "qa");
@@ -851,7 +853,7 @@ class Pilot extends View {
           task.command.text = renderPresetCommand(
             nextPreset,
             { source: task.source, key: task.key, title: task.title, url: task.url },
-            { qaCommandTemplate: this.qaCommandTemplate || "" },
+            this.commandTemplates,
           );
           task.command.customized = false;
           task.worktree.branch = suggestBranch(task.source, task.key, task.title, nextPreset);
@@ -871,7 +873,7 @@ class Pilot extends View {
           task.command.text = renderPresetCommand(
             preset,
             { source: task.source, key: task.key, title: task.title, url: task.url },
-            { qaCommandTemplate: this.qaCommandTemplate || "" },
+            this.commandTemplates,
           );
           task.command.customized = false;
           if (preset === "hotfix" || preset === "qa" || preset === "plan" || preset === "investigate") {
@@ -976,7 +978,7 @@ class Pilot extends View {
                 model: String(shared("pilot.defaultModel") ?? "").trim(),
                 effort: String(shared("pilot.defaultEffort") ?? "").trim(),
                 preset: String(shared("pilot.defaultPreset") || "sdd"),
-                qaCommandTemplate: this.qaCommandTemplate || "",
+                ...this.commandTemplates,
               });
               notify({ title: `Added ${item.key} to "${batch.title}"`, level: "success", timeout: 2500 });
               this.persist(batch, cx);

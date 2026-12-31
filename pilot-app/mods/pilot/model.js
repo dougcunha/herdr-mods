@@ -114,6 +114,14 @@ export function suggestBranch(source, key, title, preset = "work") {
   return `agent/${idPart}${suffix}`;
 }
 
+function applyCommandTemplate(tpl, { key = "", title = "", url = "" } = {}) {
+  return String(tpl ?? "")
+    .replace(/\{key\}/g, key)
+    .replace(/\{title\}/g, title)
+    .replace(/\{url\}/g, url)
+    .trim();
+}
+
 /** Render an initial command string from a preset and task metadata. */
 export function renderPresetCommand(preset, item = {}, opts = {}) {
   const key = String(item.key ?? "").trim();
@@ -121,23 +129,21 @@ export function renderPresetCommand(preset, item = {}, opts = {}) {
   const url = String(item.url ?? "").trim();
   const source = item.source || "manual";
   const tracker = source === "jira" ? "Jira" : source === "github" ? "GitHub" : "task";
-
-  if (preset === "sdd" && source === "jira" && key) {
-    return `/sdd-triar --jira ${key} --modo auto`;
-  }
-  if (preset === "hotfix" && source === "jira" && key) {
-    return `/sdd-hotfix ${key}`;
-  }
   const ref = key ? `${tracker} ${key}: ${title}${url ? ` (${url})` : ""}` : title;
+
+  if (preset === "sdd") {
+    const tpl = String(opts?.sddCommandTemplate ?? "").trim();
+    if (tpl) return applyCommandTemplate(tpl, { key, title, url });
+    return `Implement ${ref} using a spec-driven workflow: inspect the codebase, write a concise plan/spec, implement focused changes, run relevant tests, and commit clearly.`;
+  }
+  if (preset === "hotfix") {
+    const tpl = String(opts?.hotfixCommandTemplate ?? "").trim();
+    if (tpl) return applyCommandTemplate(tpl, { key, title, url });
+    return `Implement a targeted hotfix for ${ref} based on the production branch: find the root cause, apply the minimal safe fix, add a regression test, and commit clearly.`;
+  }
   if (preset === "qa") {
     const tpl = String(opts?.qaCommandTemplate ?? "").trim();
-    if (tpl) {
-      return tpl
-        .replace(/\{key\}/g, key)
-        .replace(/\{title\}/g, title)
-        .replace(/\{url\}/g, url)
-        .trim();
-    }
+    if (tpl) return applyCommandTemplate(tpl, { key, title, url });
     if (source === "jira" && key) {
       return `Run QA verification for Jira ${key}: ${title}${url ? ` (${url})` : ""}. Read the test script and acceptance criteria on the issue and execute all automatable tests.`;
     }
@@ -149,10 +155,24 @@ export function renderPresetCommand(preset, item = {}, opts = {}) {
   if (preset === "investigate") {
     return `Investigate ${ref}. Find the root cause with file:line evidence without modifying files or committing.`;
   }
-  if (preset === "work" || preset === "sdd" || preset === "hotfix") {
+  if (preset === "work") {
     return `Work on ${ref}. Make focused changes, run relevant tests, and commit clearly.`;
   }
   return item.commandText || `Work on ${ref}.`;
+}
+
+/** Append workspace WORKER.md playbook and extra worker instructions to a worker prompt. */
+export function appendWorkerInstructions(prompt, { workerPlaybook = "", workerInstructions = "" } = {}) {
+  const parts = [String(prompt ?? "").trimEnd()];
+  const playbook = String(workerPlaybook ?? "").trim();
+  const extra = String(workerInstructions ?? "").trim();
+  if (playbook) {
+    parts.push("", "## Worker Playbook", "", playbook);
+  }
+  if (extra) {
+    parts.push("", "## Extra Worker Instructions", "", extra);
+  }
+  return parts.join("\n");
 }
 
 export function createWave({ id = makeId("w"), index = 1, title = null, pauseAfter = false } = {}) {
@@ -285,7 +305,11 @@ export function createTaskFromItem(item = {}, { waveId = null, order = 0, defaul
   const cmdText = item.suggestedCommand || renderPresetCommand(
     preset,
     { source, key, title, url: item.url },
-    { qaCommandTemplate: defaults.qaCommandTemplate || "" },
+    {
+      sddCommandTemplate: defaults.sddCommandTemplate || "",
+      hotfixCommandTemplate: defaults.hotfixCommandTemplate || "",
+      qaCommandTemplate: defaults.qaCommandTemplate || "",
+    },
   );
 
   return {

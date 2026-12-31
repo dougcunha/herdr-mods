@@ -46,6 +46,8 @@ export function buildStrategyPayload({
   machines = [],
   allowedProviders = ["claude", "codex"],
   mode = "fast",
+  sddCommandTemplate = "",
+  hotfixCommandTemplate = "",
   qaCommandTemplate = "",
 }) {
   return {
@@ -54,6 +56,8 @@ export function buildStrategyPayload({
     batchCode: batchCode(batch),
     batchCodeLocked: Boolean(batch?.codeLocked),
     batchTitle: batch?.title || "",
+    sddCommandTemplate: String(sddCommandTemplate || ""),
+    hotfixCommandTemplate: String(hotfixCommandTemplate || ""),
     qaCommandTemplate: String(qaCommandTemplate || ""),
     allowedProviders: allowedProviders.map((p) => String(p).trim().toLowerCase()).filter(Boolean),
     machines: machines.filter((m) => !m.excluded && m.online).map((m) => ({
@@ -102,13 +106,29 @@ export function buildStrategyPayload({
 }
 
 /** Build the headless prompt instructing the agent to write a valid proposal JSON file. */
-export function buildStrategyPrompt({ mode, contextFile, outputFile, repoPaths = [], qaCommandTemplate = "" }) {
+export function buildStrategyPrompt({
+  mode,
+  contextFile,
+  outputFile,
+  repoPaths = [],
+  sddCommandTemplate = "",
+  hotfixCommandTemplate = "",
+  qaCommandTemplate = "",
+  strategyInstructions = "",
+}) {
   const deepNote = mode === "deep" && repoPaths.length
     ? `\nDeep mode: inspect the relevant local repositories (${repoPaths.join(", ")}) to check files/components that tasks may share, so dependent tasks use sequential Waves or shareWithTaskId instead of colliding.`
     : "\nFast mode: rely only on the task metadata, repo catalog, and machine list in the context file.";
+  const sddExample = String(sddCommandTemplate || "").trim()
+    ? `with \`${String(sddCommandTemplate).trim()}\` (\`{key}\` substituted)`
+    : "with a concise spec-driven implementation prompt";
+  const hotfixExample = String(hotfixCommandTemplate || "").trim()
+    ? `with \`${String(hotfixCommandTemplate).trim()}\` (\`{key}\` substituted)`
+    : "with a concise targeted hotfix prompt based on the production branch";
   const qaExample = String(qaCommandTemplate || "").trim()
     ? `using \`${String(qaCommandTemplate).trim()}\` with \`{key}\` substituted`
     : "with a QA verification prompt that reads the issue's test script and executes all automatable tests";
+  const extra = String(strategyInstructions ?? "").trim();
   return [
     "You are Pilot AI Strategy planner.",
     `Read the JSON context file at: ${contextFile}`,
@@ -121,12 +141,13 @@ export function buildStrategyPrompt({ mode, contextFile, outputFile, repoPaths =
     "Rules:",
     "- Use ONLY providers listed in allowedProviders.",
     "- Batch identifier: when `batchCodeLocked` is false, suggest a short, readable uppercase `batchCode` (2-12 chars, A-Z/0-9/-, e.g. `PERMS`, `FISCAL`, `AUTH-FIX`, `QA-S12`) summarizing the batch theme; it is used as `[CODE]` prefix on all agent tabs. Leave empty if `batchCodeLocked` is true.",
-    "- Repository discovery: for every task without \"repo\" in lockedFields, infer the matching repository from `repos` using task title prefixes (e.g. [DConnect], [PIS], [Config], [nf]), Jira `components`, `labels`, and `description`. Set `repoPath` (exact `localPath` from `repos`) and `repoName` (plus `repoRemote` when present). Replace `current.repoPath` when it looks unrelated or inherited from staging.",
-    `- Jira status (Ready to test / QA): if \`issueMeta.status\` indicates QA testing (\`Ready to test\`, \`In test\`, \`Ok p/ teste\`, \`Awaiting QA\`, etc.), set \`"kind": "qa"\`, \`"preset": "qa"\`, and \`"command"\` ${qaExample}. Otherwise set \`"kind": "impl"\`.`,
-    "- Jira issue type (Bug / Emergency): for `kind: \"impl\"` Jira tasks, if `issueMeta.issueType` is `Emergency`, `Hotfix`, `Incident`, or `Bug` (especially production or urgent bugs), suggest `\"preset\": \"hotfix\"` with `\"/sdd-hotfix <KEY>\"` and explain why in `reason`. For standard improvements/features/stories/technical tasks, use `\"preset\": \"sdd\"` with `\"/sdd-triar --jira <KEY> --modo auto\"`.",
+    "- Repository discovery: for every task without \"repo\" in lockedFields, infer the matching repository from `repos` using task title prefixes (e.g. [API], [Web], [Billing]), Jira `components`, `labels`, and `description`. Set `repoPath` (exact `localPath` from `repos`) and `repoName` (plus `repoRemote` when present). Replace `current.repoPath` when it looks unrelated or inherited from staging.",
+    `- Jira status (Ready to test / QA): if \`issueMeta.status\` indicates QA testing (\`Ready to test\`, \`In test\`, \`Awaiting QA\`, etc.), set \`"kind": "qa"\`, \`"preset": "qa"\`, and \`"command"\` ${qaExample}. Otherwise set \`"kind": "impl"\`.`,
+    `- Jira issue type (Bug / Emergency): for \`kind: "impl"\` Jira tasks, if \`issueMeta.issueType\` is \`Emergency\`, \`Hotfix\`, \`Incident\`, or \`Bug\` (especially production or urgent bugs), suggest \`"preset": "hotfix"\` ${hotfixExample} and explain why in \`reason\`. For standard improvements/features/stories/technical tasks, use \`"preset": "sdd"\` ${sddExample}.`,
     "- Base branch policy: use `main`/`master` as the default base branch for features and standard tasks; use `production` ONLY as the base branch for `hotfix` tasks.",
     "- Tasks that touch different worktrees in the same Wave run in parallel; tasks that must share a worktree use worktreeMode: \"share\" with a valid shareWithTaskId (no cycles).",
     "- Never propose changes to lockedFields.",
+    ...(extra ? ["", "Team / Workspace Strategy Rules:", extra] : []),
   ].join("\n");
 }
 
