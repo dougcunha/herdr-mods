@@ -15,9 +15,10 @@ import { withDialog } from "./resizable-dialog.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { appHome, readTextFile, theme, props, closeOverlay, openOverlay, exec, nextCommand, shared, setShared, spaces, notify, run, window, hc, focused, panes } from "herdr";
-import { search, issue, myself, watched, fieldList, extraFields, addComment, mentionable, metaFields, sprintOf, myAccountId, assignToMe, editable, setNumberField } from "./jira.js";
+import { changeComment, commentDraft, editRichComment, ownsComment } from "./comment-actions.js";
+import { textToAdf, search, issue, myself, watched, fieldList, extraFields, addComment, mentionable, metaFields, sprintOf, myAccountId, assignToMe, editable, setNumberField } from "./jira.js";
 import { extraFieldNames, placeholderOf } from "./prompts.js";
-import { TOKEN_PAGE, STORE, platform } from "./jira-client.js";
+import { call as jiraCall, TOKEN_PAGE, STORE, platform } from "./jira-client.js";
 import * as github from "./github.js";
 import { rows, haystack, words, matches, ago, hash } from "./rows.js";
 import { shortSlug, issueBranches } from "./branch-name.js";
@@ -318,6 +319,7 @@ class SpaceIssues extends View {
     // Focus can't move inside a render, so right after: Up/Down then reach the dialog.
     cx.timer.after(0, () => { try { this.handle.focus(); } catch { /* the pointer still works */ } });
     this.pageView = drawn(cx, () => (this.open ? this.detail(theme()) : div()));
+    cx.spawn(async (cx) => { await writeIcons(); cx.notify(this.pageView); });
     const i = this.only.list[this.only.at];
     if (!i) return;
     if (p.page) this.pages.set(pageKey(i), p.page);
@@ -605,13 +607,16 @@ class SpaceIssues extends View {
   // The list shows where it was; fresh data loads behind it.
   back(cx) {
     if (this.open) this.forwardIssue = this.open;
-    this.open = null; this.page = null; this.pageError = null; this.docSelection = null;
+    this.open = null; this.page = null; this.pageError = null; this.docSelection = null; this.commentAction = null;
     this.handle.focus(); this.refresh(cx); cx.notify(this.pageView); cx.notify();
   }
 
   // A page from the cache shows at once and is fetched again behind it.
   load(i, cx) {
-    if (this.open?.key !== i.key) this.docSelection = null;
+    if (this.open?.key !== i.key || this.open?.site !== i.site) {
+      this.docSelection = null;
+      this.commentAction = null;
+    }
     // Another issue: the comment box starts empty.
     if (this.commentFor !== i.key) { this.commentFor = i.key; this.commentError = ""; this.atUser = null; this.named = new Map(); this.reply = null; try { this.commentBox?.set_value(""); } catch { /* not made yet */ } }
     this.open = i; this.shown = i; this.page = this.pages.get(pageKey(i)) ?? null; this.pageError = null;
@@ -622,7 +627,14 @@ class SpaceIssues extends View {
       let page = null;
       try {
         page = await this.fetchPage(i);
-        if (seq === this.pageSeq && this.open === i) { this.page = page; this.pageError = null; }
+        if (seq === this.pageSeq && this.open === i) {
+          this.page = page;
+          this.pageError = null;
+          if (this.commentAction) {
+            const active = x => x.id === this.commentAction.id && x.authorId === page.me;
+            if (!page.timeline.some(x => active(x) || x.replies?.some(active))) this.commentAction = null;
+          }
+        }
       }
       catch (e) {
         if (seq !== this.pageSeq) return;
@@ -697,7 +709,9 @@ class SpaceIssues extends View {
     // A reply whose thread starts before the shown comments stands alone.
     const shown = comments.slice(-COMMENTS).map((c) => {
       const md = text(c.body), long = longText(md);
-      return { id: String(c.id), parent: c.parentId != null ? String(c.parentId) : null, who: c.author?.displayName, at: c.created, md: long.head || " ", long, gist: gist(md), replies: [] };
+      const own = !isGithub(i) && c.body != null && ownsComment(page.me, c);
+      return { ...(own ? { authorId: c.author.accountId, updated: c.updated, bodyJson: JSON.stringify(c.body) } : {}),
+        id: String(c.id), parent: c.parentId != null ? String(c.parentId) : null, who: c.author?.displayName, at: c.created, md: long.head || " ", long, gist: gist(md), replies: [] };
     });
     const byId = new Map(shown.map((c) => [c.id, c]));
     const top = [];
@@ -1245,9 +1259,21 @@ class SpaceIssues extends View {
           .child(div().text_size(fs.tiny).text_color(t.dim).child(open ? size : `Showing the start · ${size}`)));
     };
     // A comment card; Jira comments get Reply, and the replies of a thread sit under its first comment.
-    const comment = (x, id) => k.card(`c-${i.key}-${id}`, x.who, x.parent ? "replied" : "commented", `${ago(x.at)} ago`,
-      fullPanel(`comment-${i.key}-${gh ? id : x.id}`, x.long, x.md, true),
-      !gh && x.id && button(t, `reply-${i.key}-${id}`, "Reply", (cx) => this.replyTo(x, cx), { kind: "link", small: true, tooltip: "Reply in the thread of this comment" }));
+    const comment = (x, id) => {
+      const own = !gh && x.authorId && x.authorId === p.me;
+      const action = own && this.commentAction?.id === x.id ? this.commentAction : null;
+      const body = fullPanel(`comment-${i.key}-${gh ? id : x.id}`, x.long, x.md, true);
+      const controls = !gh && x.id && h_flex().items_center().gap(3)
+        .child(button(t, "reply-" + id, "Reply", cx => this.replyTo(x, cx),
+          { kind: "link", small: true, tooltip: "Reply in the thread of this comment" }))
+        .when(Boolean(own), e => e
+          .child(iconButton(t, "edit-" + id, "pencil", cx => this.startCommentAction(x, "edit", cx),
+            { size: 22, tooltip: "Edit comment", disabled: Boolean(this.commentAction) }))
+          .child(iconButton(t, "delete-" + id, "trash", cx => this.startCommentAction(x, "delete", cx),
+            { size: 22, tooltip: "Delete comment", disabled: Boolean(this.commentAction) })));
+      return k.card(`c-${i.key}-${id}`, x.who, x.parent ? "replied" : "commented", `${ago(x.at)} ago`,
+        action ? this.commentActionView(t, i, action, body) : body, controls);
+    };
     const timeline = p ? p.timeline.map((x, n) => (x.md == null
       ? k.event(`e-${i.key}-${n}`, x.who, x.text, `${ago(x.at)} ago`, x.color && t[x.color])
       : !x.replies?.length ? comment(x, n)
@@ -1835,6 +1861,78 @@ class SpaceIssues extends View {
         .child(iconButton(t, "points-cancel", "x", (cx) => this.cancelPoints(cx), { size: 24, tooltip: "Cancel (Esc)" })))
       .when(Boolean(this.pointsError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(this.pointsError)));
   }
+  startCommentAction(comment, kind, cx) {
+    if (this.commentAction || !comment.authorId || comment.authorId !== this.page?.me) return;
+    const body = kind === "edit" ? JSON.parse(comment.bodyJson) : null;
+    const draft = kind === "edit" ? commentDraft(body) : null;
+    const inputs = (draft?.values ?? []).map(value => {
+      const input = TextareaState.new({ value, rows: draft.plain ? 5 : 2 });
+      input.on("focus", () => { this.typing = true; });
+      input.on("blur", () => { this.typing = false; });
+      return input;
+    });
+    const action = { id: comment.id, comment, kind, body, draft, inputs, busy: false, error: "" };
+    this.commentAction = action;
+    cx.notify(this.pageView);
+    if (inputs.length) cx.timer.after(40, () => {
+      if (this.commentAction === action) inputs[0].focus();
+    });
+  }
+
+  commentActionView(t, i, action, body) {
+    const deleting = action.kind === "delete";
+    const cancel = cx => {
+      this.commentAction = null;
+      this.handle.focus();
+      cx.notify(this.pageView);
+    };
+    return v_flex().w_full().gap(8)
+      .when(deleting || !action.draft?.plain, e => e.child(body))
+      .when(deleting, e => e.child(div().text_color(t.ansi1).child("Delete this comment? This cannot be undone.")))
+      .when(!deleting && !action.draft?.plain, e => e.child(div().text_color(t.muted).child(action.inputs.length
+        ? "Edit the text sections below. Formatting, links and mentions stay in place."
+        : "This comment has no editable text.")))
+      .children(action.inputs.map((input, n) => div().id("comment-input-" + n).w_full().h(action.draft.plain ? 132 : 68)
+        .px(8).py(5).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(fs.meta)
+        .child(Textarea.new(input))))
+      .when(Boolean(action.error), e => e.child(div().text_color(t.ansi1).child(action.error)))
+      .child(h_flex().gap(8).items_center()
+        .child(button(t, "comment-cancel", "Cancel", cancel, { small: true, disabled: action.busy }))
+        .child(button(t, "comment-confirm", deleting ? (action.busy ? "Deleting…" : "Delete") : (action.busy ? "Saving…" : "Save"),
+          cx => this.commitCommentAction(i, action, cx), { kind: "primary", small: true, disabled: action.busy || (!deleting && !action.inputs.length) })));
+  }
+
+  commitCommentAction(i, action, cx) {
+    if (action.busy || this.commentAction !== action) return;
+    const values = action.inputs.map(input => input.value());
+    action.busy = true;
+    action.error = "";
+    cx.notify(this.pageView);
+    cx.spawn(async cx => {
+      try {
+        let body;
+        if (action.kind === "edit") {
+          if (!values.some(v => v.trim())) throw new Error("Type a comment.");
+          body = action.draft.plain ? textToAdf(values[0]) : editRichComment(action.body, values);
+        }
+        await changeComment(jiraCall, i.site, i.key, action.comment, action.kind, body);
+        if (this.commentAction === action) {
+          this.commentAction = null;
+          this.typing = false;
+          if (action.kind === "delete" && this.reply?.id === action.id) this.reply = null;
+        }
+        setShared(CHANGED, { site: i.site, key: i.key, at: Date.now() });
+        notify({ title: action.kind === "delete" ? "Comment deleted" : "Comment updated", level: "success", timeout: 2500 });
+      } catch (error) {
+        action.error = error?.status === 403 ? "Jira did not allow this change. Check your project permissions." : String(error?.message ?? error);
+        if (this.commentAction !== action) notify({ title: "Comment change failed", body: action.error, level: "error" });
+      } finally {
+        action.busy = false;
+        cx.notify(this.pageView);
+      }
+    });
+  }
+
   sendComment(i, cx) {
     const text = this.commentBox.value().trim();
     if (!text || this.commenting) return;
