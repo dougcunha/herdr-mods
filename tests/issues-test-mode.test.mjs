@@ -9,16 +9,16 @@ async function load(path) {
   return import(`data:text/javascript,${encodeURIComponent(source.replace(/^import .*$/gm, ""))}`);
 }
 
-for (const mod of ["issues", "prs"]) test(`${mod}: Testar comes after SDD hotfix and calls the skill with the key`, async () => {
+for (const mod of ["issues", "prs"]) test(`${mod}: Test comes after SDD hotfix and calls the skill with the key`, async () => {
   const { MODES, ABOUT, DEFAULTS, fill } = await load(`${mod}/prompts.js`);
   const ids = MODES.issue.map(([id]) => id);
   assert.equal(ids[ids.indexOf("hotfix") + 1], "test");
-  assert.equal(MODES.issue.find(([id]) => id === "test")[1], "Testar");
+  assert.equal(MODES.issue.find(([id]) => id === "test")[1], "Test");
   assert.ok(ABOUT.test);
   assert.equal(fill(DEFAULTS.test, { key: "APP-123" }), "/colibri-testar-tarefa APP-123");
 });
 
-test("every issue mode has a branch, and the list recognizes the branch of Testar", async () => {
+test("every issue mode has a branch, and the list recognizes the branch of Test", async () => {
   const { MODES } = await load("issues/prompts.js");
   const { issueBranches } = await load("issues/branch-name.js");
   const branches = issueBranches("APP-123", "name");

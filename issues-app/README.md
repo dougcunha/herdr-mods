@@ -117,7 +117,7 @@ For an urgent fix, pick **SDD hotfix**. It sends this prompt, and the agent must
 
 A hotfix starts at the production branch, so unfinished work of the main branch does not go to production. The mode uses a branch of its own (`agent/hotfix-<KEY>-…`). When `origin` has exactly one `production*` branch, the dialog picks it as the base. With more than one, you pick it. The dialog shows a warning when the base is not a production branch. The skill merges into production, so the prompt does not have `--modo auto`: the skill asks when it is in doubt. To run it without questions, add `--modo auto` in **Prompts…**.
 
-To test an issue, pick **Testar**. It sends this prompt, and the agent must have the `colibri-testar-tarefa` skill:
+To test an issue, pick **Test**. It sends this prompt, and the agent must have the `colibri-testar-tarefa` skill:
 
 ```
 /colibri-testar-tarefa <KEY>
@@ -125,7 +125,7 @@ To test an issue, pick **Testar**. It sends this prompt, and the agent must have
 
 The mode uses a branch of its own (`agent/test-<KEY>-…`).
 
-The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow**, **SDD hotfix** or **Testar**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
+The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow**, **SDD hotfix** or **Test**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
 
 The name of the new branch is short: the key of the issue and the first words of the title, without accents (`agent/WIN-3523-pis-vendas-01-fundacao`). For a better name, click **Name with AI** above the **Branch** field. Claude Code (model `haiku`) writes it from the title of the issue; without Claude Code, Codex (model `gpt-6-luna`) writes it. This takes some seconds. **Default name** goes back. You can also type the name.
 

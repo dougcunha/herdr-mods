@@ -10,7 +10,7 @@ import { pref, setPref } from "./links.js";
 
 export const MODES = {
   // "sdd" is first, so it is the default. The dialog shows "sdd", "hotfix" and "test" only for a Jira issue.
-  issue: [["sdd", "SDD flow"], ["hotfix", "SDD hotfix"], ["test", "Testar"], ["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
+  issue: [["sdd", "SDD flow"], ["hotfix", "SDD hotfix"], ["test", "Test"], ["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
   pr: [["review", "Review"], ["comments", "Address review comments"], ["checks", "Fix failing checks"]],
   stack: [["stack-review", "Review stack"], ["stack-fix", "Fix stack to merge"]],
 };

@@ -1,1 +1,1 @@
-- **issues:** **Start agent** has a **Testar** mode for Jira issues, after **SDD hotfix**. It sends `/colibri-testar-tarefa <KEY>` and uses a branch of its own. The agent must have the `colibri-testar-tarefa` skill.
+- **issues:** **Start agent** has a **Test** mode for Jira issues, after **SDD hotfix**. It sends `/colibri-testar-tarefa <KEY>` and uses a branch of its own. The agent must have the `colibri-testar-tarefa` skill.
