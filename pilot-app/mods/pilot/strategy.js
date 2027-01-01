@@ -185,7 +185,7 @@ export async function pollStrategyRun(batchLookup) {
     const batch = typeof batchLookup === "function" ? await batchLookup(run.batchId) : null;
     if (!proposal || !batch) return null;
     const checked = validateProposal(batch, proposal, { allowedProviders: run.allowedProviders, repoCatalog: buildRepoCatalog() });
-    const hasChanges = checked.ok && (checked.changes.length > 0 || Boolean(checked.batchCode));
+    const hasChanges = checked.ok && (checked.changes.length > 0 || Boolean(checked.batchCode) || Boolean(checked.batchTitle));
     const summary = checked.ok
       ? (hasChanges ? checked.summary : "No changes proposed (current task settings look good).")
       : "";
@@ -196,6 +196,7 @@ export async function pollStrategyRun(batchLookup) {
       lastLine,
       summary,
       batchCode: checked.ok ? (checked.batchCode || "") : "",
+      batchTitle: checked.ok ? (checked.batchTitle || "") : "",
       error: checked.ok ? "" : checked.error,
       changes: checked.ok ? checked.changes : [],
       warnings: checked.warnings ?? [],

@@ -70,8 +70,10 @@ export function normalizeLearnings(batch) {
   return out;
 }
 
-/** The report with the learnings of now: the Orchestrator proposes its rules after the report is made. */
-export const withLearnings = (batch) => (batch?.report ? { ...batch.report, learnings: normalizeLearnings(batch) } : null);
+/** The report with the title and the learnings of now: both can change after the report is made. */
+export const currentReport = (batch) => (batch?.report
+  ? { ...batch.report, batchTitle: batch.title || batch.report.batchTitle, learnings: normalizeLearnings(batch) }
+  : null);
 
 /** Build the structured deterministic completion report for a Batch. */
 export function buildStructuredReport(batch, { now = new Date().toISOString() } = {}) {

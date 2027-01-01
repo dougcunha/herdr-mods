@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createBatch, rerunDraft, keepAgentLists } from "../mods/pilot/model.js";
 import { buildOrchestratorBrief } from "../mods/pilot/orchestrator-model.js";
-import { buildStructuredReport, formatReportMarkdown, normalizeLearnings, withLearnings } from "../mods/pilot/report-model.js";
+import { buildStructuredReport, formatReportMarkdown, normalizeLearnings, currentReport } from "../mods/pilot/report-model.js";
 
 const brief = (batch, instructions, more = {}) => buildOrchestratorBrief({
   batch,
@@ -91,10 +91,12 @@ test("learnings of the agent are normalized, and bad entries are left out", () =
 test("the report shows learnings that came after it was made", () => {
   const b = createBatch({ title: "Sprint" });
   b.report = buildStructuredReport(b);
-  assert.doesNotMatch(formatReportMarkdown(withLearnings(b)), /## Learnings/);
+  assert.doesNotMatch(formatReportMarkdown(currentReport(b)), /## Learnings/);
   b.learnings = [{ summary: "Jira | needs points", status: "applied", rule: "Set Story Points", file: "WORKER.md", link: "https://github.com/acme/rules/pull/3" }];
-  const md = formatReportMarkdown(withLearnings(b));
+  const md = formatReportMarkdown(currentReport(b));
   assert.match(md, /## Learnings/);
   assert.match(md, /Jira \/ needs points .*\[applied\]\(https:\/\/github\.com\/acme\/rules\/pull\/3\) \| WORKER\.md: Set Story Points/);
-  assert.equal(withLearnings({}), null);
+  b.title = "New name";
+  assert.match(formatReportMarkdown(currentReport(b)), /# Pilot Report — New name/);
+  assert.equal(currentReport({}), null);
 });

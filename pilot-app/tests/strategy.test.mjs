@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBatch, addTaskToBatch } from "../mods/pilot/model.js";
+import { createBatch, addTaskToBatch, normalizeBatchTitle } from "../mods/pilot/model.js";
 import {
   buildStrategyPayload, buildStrategyPrompt, matchCatalogRepo,
   extractJsonProposal, validateProposal, computeStrategyDiff, applyChangesToBatch,
@@ -183,6 +183,34 @@ test("AI Strategy suggests batchCode when unlocked and ignores it when locked", 
   assert.equal(lockedRes.batchCode, "");
   applyChangesToBatch(b, [], { batchCode: "OTHER" });
   assert.equal(b.code, "PERMS");
+});
+
+test("AI Strategy replaces an automatic title and keeps a title that the person typed", () => {
+  const b = createBatch({ title: "Staging", isStaging: true });
+  assert.equal(b.titleLocked, false);
+  assert.equal(buildStrategyPayload({ batch: b }).batchTitleLocked, false);
+  assert.match(buildStrategyPrompt({ mode: "fast", contextFile: "c.json", outputFile: "o.json" }), /"batchTitle": "Short title"/);
+
+  const res = validateProposal(b, { batchTitle: "  Permission cache\n and   export ", tasks: [] });
+  assert.equal(res.batchTitle, "Permission cache and export");
+  applyChangesToBatch(b, res.changes, { batchTitle: res.batchTitle });
+  assert.equal(b.title, "Permission cache and export");
+  assert.equal(b.titleLocked, false, "the next strategy can suggest another title");
+  assert.equal(validateProposal(b, { batchTitle: b.title, tasks: [] }).batchTitle, "", "the same title is no change");
+
+  b.title = "My title";
+  b.titleLocked = true;
+  assert.equal(validateProposal(b, { batchTitle: "Other", tasks: [] }).batchTitle, "");
+  applyChangesToBatch(b, [], { batchTitle: "Other" });
+  assert.equal(b.title, "My title");
+});
+
+test("a proposal without a title, or with an empty one, keeps the title", () => {
+  const b = createBatch({ title: "Staging" });
+  for (const batchTitle of [undefined, "", "   ", 7]) assert.equal(validateProposal(b, { batchTitle, tasks: [] }).batchTitle, "");
+  applyChangesToBatch(b, [], {});
+  assert.equal(b.title, "Staging");
+  assert.equal(normalizeBatchTitle("x".repeat(80)).length, 60);
 });
 
 const catalog = [{ name: "api", repoRemote: "github.com/acme/api", localPath: "D:/r/api", machinePaths: {} }];

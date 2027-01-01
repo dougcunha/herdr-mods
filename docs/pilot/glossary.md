@@ -2,6 +2,7 @@
 
 - **Batch:** An independent execution front/lot containing ordered Waves and Tasks, tracked as `draft`, `running`, `paused`, or `done`.
 - **Staging Batch:** The single active `draft` Batch (`isStaging: true`) that receives issues sent silently from `issues`. Auto-created if missing.
+- **Batch title:** The name of the Batch for people. AI Strategy suggests it until the person types one (`titleLocked`). The batch code (`[CODE]`) is the short prefix of the tabs.
 - **Wave:** An ordered stage (`1, 2, 3...`) inside a Batch. Waves advance automatically unless `pauseAfter: true` is set.
 - **Task:** An executable unit inside a Wave backed by a Jira issue, GitHub issue, or manual title.
 - **Worktree mode:**

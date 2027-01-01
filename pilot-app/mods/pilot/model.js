@@ -195,6 +195,11 @@ export function normalizeBatchCode(raw) {
     .slice(0, 12);
 }
 
+/** One line of at most 60 characters. A title that the person typed sets `titleLocked`: AI Strategy keeps it. */
+export function normalizeBatchTitle(raw) {
+  return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 60).trimEnd();
+}
+
 export function deriveBatchCode(id) {
   const tail = String(id ?? "001").replace(/[^A-Za-z0-9]/g, "").slice(-3).toUpperCase() || "001";
   return `P-${tail}`;
@@ -230,6 +235,7 @@ export function createBatch({ id = makeId("b"), code = "", title = null, isStagi
     id,
     code: normalizeBatchCode(code) || deriveBatchCode(id),
     codeLocked: false,
+    titleLocked: false,
     title: title || (isStaging ? "Staging" : `Batch ${id.slice(-4)}`),
     status: "draft",
     isStaging: Boolean(isStaging),

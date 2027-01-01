@@ -3,14 +3,14 @@ import { withDialog, openOverlay } from "./resizable-dialog.js";
 // Mounts as both the Dock dialog (`pilot`) and the always-mounted status bar chip (`pilot-status`).
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, checking, closeOverlay, nextCommand, notify, run, spaces, panes, terminals, hc, home } from "herdr";
+import { v_flex, h_flex, InputState, Input, h_resizable, resizable_panel } from "gpui-base";
+import { theme, props, shared, setShared, checking, closeOverlay, nextCommand, notify, run, settings, spaces, panes, terminals, hc, home } from "herdr";
 import { worktrees } from "./core.js";
 import {
   KEY_PILOT_INBOX, KEY_PILOT_STATUS, KEY_PILOT_FOCUS, KEY_PILOT_REV, KEY_PILOT_REPORT_RUN,
   createBatch, rerunDraft, addTaskToBatch, removeTaskFromBatch, addWaveToBatch,
   renderPresetCommand, suggestBranch, lockField, unlockField, batchCounts, isTaskEditable, isTaskEligibleForAutoMerge,
-  batchCode, nextBatchCode, normalizeBatchCode,
+  batchCode, nextBatchCode, normalizeBatchCode, normalizeBatchTitle,
   isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection, findRepoPath,
 } from "./model.js";
 import { loadBatch, saveBatch, patchBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
@@ -30,7 +30,7 @@ import { SkillCheck } from "./skill-check.js";
 import { planChoices } from "./skill-check-model.js";
 import { skillParams } from "./skill-launch.js";
 import { focusTarget, launchFallbackTab } from "./launch.js";
-import { formatReportMarkdown, withLearnings } from "./report-model.js";
+import { formatReportMarkdown, currentReport } from "./report-model.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
 import { cleanupBatch, sweepAllMerged } from "./cleanup.js";
 import { demoBatches } from "./demo.js";
@@ -44,6 +44,12 @@ const kitOff = () => {
   const v = shared("herdr-mods.disabled");
   return Array.isArray(v) && v.includes(MOD);
 };
+/** The width of the batch list, as the person last dragged it. */
+const KEY_SIDEBAR_WIDTH = "pilot.sidebarWidth";
+const SIDEBAR = { min: 200, max: 480, start: 232 };
+/** The row with the Start buttons needs this width. The smallest dialog (760) has room for both. */
+const WORKSPACE_MIN = 548;
+const sidebarWidth = () => Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, Number(shared(KEY_SIDEBAR_WIDTH)) || SIDEBAR.start));
 const offView = () => {
   const o = props()?.overlay;
   if (o) closeOverlay(o);
@@ -129,9 +135,12 @@ class Pilot extends View {
     this.demo = false;
     this.demoStrategy = null;
     this.addingTask = false;
+    this.splitId = `pilot-split-${Math.random().toString(36).slice(2)}`;
     this.editingBatchCode = false;
+    this.editingBatchTitle = false;
     this.newTaskInput = InputState.new({ placeholder: "Task title (e.g. Fix flaky checkout test)…" });
     this.batchCodeInput = InputState.new({ placeholder: "ID (e.g. PERMS)" });
+    this.batchTitleInput = InputState.new({ placeholder: "Batch title" });
     this.cmdInput = InputState.new({ placeholder: "Initial command…" });
     this.branchInput = InputState.new({ placeholder: "branch name" });
     this.modelInput = InputState.new({ placeholder: "model (optional)" });
@@ -141,6 +150,7 @@ class Pilot extends View {
     this.jiraSearchInput = InputState.new({ placeholder: "Filter or type Jira key (e.g. WIN-3730) and press Enter…" });
     this.jiraReqId = 0;
     this.batchCodeInput.on("blur", (_e, bcx) => this.commitBatchCode(bcx));
+    this.batchTitleInput.on("blur", (_e, bcx) => this.commitBatchTitle(bcx));
     this.cmdInput.on("change", (_e, ccx) => ccx.notify());
     for (const inp of [this.cmdInput, this.branchInput, this.modelInput, this.fallbackModelInput]) {
       inp.on("blur", (_e, bcx) => this.flushExpandedInputs(bcx));
@@ -227,6 +237,7 @@ class Pilot extends View {
               batchId: staging?.id ?? "",
               mode: "deep",
               batchCode: "EXP",
+              batchTitle: "Export filters and permission cache",
               summary: "Deep strategy across 2 repositories and 2 Waves: feature work and Redis caching can run in parallel inside Wave 1 with dedicated worktrees, while the billing webhook retry hotfix runs in Wave 2 after API changes land to avoid merge conflicts and keep review diffs isolated. All presets, models, and commands have been checked against repository history and CI rules.",
               changes: [
                 t1 ? { taskId: t1.id, label: t1.key || t1.title, patch: { repoPath: "D:/MyProjects/web-app", preset: "sdd", command: "/sdd-triar --jira APP-214 --modo auto → /sdd-feature APP-214" } } : null,
@@ -376,6 +387,34 @@ class Pilot extends View {
     cx?.notify();
   }
 
+  /** An empty title gives the title back to AI Strategy. */
+  commitBatchTitle(cx) {
+    if (!this.editingBatchTitle) return;
+    this.editingBatchTitle = false;
+    const batch = this.currentBatch();
+    const title = normalizeBatchTitle(this.batchTitleInput.value());
+    if (!batch || (title === batch.title && batch.titleLocked)) { cx?.notify(); return; }
+    this.saveFields(batch, title ? { title, titleLocked: true } : { titleLocked: false }, cx);
+  }
+
+  /** The text field of the batch ID or the batch title in the header. */
+  headerInput(t, input, commit, cancel) {
+    return div().px(6).py(2).rounded(5).border_1().border_color(t.accent).bg(t.surface)
+      .on_mouse_down("left", (_e, cx) => { try { input.focus(); } catch { /* ignore */ } cx.stop_propagation(); })
+      .on_key_down((ev, cx) => {
+        if (ev.key === "enter" || ev.key === "return") {
+          cx.stop_propagation();
+          commit(cx);
+        } else if (ev.key === "escape") {
+          cx.stop_propagation();
+          cancel();
+          try { this.handle.focus(); } catch { /* ignore */ }
+          cx.notify();
+        }
+      })
+      .child(Input.new(input));
+  }
+
   persist(batch, cx) {
     if (this.demo) { cx.notify(); return; }
     cx.spawn(async (scx) => {
@@ -385,19 +424,18 @@ class Pilot extends View {
     });
   }
 
-  /** Writes only this field: an Orchestrator that runs changes the same file. */
-  toggleSelfImprovement(batch, cx) {
-    const selfImprovement = !batch.selfImprovement;
-    batch.selfImprovement = selfImprovement;
+  /** Changes fields of a batch. After the start, an Orchestrator writes the same file: only these fields go into it. */
+  saveFields(batch, patch, cx) {
+    Object.assign(batch, patch);
     cx.notify();
-    if (this.demo) return;
+    if (this.demo || batch.status === "draft") { this.persist(batch, cx); return; }
     cx.spawn(async (scx) => {
       try {
-        await patchBatch(batch.id, { selfImprovement });
+        await patchBatch(batch.id, patch);
         this.seenRev = shared(KEY_PILOT_REV) ?? 0;
       } catch (e) {
-        batch.selfImprovement = !selfImprovement;
-        notify({ title: "Could not change Self-improvement", body: String(e?.message ?? e).slice(0, 240), level: "error", timeout: 6000 });
+        notify({ title: "Could not save the batch", body: String(e?.message ?? e).slice(0, 240), level: "error", timeout: 6000 });
+        await this.reload(scx);
       }
       scx.notify();
     });
@@ -1037,6 +1075,7 @@ class Pilot extends View {
       },
       onSelect: (id, cx) => {
         this.flushExpandedInputs(cx, { persist: true });
+        this.commitBatchTitle(cx);
         this.selectedId = id;
         this.expandedTaskId = null;
         this.editingBatchCode = false;
@@ -1098,22 +1137,19 @@ class Pilot extends View {
               }),
             ))
             .when(this.editingBatchCode, (e) => e.child(
-              div().w(96).px(6).py(2).rounded(5).border_1().border_color(t.accent).bg(t.surface).text_size(11.5)
-                .on_mouse_down("left", (_e, cx) => { try { this.batchCodeInput.focus(); } catch { /* ignore */ } cx.stop_propagation(); })
-                .on_key_down((ev, cx) => {
-                  if (ev.key === "enter" || ev.key === "return") {
-                    cx.stop_propagation();
-                    this.commitBatchCode(cx);
-                  } else if (ev.key === "escape") {
-                    cx.stop_propagation();
-                    this.editingBatchCode = false;
-                    try { this.handle.focus(); } catch { /* ignore */ }
-                    cx.notify();
-                  }
-                })
-                .child(Input.new(this.batchCodeInput)),
+              this.headerInput(t, this.batchCodeInput, (cx) => this.commitBatchCode(cx), () => { this.editingBatchCode = false; }).w(96).text_size(11.5),
             ))
-            .child(div().min_w(0).font_medium().text_size(15).truncate().child(batch.title))
+            .when(!this.editingBatchTitle, (e) => e
+              .child(div().min_w(0).font_medium().text_size(15).truncate().child(batch.title))
+              .child(iconBtn(t, "rename-batch", "pencil", (cx) => {
+                this.editingBatchTitle = true;
+                this.batchTitleInput.set_value(batch.title || "");
+                cx.timer.after(20, () => { try { this.batchTitleInput.focus(); } catch { /* ignore */ } });
+                cx.notify();
+              }, { tip: "Rename the batch. AI Strategy suggests a title until you type one. An empty title gives it back to AI Strategy." })))
+            .when(this.editingBatchTitle, (e) => e.child(
+              this.headerInput(t, this.batchTitleInput, (cx) => this.commitBatchTitle(cx), () => { this.editingBatchTitle = false; }).w(320).text_size(13),
+            ))
             .child(pill(t, batch.status, statusColor(batch.status, t)))
             .when(isBatchArchived(batch), (e) => e.child(pill(t, "archived", t.dim)))
             .child(div().flex_1())
@@ -1215,7 +1251,7 @@ class Pilot extends View {
               },
               onApply: (cx) => {
                 this.flushExpandedInputs(cx, { persist: false });
-                applyChangesToBatch(batch, stratForBatch?.changes ?? [], { batchCode: stratForBatch?.batchCode || "" });
+                applyChangesToBatch(batch, stratForBatch?.changes ?? [], { batchCode: stratForBatch?.batchCode || "", batchTitle: stratForBatch?.batchTitle || "" });
                 if (this.expandedTaskId) {
                   const cur = (batch.tasks ?? []).find((tk) => tk.id === this.expandedTaskId);
                   if (cur) this.loadTaskInputs(cur);
@@ -1246,7 +1282,7 @@ class Pilot extends View {
               else scx.notify();
             }),
             onCopy: (cx) => {
-              const md = formatReportMarkdown(withLearnings(batch));
+              const md = formatReportMarkdown(currentReport(batch));
               cx.write_to_clipboard(md);
               notify({ title: "Report copied as Markdown", level: "success", timeout: 2500 });
             },
@@ -1254,7 +1290,7 @@ class Pilot extends View {
           .when(this.tab === "tasks", (e) => e.child(
             v_flex().id("pilot-waves").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
               // Quick toolbar
-              .child(h_flex().gap(8).items_center()
+              .child(h_flex().gap(8).items_center().flex_wrap()
                 .child(btn(t, "add-from-jira", "Add from Jira", (cx) => this.openJiraPicker(cx), { kind: "primary", icon: "inbox" }))
                 .child(btn(t, "add-task", "Add manual", (cx) => { this.addingTask = !this.addingTask; cx.notify(); }, { icon: "plus" }))
                 .child(btn(t, "add-wave", "Add wave", (cx) => { addWaveToBatch(batch); this.persist(batch, cx); }, { icon: "layers" }))
@@ -1269,7 +1305,7 @@ class Pilot extends View {
                     tip: batch.status === "done"
                       ? "The Orchestrator reads this switch when the batch ends. To run the step now, ask the Orchestrator."
                       : "At the end of the batch, the Orchestrator looks for corrections and obstacles and proposes permanent rules for ORCHESTRATOR.md and WORKER.md. Only with Start with Orchestrator.",
-                    onClick: batch.status === "done" ? null : (cx) => this.toggleSelfImprovement(batch, cx),
+                    onClick: batch.status === "done" ? null : (cx) => this.saveFields(batch, { selfImprovement: !batch.selfImprovement }, cx),
                   })))
                 .child(div().flex_1())
                 .child(div().text_size(11).text_color(t.dim).child(`${batchCounts(batch).total} ${batchCounts(batch).total === 1 ? "task" : "tasks"} · ${batch.waves.length} ${batch.waves.length === 1 ? "wave" : "waves"}`)))
@@ -1368,6 +1404,7 @@ class Pilot extends View {
               })),
           ));
 
+    const zoom = settings().zoom || 1;
     return h_flex().id("pilot-root").relative().size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .track_focus(this.handle)
       .on_mouse_down("left", () => { try { this.handle.focus(); } catch { /* ignore */ } })
@@ -1381,8 +1418,11 @@ class Pilot extends View {
           cx.stop_propagation();
         }
       })
-      .child(sidebar)
-      .child(workspace)
+      // The panels of a split are in window pixels, not in the zoomed pixels of the rest of the view.
+      .child(h_resizable(this.splitId).size_full()
+        .on_resize((sizes) => { if (Number.isFinite(sizes?.[0])) setShared(KEY_SIDEBAR_WIDTH, Math.round(sizes[0] / zoom)); })
+        .child(resizable_panel().size(sidebarWidth() * zoom).size_range(SIDEBAR.min * zoom, SIDEBAR.max * zoom).child(sidebar))
+        .child(resizable_panel().size_range(WORKSPACE_MIN * zoom).child(h_flex().size_full().min_w(0).min_h(0).child(workspace))))
       .when(Boolean(modal), (e) => e.child(modal));
   }
 }

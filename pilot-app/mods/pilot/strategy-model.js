@@ -2,7 +2,7 @@
 // Zero herdr/gpui imports: tested directly with `node --test`.
 
 import { findShareCycles, resolveShareRoot } from "./scheduler.js";
-import { ensureWave, isTaskEditable, normalizeRemote, normalizeBatchCode, batchCode, findRepoPath } from "./model.js";
+import { ensureWave, isTaskEditable, normalizeRemote, normalizeBatchCode, normalizeBatchTitle, batchCode, findRepoPath } from "./model.js";
 
 const normPath = (p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
 const baseName = (p) => normPath(p).split("/").filter(Boolean).pop() ?? "";
@@ -56,6 +56,7 @@ export function buildStrategyPayload({
     batchCode: batchCode(batch),
     batchCodeLocked: Boolean(batch?.codeLocked),
     batchTitle: batch?.title || "",
+    batchTitleLocked: Boolean(batch?.titleLocked),
     sddCommandTemplate: String(sddCommandTemplate || ""),
     hotfixCommandTemplate: String(hotfixCommandTemplate || ""),
     qaCommandTemplate: String(qaCommandTemplate || ""),
@@ -136,11 +137,12 @@ export function buildStrategyPrompt({
     "",
     `Write ONLY valid JSON (no markdown fences) to: ${outputFile}`,
     "Schema:",
-    '{ "summary": "1-2 sentences", "batchCode": "SHORT-ID", "tasks": [ { "id": "<taskId>", "kind": "impl|qa", "waveIndex": 1, "repoName": "...", "repoPath": "...", "repoRemote": "...", "machine": "local", "worktreeMode": "new|share", "shareWithTaskId": "", "branch": "...", "provider": "...", "model": "", "effort": "", "preset": "sdd|hotfix|qa|work|plan|investigate|custom", "command": "...", "reason": "..." } ] }',
+    '{ "summary": "1-2 sentences", "batchCode": "SHORT-ID", "batchTitle": "Short title", "tasks": [ { "id": "<taskId>", "kind": "impl|qa", "waveIndex": 1, "repoName": "...", "repoPath": "...", "repoRemote": "...", "machine": "local", "worktreeMode": "new|share", "shareWithTaskId": "", "branch": "...", "provider": "...", "model": "", "effort": "", "preset": "sdd|hotfix|qa|work|plan|investigate|custom", "command": "...", "reason": "..." } ] }',
     "",
     "Rules:",
     "- Use ONLY providers listed in allowedProviders.",
     "- Batch identifier: when `batchCodeLocked` is false, suggest a short, readable uppercase `batchCode` (2-12 chars, A-Z/0-9/-, e.g. `PERMS`, `FISCAL`, `AUTH-FIX`, `QA-S12`) summarizing the batch theme; it is used as `[CODE]` prefix on all agent tabs. Leave empty if `batchCodeLocked` is true.",
+    "- Batch title: when `batchTitleLocked` is false, ALWAYS suggest a `batchTitle` that says what the tasks of this batch have in common (2-6 words, at most 40 characters, in the language of the task titles). Do not use generic names (`Staging`, `Batch 3`, `Sprint tasks`), issue keys, or the `batchCode`. Leave empty if `batchTitleLocked` is true.",
     "- Repository discovery: for every task without \"repo\" in lockedFields, infer the matching repository from `repos` using task title prefixes (e.g. [API], [Web], [Billing]), Jira `components`, `labels`, and `description`. Set `repoPath` (exact `localPath` from `repos`) and `repoName` (plus `repoRemote` when present). Replace `current.repoPath` when it looks unrelated or inherited from staging.",
     `- Jira status (Ready to test / QA): if \`issueMeta.status\` indicates QA testing (\`Ready to test\`, \`In test\`, \`Awaiting QA\`, etc.), set \`"kind": "qa"\`, \`"preset": "qa"\`, and \`"command"\` ${qaExample}. Otherwise set \`"kind": "impl"\`.`,
     `- Jira issue type (Bug / Emergency): for \`kind: "impl"\` Jira tasks, if \`issueMeta.issueType\` is \`Emergency\`, \`Hotfix\`, \`Incident\`, or \`Bug\` (especially production or urgent bugs), suggest \`"preset": "hotfix"\` ${hotfixExample} and explain why in \`reason\`. For standard improvements/features/stories/technical tasks, use \`"preset": "sdd"\` ${sddExample}.`,
@@ -281,11 +283,17 @@ export function validateProposal(batch, proposal, { allowedProviders = ["claude"
     const norm = normalizeBatchCode(proposal.batchCode);
     if (norm && norm !== batchCode(batch)) nextBatchCode = norm;
   }
+  let nextTitle = "";
+  if (!batch?.titleLocked && typeof proposal.batchTitle === "string") {
+    const title = normalizeBatchTitle(proposal.batchTitle);
+    if (title !== batch?.title) nextTitle = title;
+  }
 
   return {
     ok: true,
     summary: String(proposal.summary ?? "").trim() || `${changes.length} task updates proposed`,
     batchCode: nextBatchCode,
+    batchTitle: nextTitle,
     changes,
     warnings,
   };
@@ -325,11 +333,12 @@ export function computeStrategyDiff(batch, changes = []) {
 }
 
 /** Apply validated diff changes onto a batch in place. */
-export function applyChangesToBatch(batch, changes = [], { batchCode: nextCode = "" } = {}) {
+export function applyChangesToBatch(batch, changes = [], { batchCode: nextCode = "", batchTitle: nextTitle = "" } = {}) {
   if (nextCode && !batch.codeLocked) {
     const norm = normalizeBatchCode(nextCode);
     if (norm) batch.code = norm;
   }
+  if (nextTitle && !batch.titleLocked) batch.title = normalizeBatchTitle(nextTitle) || batch.title;
   const map = new Map((batch?.tasks ?? []).map((t) => [t.id, t]));
   let applied = 0;
   for (const ch of changes) {

@@ -5,7 +5,8 @@ Multi-batch AI task orchestrator for Herdr. Select issues in **Issues** and send
 ## Features
 
 - **Silent staging from `issues`:** Toggle **Select** in `issues` (Jira & GitHub), pick items across filters/projects, and click **Send to Pilot**. Duplicates are skipped and rows already in Pilot display a `Pilot` badge.
-- **Multi-batch workspace:** Left sidebar groups Batches into **Running**, **Draft**, and **Done** with progress and blocked counts, **New** batch, and global **Sweep merged**.
+- **Multi-batch workspace:** Left sidebar groups Batches into **Running**, **Draft**, and **Done** with progress and blocked counts, **New** batch, and global **Sweep merged**. Drag its right edge to change the width; Pilot keeps it.
+- **Batch title:** Click the pencil next to the title to rename a batch, at any time. **AI Strategy** suggests a title from the tasks, and **Apply** sets it. A title that you typed stays. Clear it to let AI Strategy suggest one again.
 - **2-level `Waves → Tasks`:** Tasks in the same Wave targeting different worktrees run in parallel; tasks sharing a worktree (`share` or `existing`) run sequentially. Toggle **Pause after wave** per Wave.
 - **Inline task editor:** Expand any task to configure repository, machine, worktree mode (`new`, `existing`, `share`), agent provider/model/effort, command preset chips (`SDD flow`, `SDD hotfix`, `Work`, `Plan`, `Investigate`, `Custom`), editable command input, and AI pin locks.
 - **AI Strategy (`Fast` & `Deep`):** Runs detached via `hc run --bg`, respects pinned fields, validates acyclic worktree sharing, and shows a diff preview (`Apply` / `Discard`).

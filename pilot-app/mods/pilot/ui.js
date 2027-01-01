@@ -6,7 +6,7 @@ import { v_flex, h_flex, Input, TextView } from "gpui-base";
 import { closeOverlay, exec, props, shared, window as appWindow } from "herdr";
 import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
 import { filterJiraIssues } from "./jira-picker-model.js";
-import { formatDuration, normalizeDecisions, normalizeLearnings, withLearnings, formatReportMarkdown } from "./report-model.js";
+import { formatDuration, normalizeDecisions, normalizeLearnings, currentReport, formatReportMarkdown } from "./report-model.js";
 import { formatElapsed, describeGaps } from "./strategy-model.js";
 
 export const MOD = "pilot";
@@ -179,7 +179,7 @@ export function renderSidebar(t, { batches, selectedId, historyIds = new Set(), 
       ));
   };
 
-  return v_flex().w(232).flex_none().h_full().min_h(0).border_r_1().border_color(t.border).bg(t.surface)
+  return v_flex().size_full().min_w(0).min_h(0).border_r_1().border_color(t.border).bg(t.surface)
     .child(v_flex().flex_none().p(10).gap(6).border_b_1().border_color(t.border)
       .child(h_flex().gap(6).items_center()
         .child(svg(`mods/${MOD}/pilot.svg`).size(15).text_color(t.accent))
@@ -253,9 +253,13 @@ export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting
       .child(btn(t, "strategy-discard-err", "Dismiss", handlers.onDiscard));
   }
   if (stratRun.status === "ready") {
-    const hasChanges = diffRows.length > 0 || Boolean(stratRun.batchCode);
+    const batchRows = [
+      stratRun.batchTitle && ["Title", `→ ${stratRun.batchTitle}`],
+      stratRun.batchCode && ["Batch ID", `→ [${stratRun.batchCode}] (prefix for agent tabs)`],
+    ].filter(Boolean);
+    const hasChanges = diffRows.length > 0 || batchRows.length > 0;
     const modeLabel = stratRun.mode === "deep" ? "Deep" : "Fast";
-    const changeCount = diffRows.length + (stratRun.batchCode ? 1 : 0);
+    const changeCount = diffRows.length + batchRows.length;
     return v_flex().id("strategy-diff").flex_none().min_w(0).mx(14).mt(10).p(12).gap(8)
       .rounded(8).border_1().border_color(tint(t.ansi2, "66")).bg(tint(t.ansi2, "10")).overflow_hidden()
       .child(h_flex().flex_none().w_full().min_w(0).gap(8).items_center()
@@ -274,11 +278,9 @@ export function renderStrategyBanner(t, stratRun, diffRows, handlers, { starting
         ))
         .when(hasChanges, (e) => e.child(
           v_flex().w_full().min_w(0).pt(8).gap(5).border_t_1().border_color(tint(t.ansi2, "33"))
-            .when(Boolean(stratRun.batchCode), (c) => c.child(
-              h_flex().w_full().min_w(0).gap(8).items_start().text_size(11).line_height("16px")
-                .child(div().w(88).flex_none().font_medium().text_color(t.accent).truncate().child("Batch ID"))
-                .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground).child(`→ [${stratRun.batchCode}] (prefix for agent tabs)`)),
-            ))
+            .children(batchRows.map(([label, text]) => h_flex().w_full().min_w(0).gap(8).items_start().text_size(11).line_height("16px")
+              .child(div().w(88).flex_none().font_medium().text_color(t.accent).truncate().child(label))
+              .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground).child(text))))
             .children(diffRows.map((row) => h_flex().w_full().min_w(0).gap(8).items_start().text_size(11).line_height("16px")
               .child(div().w(88).flex_none().font_medium().text_color(t.foreground).truncate().child(row.label))
               .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.muted)
@@ -918,7 +920,7 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
     .child(btn(t, "report-copy", "Copy Markdown", handlers.onCopy, { kind: "primary" }));
 
   if (view === "markdown") {
-    const md = formatReportMarkdown(withLearnings(batch));
+    const md = formatReportMarkdown(currentReport(batch));
     const fence = fenceFor(md);
     return v_flex().id("pilot-report").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
       .child(header)
