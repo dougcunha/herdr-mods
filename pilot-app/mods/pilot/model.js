@@ -223,7 +223,7 @@ export function formatBatchTabName(batch, label, maxLen = 32) {
   return full.slice(0, Math.max(prefix.length, maxLen));
 }
 
-export function createBatch({ id = makeId("b"), code = "", title = null, isStaging = false, autoMergePr = false, now = new Date().toISOString() } = {}) {
+export function createBatch({ id = makeId("b"), code = "", title = null, isStaging = false, autoMergePr = false, selfImprovement = false, now = new Date().toISOString() } = {}) {
   const wave = createWave({ index: 1, title: "Wave 1" });
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -236,6 +236,7 @@ export function createBatch({ id = makeId("b"), code = "", title = null, isStagi
     archived: false,
     archivedAt: null,
     autoMergePr: Boolean(autoMergePr),
+    selfImprovement: Boolean(selfImprovement),
     executionMode: "deterministic",
     createdAt: now,
     updatedAt: now,
@@ -245,14 +246,26 @@ export function createBatch({ id = makeId("b"), code = "", title = null, isStagi
     tasks: [],
     orchestrator: null,
     decisions: [],
+    learnings: [],
     report: null,
     cleanupHistory: [],
   };
 }
 
+/** The lists that only the Orchestrator agent writes, straight into the batch file. */
+const AGENT_LISTS = ["decisions", "learnings"];
+
+/** Keep the agent's lists of the file: the copy in memory can be older than the last write of the agent. */
+export function keepAgentLists(batch, onDisk) {
+  for (const key of AGENT_LISTS) {
+    if (Array.isArray(onDisk?.[key])) batch[key] = onDisk[key];
+  }
+  return batch;
+}
+
 /** Copy configuration only. A retry never rewrites the source report. */
 export function rerunDraft(source, code, only = null) {
-  const draft = createBatch({ code, title: "Rerun " + batchCode(source), autoMergePr: source.autoMergePr });
+  const draft = createBatch({ code, title: "Rerun " + batchCode(source), autoMergePr: source.autoMergePr, selfImprovement: source.selfImprovement });
   const tasks = only ? [only] : source.tasks;
   const ids = new Map(tasks.map(t => [t.id, makeId("t")]));
   const waves = source.waves.filter(w => !only || w.id === only.waveId);

@@ -64,6 +64,19 @@ async function ensureOrchestratorRepo(slug, dir) {
   }
 }
 
+/**
+ * Where the instruction files of the workspace come from: { folder, hasRemote, prefix }. The default folder is
+ * Pilot's own data, so a repository around it (dotfiles) does not count. The URL stays out: it can hold a token.
+ */
+async function instructionSource(ws) {
+  const git = async (...args) => {
+    const r = await exec("git", ["-C", ws.folder, ...args], { timeout: 15000 }).catch(() => null);
+    return r?.code === 0 ? String(r.stdout ?? "").trim() : "";
+  };
+  if (ws.mode === "default" || !(await git("remote", "get-url", "origin"))) return { folder: ws.folder, hasRemote: false, prefix: "" };
+  return { folder: ws.folder, hasRemote: true, prefix: await git("rev-parse", "--show-prefix") };
+}
+
 /** Sync `skills.yaml` inside the Orchestrator workspace via Skill Bundles when available. */
 async function syncWorkspaceSkills(dir) {
   const svc = maybeSkillsService();
@@ -103,8 +116,9 @@ export async function launchOrchestrator({ batch, cx }) {
   const fallbackChain = parseFallbackChain(shared("pilot.fallbackChain"));
 
   batch.decisions = Array.isArray(batch.decisions) ? batch.decisions : [];
-  if (batch.autoMergePr === undefined) {
-    batch.autoMergePr = shared("pilot.autoMergePr") === true;
+  batch.learnings = Array.isArray(batch.learnings) ? batch.learnings : [];
+  for (const key of ["autoMergePr", "selfImprovement"]) {
+    if (batch[key] === undefined) batch[key] = shared(`pilot.${key}`) === true;
   }
 
   const autoApprove = shared("pilot.autoApprovePermissions") !== false;
@@ -139,6 +153,7 @@ export async function launchOrchestrator({ batch, cx }) {
     workerPlaybook: wsCfg.workerPlaybook,
     workerPlaybookPath: wsCfg.workerPlaybookPath,
     workerInstructions: wsCfg.workerInstructions,
+    instructions: await instructionSource(ws),
   });
   const before = await readTextFile(briefPath).catch(() => null);
   await writeTextFile(briefPath, brief, before);
@@ -150,7 +165,7 @@ export async function launchOrchestrator({ batch, cx }) {
   let extra = mergeAgentArgs(startupFlags, model ? ["--model", model] : []);
   const sessionId = canPresetSession(matchedKey, extra) ? randomUUID() : "";
   if (sessionId) extra = [...extra, "--session-id", sessionId];
-  const prompt = `Read and execute the Pilot Orchestrator brief at "${briefPath}". Operate in Autonomous Mode: do NOT call AskUserQuestion or forward worker questions/approvals to the user for routine steps (local commits, submodules, feature branch pushes/PRs, shared-worktree handoffs, partial/OOM test caveats). Monitor workers with hc ls/hc read, consult task and repository context, answer workers directly with hc send/hc keys to keep them working, record every autonomous decision in batch.decisions in the Batch JSON, and include all decisions taken in your final report.`;
+  const prompt = `Read and execute the Pilot Orchestrator brief at "${briefPath}". Operate in Autonomous Mode: do NOT call AskUserQuestion or forward worker questions/approvals to the user for routine steps (local commits, submodules, feature branch pushes/PRs, shared-worktree handoffs, partial/OOM test caveats), except where the brief tells you to ask. Monitor workers with hc ls/hc read, consult task and repository context, answer workers directly with hc send/hc keys to keep them working, record every autonomous decision in batch.decisions in the Batch JSON, log corrections and obstacles in batch.learnings, and include all decisions taken in your final report.`;
   // The prompt quotes the brief path: on Windows the launch keeps those quotes.
   const spec = await buildAgentLaunch({ key: matchedKey, run: baseArgv }, extra, prompt, null, null, "");
 

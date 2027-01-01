@@ -46,6 +46,33 @@ export function normalizeDecisions(batch) {
   return out;
 }
 
+const LEARNING_STATUS = new Set(["logged", "applied", "declined"]);
+
+/** Normalize the learnings that the Orchestrator logged in the batch file. */
+export function normalizeLearnings(batch) {
+  const out = [];
+  for (const l of Array.isArray(batch?.learnings) ? batch.learnings : []) {
+    const text = (key) => String(l?.[key] ?? "").trim();
+    if (!text("summary") && !text("rule")) continue;
+    out.push({
+      id: text("id") || `LRN-${String(out.length + 1).padStart(2, "0")}`,
+      at: text("at"),
+      type: text("type") || "correction",
+      taskKey: text("taskKey"),
+      summary: text("summary"),
+      evidence: text("evidence"),
+      status: LEARNING_STATUS.has(text("status")) ? text("status") : "logged",
+      rule: text("rule"),
+      file: text("file"),
+      link: text("link"),
+    });
+  }
+  return out;
+}
+
+/** The report with the learnings of now: the Orchestrator proposes its rules after the report is made. */
+export const withLearnings = (batch) => (batch?.report ? { ...batch.report, learnings: normalizeLearnings(batch) } : null);
+
 /** Build the structured deterministic completion report for a Batch. */
 export function buildStructuredReport(batch, { now = new Date().toISOString() } = {}) {
   const tasks = (batch?.tasks ?? []).map((t) => ({
@@ -97,7 +124,7 @@ export function buildStructuredReport(batch, { now = new Date().toISOString() } 
   };
 }
 
-/** Export a Batch report (structured metrics + AI summary + decisions + cleanup log) to Markdown. */
+/** Export a Batch report (structured metrics + AI summary + decisions + learnings + cleanup log) to Markdown. */
 export function formatReportMarkdown(report) {
   if (!report) return "";
   const c = report.counts ?? {};
@@ -131,6 +158,22 @@ export function formatReportMarkdown(report) {
     );
     for (const d of decisions) {
       lines.push(`| ${sanitizeCell(d.id)} | ${sanitizeCell(d.taskKey)} | ${sanitizeCell(d.question)} | ${sanitizeCell(d.choice)} | ${sanitizeCell(d.reason)} |`);
+    }
+  }
+
+  const learnings = Array.isArray(report.learnings) ? report.learnings : [];
+  if (learnings.length > 0) {
+    lines.push(
+      "",
+      "## Learnings",
+      "",
+      "| ID | Type | What happened | Evidence | Status | Rule |",
+      "| --- | --- | --- | --- | --- | --- |",
+    );
+    for (const l of learnings) {
+      const status = l.link ? `[${l.status}](${sanitizeCell(l.link)})` : l.status;
+      const rule = [l.file, l.rule].filter(Boolean).join(": ");
+      lines.push(`| ${sanitizeCell(l.id)} | ${sanitizeCell(l.type)} | ${sanitizeCell(l.summary)} | ${sanitizeCell(l.evidence)} | ${status} | ${sanitizeCell(rule)} |`);
     }
   }
 

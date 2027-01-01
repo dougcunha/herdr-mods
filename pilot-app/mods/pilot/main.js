@@ -13,7 +13,7 @@ import {
   batchCode, nextBatchCode, normalizeBatchCode,
   isBatchArchived, archiveBatch, unarchiveBatch, historySelection, toggleHistorySelection, findRepoPath,
 } from "./model.js";
-import { loadBatch, saveBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
+import { loadBatch, saveBatch, patchBatch, deleteBatch, updateHistory, ensureStagingBatch, syncActiveKeysFromDisk } from "./store.js";
 import { buildRepoCatalog, discoverMachines } from "./machines.js";
 import { readWorkspaceConfig } from "./workspace.js";
 import { getJiraTargets, fetchJiraIssues } from "./jira-picker.js";
@@ -30,7 +30,7 @@ import { SkillCheck } from "./skill-check.js";
 import { planChoices } from "./skill-check-model.js";
 import { skillParams } from "./skill-launch.js";
 import { focusTarget, launchFallbackTab } from "./launch.js";
-import { formatReportMarkdown } from "./report-model.js";
+import { formatReportMarkdown, withLearnings } from "./report-model.js";
 import { generateBatchReport, startAiSummaryRun, pollAiSummaryRun } from "./report.js";
 import { cleanupBatch, sweepAllMerged } from "./cleanup.js";
 import { demoBatches } from "./demo.js";
@@ -381,6 +381,24 @@ class Pilot extends View {
     cx.spawn(async (scx) => {
       await saveBatch(batch);
       this.seenRev = shared(KEY_PILOT_REV) ?? 0;
+      scx.notify();
+    });
+  }
+
+  /** Writes only this field: an Orchestrator that runs changes the same file. */
+  toggleSelfImprovement(batch, cx) {
+    const selfImprovement = !batch.selfImprovement;
+    batch.selfImprovement = selfImprovement;
+    cx.notify();
+    if (this.demo) return;
+    cx.spawn(async (scx) => {
+      try {
+        await patchBatch(batch.id, { selfImprovement });
+        this.seenRev = shared(KEY_PILOT_REV) ?? 0;
+      } catch (e) {
+        batch.selfImprovement = !selfImprovement;
+        notify({ title: "Could not change Self-improvement", body: String(e?.message ?? e).slice(0, 240), level: "error", timeout: 6000 });
+      }
       scx.notify();
     });
   }
@@ -1029,7 +1047,7 @@ class Pilot extends View {
       },
       onNewBatch: (cx) => {
         cx.spawn(async (scx) => {
-          const b = createBatch({ code: nextBatchCode(this.batches), title: `Batch ${this.batches.length + 1}`, autoMergePr: shared("pilot.autoMergePr") === true });
+          const b = createBatch({ code: nextBatchCode(this.batches), title: `Batch ${this.batches.length + 1}`, autoMergePr: shared("pilot.autoMergePr") === true, selfImprovement: shared("pilot.selfImprovement") === true });
           if (this.demo) this.batches.unshift(b);
           else { await saveBatch(b); await this.reload(scx); }
           this.selectedId = b.id;
@@ -1228,7 +1246,7 @@ class Pilot extends View {
               else scx.notify();
             }),
             onCopy: (cx) => {
-              const md = formatReportMarkdown(batch.report);
+              const md = formatReportMarkdown(withLearnings(batch));
               cx.write_to_clipboard(md);
               notify({ title: "Report copied as Markdown", level: "success", timeout: 2500 });
             },
@@ -1245,6 +1263,14 @@ class Pilot extends View {
                   tip: "Allow agents to auto-merge PRs when their worktree is dedicated or they are the last task sharing it",
                   onClick: (cx) => { batch.autoMergePr = !batch.autoMergePr; this.persist(batch, cx); },
                 }))
+                .when(batch.status === "draft" || batch.executionMode === "orchestrator", (e) => e.child(
+                  pill(t, batch.selfImprovement ? "Self-improvement: ON" : "Self-improvement: OFF", batch.selfImprovement ? t.ansi2 : t.dim, {
+                    id: "toggle-self-improvement",
+                    tip: batch.status === "done"
+                      ? "The Orchestrator reads this switch when the batch ends. To run the step now, ask the Orchestrator."
+                      : "At the end of the batch, the Orchestrator looks for corrections and obstacles and proposes permanent rules for ORCHESTRATOR.md and WORKER.md. Only with Start with Orchestrator.",
+                    onClick: batch.status === "done" ? null : (cx) => this.toggleSelfImprovement(batch, cx),
+                  })))
                 .child(div().flex_1())
                 .child(div().text_size(11).text_color(t.dim).child(`${batchCounts(batch).total} ${batchCounts(batch).total === 1 ? "task" : "tasks"} · ${batch.waves.length} ${batch.waves.length === 1 ? "wave" : "waves"}`)))
               .when(this.addingTask, (e) => e.child(

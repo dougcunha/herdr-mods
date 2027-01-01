@@ -1,6 +1,6 @@
 {
   "app": "pilot-app",
-  "description": "Multi-batch AI task orchestrator fed silently from Issues multi-select. Configures Waves, Tasks, worktrees, agent profiles, and editable commands inline with AI Strategy pre-fill, a start gate for incomplete tasks, a skill check of each command (with $skill for Codex), the Jira checklist of Issues, a zero-token deterministic supervisor with rate-limit fallback, optional Orchestrator mode that you can open again later, bulk archiving, restoration and deletion of completed batches, batch reruns and individual retries, AI completion reports, and safe merged worktree/local-branch cleanup.",
+  "description": "Multi-batch AI task orchestrator fed silently from Issues multi-select. Configures Waves, Tasks, worktrees, agent profiles, and editable commands inline with AI Strategy pre-fill, a start gate for incomplete tasks, a skill check of each command (with $skill for Codex), the Jira checklist of Issues, a zero-token deterministic supervisor with rate-limit fallback, optional Orchestrator mode that you can open again later and that can propose permanent rules for its own instructions, bulk archiving, restoration and deletion of completed batches, batch reruns and individual retries, AI completion reports, and safe merged worktree/local-branch cleanup.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/pilot-app",
   "settings": [
     {
@@ -112,6 +112,15 @@
       "default": false,
       "label": "Auto-merge PRs by default",
       "hint": "Default for new batches. Allows agents to enable GitHub PR auto-merge when their worktree is dedicated or they are the last task sharing it."
+    },
+    {
+      "id": "selfImprovement",
+      "group": "Execution",
+      "type": "bool",
+      "key": "pilot.selfImprovement",
+      "default": false,
+      "label": "Self-improvement by default",
+      "hint": "Default for new batches. At the end of a batch, the Orchestrator looks for corrections, errors and obstacles, and asks which ones become permanent rules in ORCHESTRATOR.md or WORKER.md. Each batch has its own switch."
     },
     {
       "id": "defaultProvider",

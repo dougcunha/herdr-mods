@@ -3,6 +3,7 @@
 
 import { adaptPromptForAgent } from "./skills-client.js";
 import { isTaskEligibleForAutoMerge, batchCode, formatBatchTabName } from "./model.js";
+import { buildImprovementSection } from "./improvement-model.js";
 
 const FALLBACK_BINS = {
   claude: ["claude"],
@@ -188,7 +189,7 @@ export function resolveOrchestratorWorkspace({ repo = "", folder = "", homeDir =
   return { mode: "default", folder: fallbackDir, repoSlug: null };
 }
 
-/** Build the autonomous Orchestrator Agent brief markdown. */
+/** Build the autonomous Orchestrator Agent brief markdown. `instructions`: see buildImprovementSection. */
 export function buildOrchestratorBrief({
   batch,
   batchFilePath,
@@ -204,6 +205,7 @@ export function buildOrchestratorBrief({
   workerPlaybook = "",
   workerPlaybookPath = "",
   workerInstructions = "",
+  instructions = null,
 }) {
   const waves = [...(batch?.waves ?? [])].sort((a, b) => a.index - b.index);
   const flagProviders = [...new Set([
@@ -240,7 +242,7 @@ export function buildOrchestratorBrief({
     "You are the **Autonomous Batch Owner** for this Pilot batch — NOT a message relay.",
     "",
     "- Do **NOT** forward worker questions, clarifications, plan/HIL approvals, option menus, or confirmations to the human user.",
-    "- Do **NOT** call `AskUserQuestion` (or pause for human input) for routine engineering, git, testing, or batch-progression decisions — this autonomous batch mandate supersedes general interactive \"ask first\" defaults.",
+    "- Do **NOT** call `AskUserQuestion` (or pause for human input) for routine engineering, git, testing, or batch-progression decisions — this autonomous batch mandate supersedes general interactive \"ask first\" defaults. There are 2 exceptions: a rule of the Team / Workspace Playbook that tells you to ask, and the questions of **Learnings & Instruction Updates**.",
     "- Operate as close to **100% autonomously** as possible. Decide technical and scoping questions yourself, answer workers directly, and keep every agent working until all waves finish.",
     "- Record every non-trivial autonomous decision in `decisions` inside the Batch JSON so the user can review all decisions taken in the Final Report after execution completes.",
     "",
@@ -291,7 +293,7 @@ export function buildOrchestratorBrief({
       "## Team / Workspace Playbook",
       "",
       ...(playbookPath ? [`Source: \`${playbookPath}\``, ""] : []),
-      "Follow these team/workspace policies alongside the Pilot technical guardrails below. Where they define repository, git, testing, or issue-tracker rules, they take precedence over generic defaults.",
+      "These team/workspace policies take precedence over every default of this brief, including the autonomy rules: when a policy tells you to ask the user first, ask. Only the **Mandatory Guardrails** and the **Narrow Escalation Boundary** are stronger than a policy.",
       "",
       String(playbook).trim(),
       "",
@@ -317,7 +319,7 @@ export function buildOrchestratorBrief({
     `   - Create: \`node "${bridgeClientPath}" create --repo "<path>" --branch "<branch>" [--base "<base>"] [--on "<machine>"] [--name "<label>"]\``,
     `   - Remove: \`node "${bridgeClientPath}" remove --repo "<path>" --path "<worktreePath>" [--force] [--on "<machine>"]\``,
     `   - List:   \`node "${bridgeClientPath}" list --repo "<path>" [--on "<machine>"]\``,
-    "   - Base branch policy: ALWAYS use `origin/main` or `origin/master` as the base branch for features and standard tasks (`preset !== \"hotfix\"`). Use `origin/production*` ONLY as the base branch for `hotfix` tasks (`preset === \"hotfix\"`).",
+    "   - Base branch policy (when the Team / Workspace Playbook names no other base branch): ALWAYS use `origin/main` or `origin/master` as the base branch for features and standard tasks (`preset !== \"hotfix\"`). Use `origin/production*` ONLY as the base branch for `hotfix` tasks (`preset === \"hotfix\"`).",
     "2. Respect Wave order and `pauseAfter` gates. Do NOT start tasks in Wave N+1 until Wave N finishes (and wait for approval if `pauseAfter: true`).",
     "3. Tasks targeting distinct worktrees in the same Wave may run in parallel. Tasks with `worktree.mode: \"share\"` or targeting the same existing worktree MUST run sequentially.",
     "4. Respect each task's configured provider, model, effort, account, fallback override, startup permission flags, and initial command. Codex calls a skill with `$name` and the other agents with `/name`: change the prefix when a fallback changes the provider.",
@@ -340,7 +342,7 @@ export function buildOrchestratorBrief({
     '{ "id": "DEC-01", "at": "<ISO-8601>", "taskKey": "<key>", "question": "<what the worker asked or what was ambiguous>", "choice": "<exact decision/answer sent>", "reason": "<evidence from ticket/code/AGENTS.md>", "reversible": true }',
     "```",
     "",
-    "Preserve all existing fields when updating the Batch JSON (`tasks[].status`, `tasks[].runtime`, `decisions`, `orchestrator`, etc.).",
+    "Preserve all existing fields when updating the Batch JSON (`tasks[].status`, `tasks[].runtime`, `decisions`, `learnings`, `selfImprovement`, `orchestrator`, etc.).",
     "",
     "At batch completion, update the Batch JSON (set task statuses and batch `status: \"done\"` with `completedAt`) and output a concise final summary containing:",
     "1. **Task outcomes** (status, branch, commits, PR link).",
@@ -348,6 +350,7 @@ export function buildOrchestratorBrief({
     "3. **Follow-ups / hard stops** (if any).",
     "4. **Cleanup status** (removed vs. skipped worktrees and deleted local/remote branches).",
     "",
+    ...(instructions ? buildImprovementSection({ batch, batchFilePath, instructions }) : []),
     "## Fallback chain",
     "",
     fallbackChain.length

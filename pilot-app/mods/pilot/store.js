@@ -3,7 +3,7 @@
 
 import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
 import * as fs from "fs/promises";
-import { KEY_PILOT_REV, KEY_PILOT_ACTIVE_KEYS, SCHEMA_VERSION, historySelection, archiveBatch, unarchiveBatch, batchIndexEntry, collectActiveDedupeKeys, createBatch, nextBatchCode } from "./model.js";
+import { KEY_PILOT_REV, KEY_PILOT_ACTIVE_KEYS, SCHEMA_VERSION, historySelection, archiveBatch, unarchiveBatch, batchIndexEntry, collectActiveDedupeKeys, createBatch, nextBatchCode, keepAgentLists } from "./model.js";
 
 const MOD = "pilot";
 const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -74,6 +74,7 @@ export async function loadAllBatches() {
 export async function saveBatch(batch, { touch = true, syncShared = true } = {}) {
   if (!batch?.id) throw new Error("Batch is missing id.");
   if (touch) batch.updatedAt = new Date().toISOString();
+  keepAgentLists(batch, await loadBatch(batch.id));
   await writeJson(batchPath(batch.id), batch);
 
   const idx = await loadIndex();
@@ -91,6 +92,13 @@ export async function saveBatch(batch, { touch = true, syncShared = true } = {})
     bumpRev();
   }
   return batch;
+}
+
+/** Change a few fields of the file. The rest stays as the Orchestrator agent or the supervisor last wrote it. */
+export async function patchBatch(id, patch) {
+  const fresh = await loadBatch(id);
+  if (!fresh) throw new Error("The batch file is missing.");
+  return await saveBatch(Object.assign(fresh, patch));
 }
 
 // Recheck the exact selection on disk and publish one index revision per operation.
@@ -158,7 +166,7 @@ export async function ensureStagingBatch() {
     await saveIndex(idx);
     return existing;
   }
-  const staging = createBatch({ code: nextBatchCode(all), title: "Staging", isStaging: true, autoMergePr: shared("pilot.autoMergePr") === true });
+  const staging = createBatch({ code: nextBatchCode(all), title: "Staging", isStaging: true, autoMergePr: shared("pilot.autoMergePr") === true, selfImprovement: shared("pilot.selfImprovement") === true });
   await saveBatch(staging);
   return staging;
 }

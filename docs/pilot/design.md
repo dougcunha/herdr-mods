@@ -21,6 +21,10 @@ Pilot (`pilot-app` / `mods/pilot`) replaces the earlier unpublished cockpit prot
   - Default deterministic supervisor lives in `pilot-status` (`props.part === "status"`), protected by a 15 s shared leader lease (`pilot.supervisorLeader`).
   - Periodic `hc read --lines 40` tail checks run `detectRateLimit()`, opening the next fallback profile in the same worktree/space with a continuation prompt.
   - Optional Orchestrator mode launches an interactive agent with a guardrail brief referencing `bridge-client.mjs` for PowerMods Core worktrees.
+- **Instruction updates (`improvement-model.js`):**
+  - The brief names the instruction files and has the rules for the learning log, the manual improvement and the self-improvement (ADR 004).
+  - The Orchestrator writes `decisions` and `learnings` straight into the batch file. `saveBatch` keeps both lists of the file, and the switch goes through `patchBatch`, which changes only its field.
+  - The Report reads `learnings` from the batch, not from `batch.report`, because the rules come after the report.
 - **Final Report & Cleanup (`report-model.js`, `report.js`, `cleanup-model.js`, `cleanup.js`):**
   - Completion generates immediate structured metrics, launches a detached AI executive summary, and (when `pilot.autoCleanup !== false`) cleans eligible merged Pilot-created worktrees.
   - Cleanup requires `createdByPilot === true`, `worktree.mode === "new"`, non-main checkout, clean `git status --porcelain`, and merge proof via EITHER `git merge-base --is-ancestor` OR `gh pr list --state merged`. Removal uses `worktrees().remove()` exclusively, followed by `git branch -D` (local only).

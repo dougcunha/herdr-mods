@@ -6,7 +6,7 @@ import { v_flex, h_flex, Input, TextView } from "gpui-base";
 import { closeOverlay, exec, props, shared, window as appWindow } from "herdr";
 import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
 import { filterJiraIssues } from "./jira-picker-model.js";
-import { formatDuration, normalizeDecisions, formatReportMarkdown } from "./report-model.js";
+import { formatDuration, normalizeDecisions, normalizeLearnings, withLearnings, formatReportMarkdown } from "./report-model.js";
 import { formatElapsed, describeGaps } from "./strategy-model.js";
 
 export const MOD = "pilot";
@@ -817,6 +817,25 @@ function renderDecisionsSection(t, decisions) {
       .when(Boolean(d.reason), (e) => e.child(div().w_full().min_w(0).whitespace_normal().text_size(11).line_height("17px").text_color(t.dim).child(`Why: ${d.reason}`)))));
 }
 
+function renderLearningsSection(t, learnings) {
+  const color = { applied: t.ansi2, declined: t.ansi1, logged: t.dim };
+  const line = (size, tone, text) => div().w_full().min_w(0).whitespace_normal().text_size(size).line_height("17px").text_color(tone).child(text);
+  return v_flex().gap(6)
+    .child(div().text_size(12).font_medium().text_color(t.foreground).child(`Learnings (${learnings.length})`))
+    .children(learnings.map((l, i) => v_flex().px(10).py(8).gap(4)
+      .rounded(6).border_1().border_color(t.border).bg(t.surface)
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(pill(t, l.id, t.ansi4))
+        .child(pill(t, l.type, t.muted))
+        .when(Boolean(l.taskKey), (e) => e.child(pill(t, l.taskKey, t.accent)))
+        .child(pill(t, l.status, color[l.status]))
+        .when(Boolean(l.link), (e) => e.child(pill(t, "Open link", t.accent, { id: `learning-link-${i}`, tip: l.link, onClick: () => openUrl(l.link) })))
+        .when(Boolean(l.at), (e) => e.child(div().text_size(10.5).text_color(t.dim).child(l.at.slice(0, 19).replace("T", " ")))))
+      .when(Boolean(l.summary), (e) => e.child(line(12, t.foreground, l.summary)))
+      .when(Boolean(l.rule), (e) => e.child(line(11.5, t.muted, `Rule${l.file ? ` (${l.file})` : ""}: ${l.rule}`)))
+      .when(Boolean(l.evidence), (e) => e.child(line(11, t.dim, `Evidence: ${l.evidence}`)))));
+}
+
 function openUrl(url) {
   if (!/^https?:\/\/[^\s]+$/i.test(url ?? "")) return;
   const os = (() => { try { return appWindow().platform; } catch { return "macos"; } })();
@@ -865,8 +884,9 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
   const decisions = report
     ? (Array.isArray(report.decisions) && report.decisions.length ? report.decisions : normalizeDecisions(batch))
     : normalizeDecisions(batch);
+  const learnings = normalizeLearnings(batch);
 
-  if (!report && decisions.length === 0) {
+  if (!report && decisions.length === 0 && learnings.length === 0) {
     return v_flex().flex_1().items_center().justify_center().p(24).gap(8)
       .child(div().text_size(13).text_color(t.muted).child("No report generated yet."))
       .child(div().text_size(12).text_color(t.dim).child("Pilot builds the structured report and AI executive summary automatically when a batch finishes."))
@@ -875,12 +895,13 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
       ));
   }
 
-  if (!report && decisions.length > 0) {
+  if (!report) {
     return v_flex().id("pilot-report").flex_1().min_h(0).p(14).gap(12).overflow_y_scrollbar()
       .child(h_flex().min_w(0).gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().font_medium().text_size(14).child(`Report — ${batch.title}`))
         .child(btn(t, "report-gen-live", "Generate report", handlers.onRegenerate, { icon: "refresh" })))
-      .child(renderDecisionsSection(t, decisions));
+      .when(decisions.length > 0, (e) => e.child(renderDecisionsSection(t, decisions)))
+      .when(learnings.length > 0, (e) => e.child(renderLearningsSection(t, learnings)));
   }
 
   const header = h_flex().min_w(0).gap(8).items_center()
@@ -897,7 +918,7 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
     .child(btn(t, "report-copy", "Copy Markdown", handlers.onCopy, { kind: "primary" }));
 
   if (view === "markdown") {
-    const md = formatReportMarkdown(report);
+    const md = formatReportMarkdown(withLearnings(batch));
     const fence = fenceFor(md);
     return v_flex().id("pilot-report").flex_1().min_w(0).min_h(0).p(14).gap(12).overflow_y_scrollbar()
       .child(header)
@@ -926,6 +947,7 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
       .child(pill(t, `${c.rateLimited ?? 0} rate-limited`, c.rateLimited ? t.ansi3 : t.muted))
       .child(pill(t, `${c.fallbacks ?? 0} fallbacks`, t.ansi4))
       .when(decisions.length > 0, (e) => e.child(pill(t, `${decisions.length} ${decisions.length === 1 ? "decision" : "decisions"}`, t.ansi5)))
+      .when(learnings.length > 0, (e) => e.child(pill(t, `${learnings.length} ${learnings.length === 1 ? "learning" : "learnings"}`, t.ansi4)))
       .child(pill(t, `${c.cleaned ?? 0} cleaned`, t.ansi2))
       .child(pill(t, formatDuration(report.totalDurationSec), t.muted)))
     .child(v_flex().w_full().min_w(0).p(12).gap(6).rounded(8).border_1().border_color(t.border).bg(t.surface)
@@ -935,6 +957,7 @@ export function renderReportView(t, batch, handlers, { view = "summary", markdow
         : div().w_full().min_w(0).whitespace_normal().text_size(12).line_height("18px").text_color(t.dim)
           .child(report.aiSummaryStatus === "running" ? "Generating AI executive summary…" : "Summary pending.")))
     .when(decisions.length > 0, (e) => e.child(renderDecisionsSection(t, decisions)))
+    .when(learnings.length > 0, (e) => e.child(renderLearningsSection(t, learnings)))
     .child(v_flex().gap(6)
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("Tasks & cleanup log"))
       .children((report.tasks ?? []).map((rt) => h_flex().px(10).py(6).gap(8).items_center()

@@ -88,6 +88,11 @@ export function demoBatches() {
   d1.runtime.prUrl = "https://github.com/acme/api/pull/412";
   d1.runtime.fallbackEvents = [{ at: new Date().toISOString(), from: { provider: "claude" }, to: { provider: "codex" }, reason: "429 rate limit" }];
   d1.runtime.cleanup = { state: "cleaned", reason: "GitHub PR merged", method: "gh_pr_merged", branchDeleted: true };
+  done.selfImprovement = true;
+  done.learnings = [
+    { id: "LRN-01", at: done.completedAt, type: "question", taskKey: "APP-190", summary: "The worker asked which log level the new logger must use.", evidence: "The same question came in 2 batches.", status: "applied", rule: "Use the log level info for new loggers.", file: "WORKER.md", link: "https://github.com/acme/pilot-rules/pull/8" },
+    { id: "LRN-02", at: done.completedAt, type: "correction", taskKey: "", summary: "The user asked for the PR link before the summary.", evidence: "\"Send me the link first.\"", status: "logged" },
+  ];
   done.report = buildStructuredReport(done);
   done.report.aiSummary = "- Completed APP-190 (3 commits, PR #412 merged).\n- Auto-fallback switched claude → codex after HTTP 429.\n- Cleanup removed the worktree and deleted local branch `agent/APP-190-structured-logger`.";
   done.report.aiSummaryStatus = "done";

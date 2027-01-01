@@ -11,4 +11,9 @@
 - **Pinned field (`lockedFields`):** A task field manually edited or pinned by the user that AI Strategy must preserve unchanged.
 - **Deterministic supervisor:** Zero-token timer loop inside the always-mounted `pilot-status` chip that drains `pilot.inbox`, dispatches queued tasks within concurrency caps, detects rate limits via `hc read`, triggers fallback tabs, builds reports, and runs cleanup.
 - **Fallback chain:** Ordered list of `{ provider, model, effort, accountDir }` profiles used automatically when a running worker hits token/rate-limit exhaustion.
+- **Instruction files:** `ORCHESTRATOR.md` (rules for the Orchestrator) and `WORKER.md` (rules for every worker) in the workspace folder. They hold the permanent rules. The brief is a copy for 1 batch.
+- **Decision:** A choice that the Orchestrator made alone during a batch (`decisions` in the Batch JSON). It explains the past; it is not a rule.
+- **Learning:** A correction, error, question or defect of Pilot that the Orchestrator logged with evidence (`learnings` in the Batch JSON). It is `logged`, `applied` (it became a rule or an issue) or `declined`.
+- **Manual improvement:** The Orchestrator changes an instruction file during the batch because the user explicitly asked for it. Always on.
+- **Self-improvement:** The step after the final summary where the Orchestrator proposes rules from the learnings. A switch per batch (`selfImprovement`).
 - **Cleanup:** Final safety-checked removal of clean, merged Pilot-created worktrees (via PowerMods Core) and their local git branches only.
