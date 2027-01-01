@@ -452,8 +452,13 @@ export function isBatchArchived(batch) {
   return Boolean(batch?.archived);
 }
 
+/** The staging flag has a meaning only in a draft: a batch that ran can still have it in its file. */
+export function isStagingDraft(batch) {
+  return Boolean(batch?.isStaging) && batch.status === "draft";
+}
+
 export function historySelection(batches, ids, archived) {
-  return batches.filter(b => b.status === "done" && !b.isStaging &&
+  return batches.filter(b => b.status === "done" &&
     Boolean(b.archived) === archived && ids.has(b.id));
 }
 
@@ -667,7 +672,7 @@ export function sortBatchesForSidebar(batches = []) {
     const oa = rank(a);
     const ob = rank(b);
     if (oa !== ob) return oa - ob;
-    if (Boolean(a.isStaging) !== Boolean(b.isStaging)) return a.isStaging ? -1 : 1;
+    if (isStagingDraft(a) !== isStagingDraft(b)) return isStagingDraft(a) ? -1 : 1;
     return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
   });
 }

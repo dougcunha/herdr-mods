@@ -4,7 +4,7 @@ import { loadingRow } from "./loading.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, TextView } from "gpui-base";
 import { closeOverlay, exec, props, shared, window as appWindow } from "herdr";
-import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
+import { COMMAND_PRESETS, batchCounts, isTaskEditable, isQaStatus, isStagingDraft, sortBatchesForSidebar, batchCode, formatBatchTimeRange } from "./model.js";
 import { filterJiraIssues } from "./jira-picker-model.js";
 import { formatDuration, normalizeDecisions, normalizeLearnings, currentReport, formatReportMarkdown } from "./report-model.js";
 import { formatElapsed, describeGaps } from "./strategy-model.js";
@@ -127,11 +127,10 @@ export function renderSidebar(t, { batches, selectedId, historyIds = new Set(), 
   const archivedItems = sorted.filter((b) => b.status === "done" && Boolean(b.archived));
 
   const selectAll = (items, key) => {
-    const eligible = items.filter(b => !b.isStaging);
-    const all = eligible.every(b => historyIds.has(b.id));
+    const all = items.every(b => historyIds.has(b.id));
     return pill(t, all ? "Clear all" : "Select all", t.accent, {
       id: "select-all-" + key,
-      onClick: (cx) => onMark(eligible, cx),
+      onClick: (cx) => onMark(items, cx),
       tip: "Toggle all batches in this section",
     });
   };
@@ -154,7 +153,7 @@ export function renderSidebar(t, { batches, selectedId, historyIds = new Set(), 
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); onSelect(b.id, cx); })
       .child(h_flex().gap(6).items_center()
-        .when(b.status === "done" && !b.isStaging, (e) => e.child(
+        .when(b.status === "done", (e) => e.child(
           h_flex().id("mark-" + b.id).size(16).flex_none().rounded(4)
             .border_1().border_color(checked ? t.accent : t.dim)
             .bg(checked ? t.accent : t.background).items_center().justify_center()
@@ -167,7 +166,7 @@ export function renderSidebar(t, { batches, selectedId, historyIds = new Set(), 
         .child(pill(t, batchCode(b), b.archived ? t.muted : t.accent))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
           .child(b.title || b.id))
-        .when(Boolean(b.isStaging), (e) => e.child(pill(t, "staging", t.ansi4))))
+        .when(isStagingDraft(b), (e) => e.child(pill(t, "staging", t.ansi4))))
       .child(h_flex().gap(6).items_center()
         .child(div().text_size(11).text_color(t.dim).child(badgeText))
         .when(c.blocked > 0, (e) => e.child(pill(t, `${c.blocked} blocked`, t.ansi1)))

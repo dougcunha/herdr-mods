@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createBatch, historySelection, toggleHistorySelection } from "../mods/pilot/model.js";
+import { createBatch, historySelection, isStagingDraft, sortBatchesForSidebar, toggleHistorySelection } from "../mods/pilot/model.js";
 
 const done = id => ({ ...createBatch({ id }), status: "done", report: { id } });
 
@@ -15,6 +15,16 @@ test("selection toggles individual rows and all eligible history rows", () => {
   assert.deepEqual([...all], ["a", "b"]);
   assert.equal(toggleHistorySelection(all, eligible).size, 0);
   assert.equal(historySelection(rows, all, true).length, 0);
+});
+
+test("a done batch that still has the staging flag is a normal history row", () => {
+  const flagged = { ...done("old"), isStaging: true, updatedAt: "2026-12-29T00:00:00Z" };
+  const recent = { ...done("new"), updatedAt: "2026-12-31T00:00:00Z" };
+  const draft = createBatch({ id: "draft", isStaging: true });
+  assert.deepEqual(historySelection([flagged, draft], new Set(["old", "draft"]), false), [flagged]);
+  assert.equal(isStagingDraft(flagged), false);
+  assert.equal(isStagingDraft(draft), true);
+  assert.deepEqual(sortBatchesForSidebar([flagged, recent, draft]).map(b => b.id), ["draft", "new", "old"]);
 });
 
 test("history operations preserve reports, reject stale selections, and delete only confirmed IDs", async () => {
