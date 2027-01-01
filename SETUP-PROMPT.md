@@ -1,5 +1,5 @@
 <!-- herdr-mods-setup-version: 312 -->
-<!-- herdr-mods-version: 1.1.0-beta.18 -->
+<!-- herdr-mods-version: 1.1.0-beta.19 -->
 # Set up or update my Herdr mods
 
 The second line of this file holds the version of the kit. The first line is
